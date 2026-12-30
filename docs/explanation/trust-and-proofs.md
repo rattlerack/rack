@@ -45,8 +45,8 @@ It does not mean:
   that the contract is complete;
 - that a can is free of malicious behaviour: proof checking a malicious can is not a security
   review. The registry builds each can itself before it publishes it, and never accepts a proof result from an author;
-- anything about the native executable outside rack's sandbox. `rack run` runs a program confined;
-  the executable that `rack build` makes is yours to run as you would any other program.
+- that a program can do no harm when it runs. `rack run` starts it as you would start any other program: with the code of every can in it, it can do
+  whatever you can. Only what rack builds and tests is confined.
 
 ## Whose checks you take
 
@@ -123,14 +123,17 @@ checked that its crates fit together.
 
 ## Why builds are confined
 
-Building a project runs code: Bazel rules, the compiler, and in tests, `rack run` and `rack trace` the program
-itself. rack runs these in a sandbox: fresh user, mount, PID, IPC, UTS, network and cgroup
+Building a project runs code: Bazel rules, the compiler, and in tests and `rack trace` the program's own.
+rack runs these in a sandbox: fresh user, mount, PID, IPC, UTS, network and cgroup
 namespaces, a read-only view of the toolchain, the project's inputs and the downloaded archives, one
 folder to write in, which goes with it, one file for the trace of `rack trace`, no network, no home folder, no credentials and no host sockets, inside a cgroup of its
 own with [no more memory than the computer has](../reference/cli.md#confinement). A host where rack cannot set that up is
 refused rather than used unconfined.
 
-**A build script is the exception.** A project's [`build.rt`](../how-to/write-a-build-script.md) is compiled in the sandbox and runs outside it, with
+**`rack run` confines the build, and not the program.** The program has your files, your network and your terminal, as under `cargo run`, and can do
+whatever you can, and so can the code of every can in it.
+
+**A build script is the other exception.** A project's [`build.rt`](../how-to/write-a-build-script.md) is compiled in the sandbox and runs outside it, with
 your rights and the network, as `build.rs` does under Cargo: what it is for, such as calling the computer's own tools, the sandbox forbids. So building a
 project that has one trusts its author as running their program does, and so does building one that uses a can with one: `rack verify` names each that ran. The proofs trust it too, for it could change the toolchain or the kept results that a
 verdict rests on. What it writes for the crate is compiled and proved in the sandbox as the crate's own source is.

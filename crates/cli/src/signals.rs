@@ -1,6 +1,7 @@
 //! What the terminal's signals do to a command. Ctrl-C goes to the user's own program once `rack
-//! run` has started it; before that, and in every other command, the first cancels what runs and
-//! the next ends rack at once. Ctrl-Z stops the command with what it runs.
+//! trace` has started it; before that, and in every other command, the first cancels what runs and
+//! the next ends rack at once. Ctrl-Z stops the command with what it runs. Once `rack run` has become the
+//! user's own program, both are that program's.
 
 use std::io::Read;
 use std::os::fd::IntoRawFd;

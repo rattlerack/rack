@@ -978,10 +978,7 @@ fn test_an_old_catalog_warns_and_stops_nothing() {
             run("test", &|| test(&e, &lib, &Pick::Here, offline, None, false).map(drop));
             run("verify", &|| verify(&e, &lib, &Pick::Here, offline, None).map(drop));
             run("check", &|| check(&e, &lib, &Pick::Here, offline, None).map(drop));
-            run("run", &|| {
-                let sink: Arc<Mutex<Vec<u8>>> = Default::default();
-                crate::run(&e, &bin, &Pick::Here, offline, &[], sink.clone(), sink).map(drop)
-            });
+            run("run", &|| crate::run(&e, &bin, &Pick::Here, offline, &|_| Ok(())));
             if !offline {
                 run("lock", &|| lock(&e, &bin, &LockOptions::default()).map(drop));
                 run("can prepare", &|| can_prepare(&e, &lib, &[], &out).map(drop));

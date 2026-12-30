@@ -185,7 +185,7 @@ fn test_help_lists_commands() {
         ("lock --help", "--regenerate"),
         ("cache --help", "prune"),
         ("proofs import --help", "cannot tell whether it is true"),
-        ("run --help", "128 plus the signal"),
+        ("run --help", "becomes the program"),
         ("can prepare --help", "version.toml"),
         ("can prepare --help", "[--all] [--member NAMES]"),
         ("can prepare --help", "--leave-out processor,crate_features"),

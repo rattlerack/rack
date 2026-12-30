@@ -1,7 +1,6 @@
 //! Projects with foreign code: what rack writes for them, what it says is proved, and where it refuses. Bazel is played.
 
 use std::fs;
-use std::sync::{Arc, Mutex};
 
 use rack_bazel::Confine;
 use rack_failure::Code;
@@ -19,10 +18,6 @@ fn over(source: &str) -> Scripted {
     s.write("src/ffi.rt", source);
     s.script("echo made > \"$OUT_DIR/libcrc.a\"; echo cargo::rustc-link-search=$OUT_DIR; echo cargo::rustc-link-lib=static=crc; echo cargo::rerun-if-changed=build.rt");
     s
-}
-
-fn silent() -> rack_bazel::Sink {
-    Arc::new(Mutex::new(vec![]))
 }
 
 #[test]
@@ -55,7 +50,7 @@ fn a_program_that_c_calls_gets_no_verdict_and_is_said_to_have_none_each_time() {
     for unchanged in [false, true] {
         let r = s.on(|e, dir| build(e, dir, &Pick::Here, false)).0.unwrap();
         assert_eq!((r.built[0].verdict, r.built[0].over_foreign, r.built[0].unchanged_since.is_some()), (Some(false), true, unchanged));
-        s.on(|e, dir| run(e, dir, &Pick::Here, false, &[], silent(), silent())).0.unwrap();
+        s.on(|e, dir| run(e, dir, &Pick::Here, false, &|_| Ok(()))).0.unwrap();
         assert!(s.f.said().contains("app as a whole is not proved, and nothing here can prove it"), "{}", s.f.said());
     }
     let r = s.on(|e, dir| verify(e, dir, &Pick::Here, false, None)).0.unwrap();
@@ -143,8 +138,8 @@ fn on_a_mac_a_program_and_its_foreign_code_are_two_files() {
     assert_eq!((r.built[0].verdict, r.built[0].over_foreign), (Some(false), true));
     let staged = s.read("BUILD.bazel").unwrap();
     assert!(staged.contains("    verdict = False,\n") && fs::read_to_string(s.dir.join("BUILD.bazel")).unwrap().contains("axioms"), "the project's own file is Linux's, and what is staged is not:\n{staged}");
-    run(&e, &s.dir, &Pick::Here, false, &[], silent(), silent()).unwrap();
-    assert_eq!(*s.m.started.lock().unwrap(), two);
+    let beside = run(&e, &s.dir, &Pick::Here, false, &|program| Ok(two.map(|file| program.with_file_name(file).is_file()))).unwrap();
+    assert_eq!(beside, [true; 2]);
     let installed = install_project(&e, &s.dir, ".", None, InstallOptions::default()).unwrap();
     let there = fs::canonicalize(&installed.command).unwrap();
     assert!(two.iter().all(|file| there.with_file_name(file).is_file()), "{installed:?}");

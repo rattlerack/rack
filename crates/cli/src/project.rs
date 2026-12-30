@@ -1,6 +1,7 @@
 //! The commands that make a project or work on the project in the current folder.
 
 use std::collections::BTreeMap;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 
 use rack_failure::{Code, Error, Result};
@@ -14,7 +15,6 @@ use rack_workflow::{CanList, CanRef, Env, LockOptions, Outcome, Part, Pick, Toge
 use crate::{Context, Unshown};
 use crate::discover::{cans, versions};
 use crate::json::J;
-use crate::line::shell;
 use crate::speak::{Answer, Session};
 
 /// The CPUs this process may run on.
@@ -279,33 +279,16 @@ fn program(s: &Session, dir: &Path) -> Result<Pick> {
     s.chosen("member", "a program to run", true, "no member of the workspace is a program", Ok(programs)).map(Pick::Member)
 }
 
-/// Runs the project's program, and returns its status.
+/// Runs the project's program. It returns only where that could not be started.
 pub(crate) fn run(s: &Session) -> Result<i32> {
     let (ctx, m) = (s.ctx, s.manager()?);
     let dir = ctx.cwd()?;
     let pick = program(s, &dir)?;
-    let end = rack_workflow::run(&workflow_env(ctx, m)?, &dir, &pick, s.global.offline, &s.line.rest, ctx.stdout.clone(), ctx.stderr.clone())?;
-    if end.status != 0 && !s.global.asked.quiet {
-        ctx.err(&format!("rack: the program exited with status {}\n", end.status));
-        // Of one that was stopped the cause is known, and it is not the files.
-        if !end.stopped {
-            ctx.err(&format!("rack: it was given none of your files. This starts it with them: {}\n", by_itself(&pick, &s.line.rest)));
-        }
-    }
-    Ok(end.status)
-}
-
-/// The line for a shell that starts the program picked with these arguments, and not in rack's sandbox.
-fn by_itself(pick: &Pick, args: &[String]) -> String {
-    fn flags(pick: &Pick) -> String {
-        match pick {
-            Pick::Here | Pick::All => String::new(),
-            Pick::Member(name) => format!(" --member {}", shell(name)),
-            Pick::Bin(of, name) => format!("{} --bin {}", flags(of), shell(name)),
-        }
-    }
-    let args: String = args.iter().map(|a| format!(" {}", shell(a))).collect();
-    format!("\"$(rack path{})\"{args}", flags(pick))
+    rack_workflow::run(&workflow_env(ctx, m)?, &dir, &pick, s.global.offline, &|program| {
+        // rack becomes the program, as a shell's exec does: the terminal, the folder, the variables and the status are its own.
+        let e = std::process::Command::new(program).args(&s.line.rest).env_remove(rack_bazel::SCOPED).exec();
+        Err(Error::wrap(Code::Io, e, format!("cannot start {}", program.display())))
+    })
 }
 
 /// What rack path is asked for.
@@ -1035,20 +1018,6 @@ mod tests {
         assert_eq!(named_check(&[failed(vec![goal])]).unwrap(), format!("`rack check is_space` checks {}", takes.replace("NAME", "is_space")));
         assert_eq!(named_check(&[failed(vec![])]), None);
         assert_eq!(named_check(&[]), None);
-    }
-
-    #[test]
-    fn a_failed_programs_own_command_names_what_was_picked() {
-        let args = ["a b", "-x"].map(String::from);
-        let member = || Pick::Member("probe".into());
-        for (pick, want) in [
-            (Pick::Here, r#""$(rack path)" 'a b' -x"#),
-            (member(), r#""$(rack path --member probe)" 'a b' -x"#),
-            (Pick::Bin(Box::new(Pick::Here), "helper".into()), r#""$(rack path --bin helper)" 'a b' -x"#),
-            (Pick::Bin(Box::new(member()), "helper".into()), r#""$(rack path --member probe --bin helper)" 'a b' -x"#),
-        ] {
-            assert_eq!(by_itself(&pick, &args), want);
-        }
     }
 
     #[test]

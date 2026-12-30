@@ -1,13 +1,12 @@
 //! When rack build and rack run use what the last build left, and when they build. Bazel is played, and so is the
-//! sandbox that the program runs in: what is told is whether Bazel ran, and which bytes were started.
+//! program: what is told is whether Bazel ran, and which bytes were started.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
 
 use rack_bazel::{Confine, RunResult, Spec};
-use rack_failure::{Code, Result};
+use rack_failure::{Code, Error, Result};
 use rack_transport::Cancel;
 
 use crate::built::{Artifacts, Of, Record, read};
@@ -21,17 +20,8 @@ use crate::*;
 #[derive(Clone, Default)]
 struct Machine {
     bazel: Played,
-    /// The bytes of each program started.
-    started: Arc<Mutex<Vec<Vec<u8>>>>,
     /// The file that the user writes to while Bazel builds.
     edits: Option<PathBuf>,
-    /// The home of the project whose program never starts, as when the sandbox has no room for it.
-    never_starts: Option<PathBuf>,
-}
-
-/// The folders that programs of the project are staged from.
-fn staged_from(home: &Path) -> usize {
-    fs::read_dir(home).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with(".rack-tmp-run-")).count()
 }
 
 /// Whether another command could have the project now.
@@ -45,16 +35,6 @@ fn is_free(home: &Path) -> bool {
 
 impl Confine for Machine {
     fn run(&self, cancel: &Cancel, spec: &Spec) -> Result<RunResult> {
-        if let Some(announce) = &spec.announce {
-            if let Some(home) = &self.never_starts {
-                assert!(staged_from(home) == 1 && !is_free(home), "the project is let go before its program has started");
-                return Ok(RunResult { exit_code: 125, ..RunResult::default() });
-            }
-            let name = spec.command[0].rsplit('/').next().unwrap();
-            self.started.lock().unwrap().push(fs::read(spec.input.as_ref().unwrap().join(name)).unwrap());
-            announce();
-            return Ok(RunResult { started: true, ..RunResult::default() });
-        }
         if let Some(file) = &self.edits {
             let was = fs::read_to_string(file).unwrap();
             fs::write(file, format!("{was}// edited while Bazel builds\n")).unwrap();
@@ -118,15 +98,15 @@ fn build_again(f: &Fixture, e: &Env, m: &Machine, dir: &Path) -> (Vec<Built>, Di
     (built.into_inner(), did)
 }
 
-/// rack run, which has to start what the build made, whether it built or not.
+/// rack run, which has to start what the build made, whether it built or not, while no other command can have the project.
 fn run_on(f: &Fixture, e: &Env, m: &Machine, dir: &Path) -> Did {
-    m.started.lock().unwrap().clear();
-    let did = on(f, e, m, &|e| {
-        let sink: Arc<Mutex<Vec<u8>>> = Default::default();
-        assert_eq!(run(e, dir, &Pick::Here, false, &[], sink.clone(), sink).unwrap().status, 0);
-    });
-    assert_eq!(*m.started.lock().unwrap(), [b"built".to_vec()], "{did:?}");
-    did
+    on(f, e, m, &|e| {
+        let started = run(e, dir, &Pick::Here, false, &|program| {
+            assert!(program == f.at(dir, "out/app") && !is_free(&f.at(dir, "")), "{} is started", program.display());
+            Ok(fs::read(program).unwrap())
+        });
+        assert_eq!(started.unwrap(), b"built");
+    })
 }
 
 fn app(f: &Fixture) -> PathBuf {
@@ -601,17 +581,15 @@ fn an_export_that_lacks_a_result_has_the_next_build_made() {
 }
 
 #[test]
-fn a_program_that_never_starts_holds_the_project_to_its_end() {
+fn a_program_that_cannot_be_started_lets_the_project_go() {
     let f = Fixture::new();
     let (e, m, dir) = (f.env(), machine(), app(&f));
     build_on(&f, &e, &m, &dir);
-    let home = f.at(&dir, "");
-    let m = Machine { never_starts: Some(home.clone()), ..m };
     on(&f, &e, &m, &|e| {
-        let sink: Arc<Mutex<Vec<u8>>> = Default::default();
-        want_code("a program that never starts", run(e, &dir, &Pick::Here, false, &[], sink.clone(), sink), Code::Internal, "the sandbox could not start app (status 125)");
+        let refused = run(e, &dir, &Pick::Here, false, &|_| Err::<(), _>(Error::new(Code::Io, "cannot start it")));
+        want_code("a program that cannot be started", refused, Code::Io, "cannot start it");
     });
-    assert!(staged_from(&home) == 0 && is_free(&home));
+    assert!(is_free(&f.at(&dir, "")));
 }
 
 /// Bazel as it answers for the workspace of floor, mid and app, and aside, which none of them uses.
@@ -619,10 +597,7 @@ fn a_program_that_never_starts_holds_the_project_to_its_end() {
 struct OfMembers(Machine);
 
 impl Confine for OfMembers {
-    fn run(&self, cancel: &Cancel, spec: &Spec) -> Result<RunResult> {
-        if spec.announce.is_some() {
-            return self.0.run(cancel, spec);
-        }
+    fn run(&self, _: &Cancel, spec: &Spec) -> Result<RunResult> {
         let write = |rel: String, body: &str| {
             let path = spec.export_dir.as_ref().unwrap().join(rel);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -670,8 +645,7 @@ fn a_workspaces_program_is_built_again_for_the_members_that_it_uses() {
     };
     let run_app = || {
         did(&|| {
-            let sink: Arc<Mutex<Vec<u8>>> = Default::default();
-            assert_eq!(run(&e, &top, &Pick::Member("app".into()), false, &[], sink.clone(), sink).unwrap().status, 0);
+            run(&e, &top, &Pick::Member("app".into()), false, &|_| Ok(())).unwrap();
         })
     };
     let add = |file: &str| {

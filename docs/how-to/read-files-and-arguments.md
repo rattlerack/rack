@@ -103,8 +103,7 @@ printf 'one\ntwo\nthree\n' > poem.txt
 "$(rack path)" poem.txt
 ```
 
-It prints `3`. Start the program itself, as here, and not with `rack run`: that runs it in [a sandbox](../explanation/trust-and-proofs.md#why-builds-are-confined) with
-none of your files, where it says `No such file or directory`.
+It prints `3`. While you work on it, `rack run -- poem.txt` does the same, and builds first when something has changed.
 
 What `main` returns is the program's exit status, so a script can tell what happened:
 

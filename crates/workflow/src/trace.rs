@@ -1,5 +1,5 @@
 //! rack trace: where a program spends its time, and what its threads wait for. The toolchain's own tracer adds probes to a
-//! copy of an executable, which then runs as rack run runs a program, and reads what the copy wrote.
+//! copy of an executable, which then runs confined, and reads what the copy wrote.
 //!
 //! What it traces is a build of its own, unless the finished program is asked for: every pass inlines most of a small
 //! program's functions, and what was inlined has no probe. No proof covers either.
@@ -283,7 +283,7 @@ impl std::io::Write for Tail {
     }
 }
 
-/// Runs the copy as rack run runs a program, and gives its status and why it was ended, if it was.
+/// Runs the copy in the sandbox, and gives its status and why it was ended, if it was.
 #[allow(clippy::too_many_arguments)]
 fn run_copy(e: &Env, s: &dyn Confine, name: &str, input: PathBuf, trace: &Path, args: &[String], stdout: Sink, stderr: Sink) -> Result<(i32, Option<String>)> {
     e.progress.hand_over();

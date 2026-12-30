@@ -126,7 +126,7 @@ rack build
 "$(rack path)"
 ```
 
-Start the program itself, as here, and not with `rack run`, which gives a program no network. In another terminal:
+`rack run` starts it too. In another terminal:
 
 ```sh
 curl -i http://127.0.0.1:8080/hello/Ada

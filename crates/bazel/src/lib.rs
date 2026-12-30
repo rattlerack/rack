@@ -38,6 +38,9 @@ mod watch;
 pub use bazel::{Chosen, EVENTS_LOG, FailedAction, KEEPS_PROOF_FILES, KeptResults, LINUX_LOGIC, LibraryProofs, Listed, Outcome, PROOF_FILES_SUFFIX, PROOF_MNEMONICS, RECORD_SUFFIX, Shared, Workspace, build, build_tree, can_repo, mod_graph, step_name, test};
 #[cfg(target_os = "linux")]
 pub use cgroup::{CONTROLLERS, Cgroups, Op, delegated, enter_scope, memory_cap, prepare};
+/// Set for the rack that starts itself in a scope of its own on Linux, which starts no other. A program that rack becomes has no use for it.
+pub const SCOPED: &str = "RACK_IN_SCOPE";
+
 pub use confine::{INIT_COMMAND, env_name};
 pub use init::{init, init_with};
 pub use inside::Facts;

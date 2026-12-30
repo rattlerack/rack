@@ -40,10 +40,6 @@ impl Confine for Played {
             spec.stdout.as_ref().unwrap().lock().unwrap().write_all(graph.as_bytes()).unwrap();
             return Ok(RunResult::default());
         }
-        // The program itself, under rack run.
-        if !has("build") && !has("test") {
-            return Ok(RunResult { started: true, ..RunResult::default() });
-        }
         let input = spec.input.as_ref().unwrap();
         let ran = Ran {
             line: spec.command.iter().skip_while(|w| !["build", "test"].contains(&w.as_str())).filter(|w| !w.starts_with("--") || *w == "--norun_validations").cloned().collect::<Vec<_>>().join(" "),
@@ -126,7 +122,7 @@ fn a_library_with_no_proofs_here_is_a_warning() {
     assert!(tested.passed && tested.not_proved == built.not_proved && said.matches(WARNING).count() == 1, "{tested:?} {said}");
     assert_eq!(ran[0].line, "test --norun_validations //.rack/own:app //:app.unproved //:app_test");
     // rack run says it before the program starts, of one that is there too.
-    let (_, _, said) = on(&p, |e| run(e, &p.dir, &Pick::Here, false, &[], Arc::new(Mutex::new(Vec::<u8>::new())), Arc::new(Mutex::new(Vec::<u8>::new()))));
+    let (_, _, said) = on(&p, |e| run(e, &p.dir, &Pick::Here, false, &|_| Ok(())).unwrap());
     assert!(said.contains("uses the program built at") && said.contains("app as a whole is not proved, since wire is not: `rack verify`") && !said.contains("warning:"), "{said}");
     // Where nothing has changed the same program is used, and it is no more proved than it was.
     let (again, ran, said) = on(&p, |e| build(e, &p.dir, &Pick::Here, false).unwrap());
@@ -202,8 +198,7 @@ fn a_can_that_names_other_platforms_alone_is_refused_before_the_build() {
     };
     refused("a build", on(&p, |e| build(e, &p.dir, &Pick::Here, false).map(|_| ())));
     refused("a test", on(&p, |e| test(e, &p.dir, &Pick::Here, false, None, false).map(|_| ())));
-    let sink = || Arc::new(Mutex::new(Vec::<u8>::new()));
-    refused("a run", on(&p, |e| run(e, &p.dir, &Pick::Here, false, &[], sink(), sink()).map(|_| ())));
+    refused("a run", on(&p, |e| run(e, &p.dir, &Pick::Here, false, &|_| Ok(()))));
 }
 
 // Beside a can with no proofs, one that is proved is compiled unproved all the same.
@@ -319,8 +314,7 @@ fn a_can_of_the_tests_with_no_proofs_here_costs_the_program_no_verdict() {
     assert!(tested.passed && ran[0].line == "test --norun_validations //.rack/own:app //:app //:app_test", "{ran:?}");
     let (again, ran, _) = on(&p, |e| build(e, &p.dir, &Pick::Here, false).unwrap());
     assert!(ran.is_empty() && again.built[0].verdict == Some(true) && again.not_proved == built.not_proved, "{again:?}");
-    let sink = || Arc::new(Mutex::new(Vec::<u8>::new()));
-    let (_, _, said) = on(&p, |e| run(e, &p.dir, &Pick::Here, false, &[], sink(), sink()));
+    let (_, _, said) = on(&p, |e| run(e, &p.dir, &Pick::Here, false, &|_| Ok(())).unwrap());
     assert!(said.contains("uses the program built at") && !said.contains("is not proved"), "{said}");
     let (installed, _, _) = on(&p, |e| install_project(e, &p.dir, ".", None, InstallOptions::default()).unwrap());
     assert!(installed.not_proved.is_empty(), "{installed:?}");

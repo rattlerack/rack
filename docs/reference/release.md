@@ -67,7 +67,7 @@ rack keeps the toolchain's archive in its cache, so the two take about 4.4 GiB t
 | Can archive | 16 MiB |
 | Project | 64 KiB manifest, 4 MiB lock, 256 resolved cans |
 | Cache | 12 GiB of cached archives by default; installed toolchains and project outputs are separate. rack refuses new data before passing the cap or the free disk, and says how to clean up (`rack cache prune`) |
-| A build, a check or a run | none but [what the computer has](cli.md#confinement) |
+| A build or a check | none but [what the computer has](cli.md#confinement) |
 | Catalog | 500 releases. It does not expire, and rack says so when it was issued more than 90 days ago |
 
 RattleRack guarantees no service level.

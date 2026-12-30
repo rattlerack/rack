@@ -94,14 +94,14 @@ The proofs are still checked, and rack says how many tests did not run. Run them
 rack does not run tests again that passed when nothing has changed since: it says when they passed. Run them all the same with
 `rack test --again`, for a test that fails only now and then.
 
-For a program, run it as a user would, in rack's sandbox, with its arguments after `--`:
+For a program, run it as a user would, with its arguments after `--`:
 
 ```sh
 rack run -- ARGUMENTS
 ```
 
 This starts the program that your last build made if nothing has changed since, and builds it first otherwise. It says
-which it did, and what has changed. [The reference](../reference/cli.md#when-rack-builds) lists what counts.
+which it did, and what has changed. The program then has your files, your terminal and the network, for as long as it runs. [The reference](../reference/cli.md#when-rack-builds) lists what counts.
 
 ## Build and measure
 

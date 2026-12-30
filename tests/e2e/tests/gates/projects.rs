@@ -323,7 +323,7 @@ fn t06(g: &Gate, lock: &[u8]) {
     assert!(report.contains("not a production-safety guarantee") && report.contains("base@1.1.0"), "the trust report:\n{report}");
     // rack run passes the program's status through.
     let ran = g.a.raw(&g.rack, &app, &["run"]);
-    assert!(ran.code == 11 && ran.stderr.contains("exited with status 11"), "run: {ran:?}");
+    assert!(ran.code == 11, "run: {ran:?}");
     // Once it is built, it is started without a build, until a source changes.
     let ran = g.a.raw(&g.rack, &app, &["run"]);
     assert!(ran.code == 11 && ran.stderr.contains("uses the program built at "), "a second run: {ran:?}");

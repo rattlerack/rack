@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 use rack_failure::{Code, Detail, Error, Result};
 
+use crate::SCOPED;
 use crate::spec::Limits;
 
 /// The filesystem magic of a cgroup v2 mount (statfs(2)).
@@ -156,9 +157,6 @@ pub(crate) fn has_scope(mount: &Path, self_file: &Path, pid: u32) -> bool {
         .and_then(|own| check_delegated(&own).map(|()| own))
         .is_ok_and(|own| read_lines(&own.join("cgroup.procs")).is_ok_and(|p| p == [pid.to_string()]))
 }
-
-/// Set for the rack that [`enter_scope`] starts, which starts no other.
-pub(crate) const SCOPED: &str = "RACK_IN_SCOPE";
 
 /// Puts this process in a delegated scope of its own when it has none, by becoming `systemd-run`,
 /// which becomes rack again with the same arguments, terminal and process id. Call it before

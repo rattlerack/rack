@@ -23,14 +23,12 @@ pub(crate) struct Machine {
     compiled: Arc<Mutex<Vec<String>>>,
     /// The files of the stage that the last build of a crate read, by path.
     read: Arc<Mutex<BTreeMap<String, String>>>,
-    /// The names of the files that the last program was started among.
-    pub started: Arc<Mutex<Vec<String>>>,
     /// What each script was given that ran confined.
     pub confined: Arc<Mutex<Vec<Spec>>>,
 }
 
 pub(crate) fn machine() -> Machine {
-    Machine { bazel: Played { theorem: "a theorem", ..Played::default() }, compiled: Default::default(), read: Default::default(), started: Default::default(), confined: Default::default() }
+    Machine { bazel: Played { theorem: "a theorem", ..Played::default() }, compiled: Default::default(), read: Default::default(), confined: Default::default() }
 }
 
 fn files(dir: &Path, rel: &str, out: &mut BTreeMap<String, String>) {
@@ -89,13 +87,6 @@ impl Confine for Machine {
         let programs: Vec<&String> = spec.results.iter().filter(|r| r.ends_with(".build_script.program")).collect();
         // The toolchain's tracer, which this machine has not.
         let Some(stage) = &spec.input else { return Ok(RunResult { exit_code: 1, ..RunResult::default() }) };
-        if let Some(announce) = &spec.announce {
-            let mut names: Vec<String> = fs::read_dir(stage).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
-            names.sort();
-            *self.started.lock().unwrap() = names;
-            announce();
-            return Ok(RunResult { started: true, ..RunResult::default() });
-        }
         let module = fs::read_to_string(stage.join("MODULE.bazel")).unwrap_or_default();
         if spec.command.iter().any(|w| w == "mod") && module.contains("bazel_dep(name = \"can.crc\"") {
             // app uses the can crc, whose script uses the can tool, which has one of its own.
@@ -417,7 +408,7 @@ fn every_command_that_builds_runs_it_and_verify_always_anew() {
     let s = Scripted::new("ls \"$OUT_DIR\"; touch \"$OUT_DIR/there\"; echo cargo::rerun-if-changed=data.txt");
     let verified = |s: &Scripted| s.on(|e, dir| verify(e, dir, &Pick::Here, false, None).map(drop));
     let tested = |s: &Scripted| s.on(|e, dir| test(e, dir, &Pick::Here, false, None, false).map(drop));
-    let ran = |s: &Scripted| s.on(|e, dir| run(e, dir, &Pick::Here, false, &[], Arc::new(Mutex::new(vec![])), Arc::new(Mutex::new(vec![]))).map(drop));
+    let ran = |s: &Scripted| s.on(|e, dir| run(e, dir, &Pick::Here, false, &|_| Ok(())));
     for (what, command) in [("test", &tested as &dyn Fn(&Scripted) -> (Result<()>, usize)), ("verify", &verified), ("run", &ran)] {
         let _ = fs::remove_dir_all(s.kept());
         let (r, runs) = command(&s);
@@ -876,10 +867,9 @@ fn the_programs_of_a_package_share_its_script() {
     let one = |name: &str| s.on(|e, dir| build(e, dir, &Pick::Bin(Box::new(Pick::Here), name.into()), false)).0;
     assert_eq!(one("helper").unwrap().built.len(), 1);
     want_code("no such program", one("ffi"), Code::InvalidArgument, "app has no program ffi: there are app, helper");
-    let run = |pick: &Pick| s.on(|e, dir| run(e, dir, pick, false, &[], Arc::new(Mutex::new(std::io::sink())), Arc::new(Mutex::new(std::io::sink())))).0;
+    let run = |pick: &Pick| s.on(|e, dir| run(e, dir, pick, false, &|program| Ok((program.is_file(), program.file_name().unwrap().to_owned())))).0;
     want_code("which to run is not said", run(&Pick::Here), Code::InvalidArgument, "app has several programs, app, helper: name the one to run with --bin NAME");
-    run(&Pick::Bin(Box::new(Pick::Here), "helper".into())).unwrap();
-    assert_eq!(*s.m.started.lock().unwrap(), ["helper"]);
+    assert_eq!(run(&Pick::Bin(Box::new(Pick::Here), "helper".into())).unwrap(), (true, "helper".into()));
     let (r, _) = s.on(|e, dir| {
         fs::write(dir.join("build.rt"), "#!/bin/sh\necho cargo::rustc-link-arg-bin=other=-s\n").unwrap();
         build(e, dir, &Pick::Here, false)

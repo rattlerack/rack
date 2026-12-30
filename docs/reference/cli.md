@@ -86,7 +86,7 @@ Bazel's total grows while it finds work, so a build gives no time left.
 | ↑ ↓ | Selects a step, and says how long it took or takes. |
 
 The view offers a key only while it does something. Ctrl-C works the same without a view. Once `rack run` has started
-your program, Ctrl-C is the program's: rack passes it on, waits, and exits with the program's own status.
+your program, rack has become it: Ctrl-C and Ctrl-Z are the program's.
 
 As lines, a step is told when it starts and ends, and how far it is every 10 seconds at most:
 
@@ -164,11 +164,11 @@ with their name in `details.field`.
 
 ### Confinement
 
-Every command that runs Bazel, the compiler, a proof check or a program runs it in rack's sandbox, but for a [build script](#build-scripts)
+Every command that runs Bazel, the compiler, a proof check or a test runs it in rack's sandbox, but for a [build script](#build-scripts)
 (on Linux bubblewrap with fresh namespaces, read-only inputs and, for `trace`, one file of at most 1 GiB for the trace, inside a cgroup v2 of its own;
 on a Mac [the system's own](../explanation/trust-and-proofs.md#why-builds-are-confined)).
 
-rack sets no limit on how long a build or a program takes, except under [`rack trace`](#a-trace), on the processors it uses, or on how much it writes and says. What it writes
+rack sets no limit on how long a build takes, on the processors it uses, or on how much it writes and says. What it writes
 while it runs lies on the disk, on Linux in [rack's cache](#files) and on a Mac in your folder for temporary files, and goes when it ends. Two bounds follow from
 what the computer has, so that a build that runs away is stopped before the computer is:
 
@@ -184,6 +184,9 @@ A build or check that one of them stops, or a full disk, [says which](../how-to/
 Bazel starts as many steps at once as rack may use processors, which `taskset` lowers on Linux, and no more than fit in memory by an estimate of each. For
 that it is told of the memory of the computer, or of the cgroup that rack runs in, less 2 GiB for what a build takes besides its steps, or 1 GiB on a Mac.
 
+`rack run` builds in the sandbox and then becomes the program, which is not confined: with the code of every can in it, it can do whatever you can.
+`rack trace` runs a program in the sandbox, [for 60 seconds at most](#a-trace).
+
 The registry's own builds of a can, and `rack can prepare`, [have limits](registry.md#what-a-cans-build-may-take).
 
 For the cgroup on Linux rack starts itself in a scope of its own, which your systemd
@@ -191,7 +194,7 @@ user session gives it. You have that session when you log in on the console, ove
 
 Without one, a command that confines fails with `UNSUPPORTED_HOST` (exit 3) and names what is
 missing. The commands that confine are `doctor` (its sandbox probe), `lock`, `update`, `check`, `build`, `test`,
-`verify`, `run`, `trace`, `install` (not `--list`) and `can prepare`. `lsp` confines the AnTT that it starts, and its checks confine themselves.
+`verify`, `run` (its build), `trace`, `install` (not `--list`) and `can prepare`. `lsp` confines the AnTT that it starts, and its checks confine themselves.
 
 ## Commands
 
@@ -218,7 +221,7 @@ missing. The commands that confine are `doctor` (its sandbox probe), `lock`, `up
 | `build` | Builds the project from its lock, or uses the last build [if nothing has changed since](#when-rack-builds), and prints the path of the result: a program's executable, or a library's compiled interface. It is in [the project's folder in rack's cache](#where-things-are), and `rack path` prints it again. Every proof is checked, or its [kept result](../explanation/trust-and-proofs.md#whose-checks-you-take) is taken where the compiler, the step's arguments and all that it reads are the same; what this build proves is kept for the next. A workspace with [large members](#large-members) is built in several builds, one after another. The proofs of a can [that has no published ones](../explanation/trust-and-proofs.md#a-can-without-published-proofs) are left out, with a warning. It fails with `RESOLUTION` (exit 5), before it builds anything, when that leaves a can to be built without proofs whose own `#![targets(…)]` does not name this platform. For a program that was proved as a whole on a Mac, rack also says what holds for its threads, when it can start any, and `verify` writes into the trust report all that [a verdict does not cover there](../explanation/trust-and-proofs.md#on-a-mac). | `{target, artifactPath, unchangedSince, verdict, toolchain, proofsChecked, proofResults, notProved, testsNotProved}`. `verdict` is whether a program was proved as a whole, or null for a library. A Mac's program that was proved as a whole also has `reach`, the compiler's own words on what its verdict does not cover: `{target, startsThreads, notes, threadNotes}`, with `threadNotes` only of a program that can start threads. `proofsChecked` is `false` when the proofs of a can were left out, and `notProved` lists each such can, `{name, version, provedOn}`, with the platforms that have its proofs. `testsNotProved` lists, in a workspace, the members [whose tests were left out](#whose-tests-are-proved), by name. `proofResults` is `{proved, taken, imported, published}`, counts of proof steps, where `taken` includes the last two, or null with a toolchain that cannot take results and where nothing was built. `unchangedSince` is the time of the build that was used, such as `2026-12-27T14:02:11Z`, or null for a new one; in a workspace each of the `members` has its own |
 | `test [NAME] [--again]` | Builds the project from its lock, as it ships and with its tests, every proof checked or its kept result taken, then runs the tests, or only [those that NAME names](#tests-by-name), and says how many ran. Where [nothing has changed](#when-rack-builds) since they passed, it runs nothing and says when that was; `--again` runs them all the same. A project [without tests](#a-project-without-tests) is built, and rack says that it has none. It leaves out the proofs that `build` does. It keeps no result of a build in which tests run, and does keep what it proves of [large members](#large-members) before that. | `{target, tests, notRun, unchangedSince, passed, only, notProved, testsNotProved}`: `tests` names each that ran, `notRun` counts those that NAME left out, `unchangedSince` is when they passed if they did not run again, or null, `only` is NAME or null, and `notProved` and `testsNotProved` are as for `build`; for a project without tests, `target` is null and `tests` empty |
 | `verify [--proof-files DIR]` | Checks every proof again from scratch, those of every can too, taking no result that was kept, imported or published, compiles the standard library itself, writes the trust report, and prints its path. It keeps what it proved for later builds. Of a workspace with [large members](#large-members) it takes what it has itself just proved, and no other result. With `--proof-files` it also leaves [every step's proof files](#proof-files) in DIR. It names each [foreign function](#foreign-code) whose contract the proofs take on trust, and each [build script](#build-scripts) that ran. | `{toolchain, lockSha256, proofsChecked, testsNotProved, assumed: [{by, crate, function, symbol, declaration}], notWhole, buildScripts, trustReportPath, proofFilesPath}`; `testsNotProved` is as for `build`, and `proofFilesPath` is DIR, or null without the option. `assumed` has each foreign function on trust, `by` the member whose proofs rest on it; `notWhole` the programs that are not proved as a whole, for their foreign code; and `buildScripts` the crates whose scripts ran |
-| `run [-- ARGS...]` | Runs the program in the sandbox with ARGS. It starts the one that the last build made if nothing has changed since, and [builds it first](#when-rack-builds) otherwise. Its stdout and stderr are the program's; rack's exit status is the program's. | none |
+| `run [-- ARGS...]` | Becomes the program, with ARGS: the one that the last build made if nothing has changed since, and otherwise one that it [builds first](#when-rack-builds), in the sandbox. The program is not confined. It has the current folder, your files, variables, terminal and network, and its exit status is its own. | none |
 | `trace [--as-built] [--probes FILE] [--rows N] [--viewer FILE] [-- ARGS...]` | Runs the program in the sandbox with ARGS and probes added, and shows [where its time went](#a-trace). No proof covers what runs. What the program writes goes to stderr. | `{program, status, stopped, asBuilt, proved, notes, report, viewer}`: `stopped` is why the program was ended early, or null; `proved` is `false`; `report` is the text; `viewer` is FILE, or null |
 | `doc [--private] [--open] [--out DIR]` | Writes the [reference pages](#reference-pages) of the project and its locked cans to its folder in rack's cache, in place of those there, and prints the path of the first. `--private` shows the private items of the project's own crates too, and `--open` shows the pages in your browser. `--out` writes them to DIR and leaves those in the cache as they are. DIR is a new or empty folder, or one that `rack doc --out` wrote, whose pages are then replaced. rack knows them by `rack-pages.sha256` there, and touches nothing if the folder has any other file, or a page that was changed. | `{path, crates: [{name, version, own, tests, path}]}`: `path` is the first page, and of each crate its reference; `own` is false for a can, and `tests` true for one that only the tests use |
 | `path [WHAT] [--member NAME] [--bin NAME]` | Prints [where something is](#where-things-are): what was built, or `log`, `report`, `docs` or `toolchain`. | `{path, builtAt}`: `builtAt` is when it was built, such as `2026-12-27T14:02:11Z`, and null for all but what was built |
@@ -392,7 +395,7 @@ One command at a time has a project, or a workspace with all its members. These 
 `proofs export`, `can prepare` without `--recipe`, and `init` below a workspace. An editor's checks are `rack check`, and wait too.
 A command waits for up to 30 minutes, then fails with `LOCKED`. Commands in different projects do not wait for each other here.
 
-`rack run` has the project while it checks, builds and copies the program into the sandbox, and lets it go when the program
+`rack run` has the project while it checks and builds, and lets it go when the program
 starts. A running program holds nothing: every command here goes through beside it, another `rack run` too, and none of them changes
 or ends it. It is the program as it was when it started, whatever is built meanwhile. `rack trace` has the project until its report is there.
 
@@ -751,10 +754,7 @@ A check that fails says nothing. It is recorded for `rack doctor`, and tried aga
 | 10 | `UNFINISHED` | The build, a proof, a test run or a check was ended before it had an answer: by a signal, a limit or a crash, or it could not start. It decides nothing about the code or its proofs. |
 | 130 | `CANCELLED` | You cancelled the command with Ctrl-C, or declined its question. |
 
-`rack run` exits with the program's own status once the program has started. A program that it starts is given none of your files. When one ends
-with another status than 0, rack says so on stderr, and on a line of its own how to start it with your files: `"$(rack path)"` with the same arguments, and the same
-`--member` and `--bin`. That line does not come after a program that you stopped with Ctrl-C, or that rack ended at one of [the limits](release.md#limits): there the
-cause is known. With `-q` rack says neither.
+Once `rack run` has started the program, the exit status is the program's own.
 
 ### Failure reports
 

@@ -2,15 +2,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::Read;
-use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::Path;
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use rack_bazel::{Confine, RunResult, Sink, Spec, Started};
+use rack_bazel::{Confine, RunResult, Sink, Spec};
 use rack_failure::{Code, Error, Result};
 use rack_transport::{Cancel, Running};
 
@@ -35,8 +32,6 @@ pub enum Build {
     Stubborn,
     /// rack itself fails in the middle of it.
     Panics,
-    /// It passes, and the program it makes is ended by the sandbox's time limit.
-    Overruns,
 }
 
 /// The build events that Bazel leaves.
@@ -73,7 +68,6 @@ impl Scripted {
             Ok("crashed") => Build::Ended(139),
             Ok("stubborn") => Build::Stubborn,
             Ok("panics") => Build::Panics,
-            Ok("overruns") => Build::Overruns,
             Ok(other) => panic!("no build is {other:?}"),
         };
         let ms = std::env::var("RACK_WORLD_LINE_MS").map_or(1, |v| v.parse().expect("milliseconds"));
@@ -110,22 +104,6 @@ impl Running for Playing {
             let mut told = fs::OpenOptions::new().create(true).append(true).open(Path::new(&world).join("told")).unwrap();
             std::io::Write::write_all(&mut told, if frozen { b"stop\n" } else { b"go on\n" }).unwrap();
         }
-    }
-}
-
-/// The user's program, running.
-struct Program(libc::pid_t);
-
-impl Running for Program {
-    fn interrupt(&self) -> bool {
-        // SAFETY: a signal to the group of the process this started.
-        unsafe { libc::kill(-self.0, libc::SIGINT) };
-        true
-    }
-
-    fn freeze(&self, frozen: bool) {
-        // SAFETY: as above.
-        unsafe { libc::kill(-self.0, if frozen { libc::SIGSTOP } else { libc::SIGCONT }) };
     }
 }
 
@@ -235,46 +213,6 @@ impl Scripted {
         }
         false
     }
-
-    /// Runs the user's program, which is a script here.
-    fn program(&self, cancel: &Cancel, spec: &Spec, announce: &Started) -> Result<RunResult> {
-        let name = spec.command[0].rsplit('/').next().unwrap();
-        // A copy of its own is started, as in the real sandbox.
-        let scratch = Path::new(&std::env::var("RACK_WORLD").unwrap()).join(format!("scratch-{}", std::process::id()));
-        fs::create_dir(&scratch).unwrap();
-        fs::copy(spec.input.as_ref().unwrap().join(name), scratch.join(name)).unwrap();
-        let mut child = Command::new(scratch.join(name)).args(&spec.command[1..]).current_dir(&scratch).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).process_group(0).spawn().unwrap();
-        let group = child.id() as libc::pid_t;
-        let _known = cancel.runs(Arc::new(Program(group)));
-        announce();
-        let mut out = child.stdout.take().unwrap();
-        let to = spec.stdout.clone();
-        let telling = std::thread::spawn(move || {
-            let mut buf = [0u8; 256];
-            while let Ok(n @ 1..) = out.read(&mut buf) {
-                say(&to, &String::from_utf8_lossy(&buf[..n]));
-            }
-        });
-        // The watchdog, as the real sandbox has it.
-        let (began, mut result) = (Instant::now(), RunResult { started: true, ..RunResult::default() });
-        let status = loop {
-            if let Some(status) = child.try_wait().unwrap() {
-                break status;
-            }
-            result.cancelled = cancel.is_cancelled();
-            result.timed_out = self.build == Build::Overruns && began.elapsed() > Duration::from_millis(300);
-            if result.cancelled || result.timed_out {
-                // SAFETY: a signal to the group of the process this started, which is not waited for yet.
-                unsafe { libc::kill(-group, libc::SIGKILL) };
-                break child.wait().unwrap();
-            }
-            std::thread::sleep(Duration::from_millis(5));
-        };
-        telling.join().unwrap();
-        fs::remove_dir_all(&scratch).unwrap();
-        result.exit_code = status.code().unwrap_or_else(|| 128 + status.signal().unwrap());
-        Ok(result)
-    }
 }
 
 /// The folder of the module that Bazel made this path for: a member of a workspace is one of its own, and a project alone is
@@ -316,9 +254,6 @@ impl Confine for Scripted {
         if let Ok(world) = std::env::var("RACK_WORLD") {
             let mut limits = fs::OpenOptions::new().create(true).append(true).open(Path::new(&world).join(LIMITS)).unwrap();
             std::io::Write::write_all(&mut limits, format!("{:?}\n", spec.limits).as_bytes()).unwrap();
-        }
-        if let Some(announce) = &spec.announce {
-            return self.program(cancel, spec, announce);
         }
         // The trial of a quick check, which passes.
         if spec.command[0] == "bash" {
@@ -403,6 +338,6 @@ impl Confine for Scripted {
 /// The tests of a project whose tests are run by name.
 const TESTS: [&str; 2] = ["app::adds", "app::clamps"];
 
-/// The program every build makes: it greets, or prints a file, or it runs until it is interrupted, and then ends as it likes. It ends with its rack too, as
-/// the real sandbox sees to.
-const PROGRAM: &str = "#!/bin/sh\n[ \"$1\" = once ] && { echo \"hello $2\"; exit 0; }\n[ \"$1\" = reads ] && { cat \"$2\"; exit $?; }\ntrap 'echo interrupted; exit 7' INT\necho ready\nwhile kill -0 $PPID 2> /dev/null; do sleep 0.05; done\n";
+/// The program every build makes: it runs until it is interrupted, and then ends as it likes. It ends with the journey that
+/// started it too. Told `perl`, it becomes that.
+const PROGRAM: &str = "#!/bin/sh\n[ \"$1\" = once ] && { echo \"hello $2\"; exit 0; }\n[ \"$1\" = perl ] && exec \"$@\"\ntrap 'echo interrupted; exit 7' INT\necho ready\nwhile kill -0 $PPID 2> /dev/null; do sleep 0.05; done\n";

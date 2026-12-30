@@ -113,7 +113,7 @@ fn a_running_program_has_ctrl_c_and_its_own_status() {
     assert_eq!(e.code, 7, "{e:?}");
     // The user stopped it, so nothing is said of files that it was not given.
     let said: Vec<&str> = e.screen.iter().map(|l| l.trim_start_matches("^C")).collect();
-    assert_eq!(said, [TOLD_ONCE, "ready", "interrupted", "rack: the program exited with status 7"]);
+    assert_eq!(said, [TOLD_ONCE, "ready", "interrupted"]);
     // It is built by now, and starts with no build.
     let mut s = w.rack("app", &["run"]).terminals(true, true, true).start();
     s.sees("ready").types(CTRL_C);
@@ -155,8 +155,8 @@ fn a_running_program_leaves_the_project_to_other_commands() {
     let e = s.end();
     assert!(e.code == 7 && e.screen.iter().any(|l| l.trim_start_matches("^C") == "interrupted"), "{e:?}");
     assert_eq!(staged(&w), [""; 0]);
-    // However rack is ended, nothing of the program is left in the project, without a next command to clear it.
-    for (signal, code) in [(libc::SIGTERM, 130), (libc::SIGKILL, 128 + libc::SIGKILL)] {
+    // It is one process, so a signal to what was rack is the program's.
+    for (signal, code) in [(libc::SIGTERM, 128 + libc::SIGTERM), (libc::SIGKILL, 128 + libc::SIGKILL)] {
         let s = start();
         // SAFETY: the process is the one this test started, and is not waited for yet.
         unsafe { libc::kill(s.pid(), signal) };
@@ -165,23 +165,37 @@ fn a_running_program_leaves_the_project_to_other_commands() {
     }
 }
 
+// rack becomes the program: it has the folder, the variables, the files, the input and the terminal of whoever ran it, as if they had
+// started it themselves, and nothing of rack's.
 #[test]
-fn a_program_that_rack_ends_is_told_of_on_the_terminal_too() {
-    let w = world("ended");
-    let e = w.rack("app", &["run"]).terminals(true, true, true).build("overruns").run();
-    // The limit is the cause, so nothing is said of files that it was not given.
-    assert_eq!(e.screen, [TOLD_ONCE, "ready", "warning: the program was ended: it ran past its time limit", "rack: the program exited with status 137"]);
-    assert!(e.code == 137 && e.given_back, "{e:?}");
+fn a_running_program_has_what_the_person_has() {
+    let w = world("mine");
+    builds(&w);
+    std::fs::write(w.at("mine.txt"), "a file of mine\n").unwrap();
+    let says = "use Cwd; open F, '../mine.txt' or die; print <F>; print Cwd::getcwd(), qq(\n); print $ENV{MINE}, qq(\n), exists $ENV{RACK_IN_SCOPE} ? 'in a scope' : 'none of racks', qq(\n), scalar <STDIN>, -t STDERR ? 1 : 0, qq(\n); exit 9";
+    let e = w.rack("app", &["run", "--", "perl", "-e", says]).env("MINE", Some("my variable")).env("RACK_IN_SCOPE", Some("1")).input("typed\n").run();
+    let folder = std::fs::canonicalize(w.at("app")).unwrap();
+    assert_eq!(e.stdout.lines().collect::<Vec<_>>(), ["a file of mine", folder.to_str().unwrap(), "my variable", "none of racks", "typed", "1"], "{e:?}");
+    assert_eq!(e.code, 9);
+}
 
-    // SIGTERM is not the program's: it cancels the command, whatever that runs.
-    let mut s = w.rack("app", &["run"]).terminals(true, true, true).start();
-    s.sees("ready");
-    // SAFETY: the process is the one this test started, and is not waited for yet.
-    unsafe { libc::kill(s.pid(), libc::SIGTERM) };
-    let e = s.end();
-    assert!(e.screen[0].starts_with("uses the program built at "), "{e:?}");
-    assert_eq!(e.screen[1..], ["ready", "error: rack run was cancelled before it was done"]);
-    assert_eq!(e.code, 130);
+// It runs for as long as it likes, with the network: a server that is first asked after more than a minute answers.
+#[test]
+fn a_running_server_is_not_ended_and_can_be_asked() {
+    use std::io::{Read, Write};
+    let w = world("server");
+    builds(&w);
+    let serve = "use IO::Socket::INET; $| = 1; my $s = IO::Socket::INET->new(Listen => 1, LocalAddr => '127.0.0.1') or die; print 'port ', $s->sockport, qq(.\n); my $c = $s->accept; my $asked = <$c>; print $c qq(you asked $asked); close $c";
+    let mut s = w.rack("app", &["run", "--", "perl", "-e", serve]).terminals(true, true, true).start();
+    s.sees("port ").sees(".");
+    let port: u16 = s.screen().iter().find_map(|l| l.strip_prefix("port ")?.strip_suffix('.')?.parse().ok()).unwrap();
+    s.waits(61_000);
+    let mut asks = std::net::TcpStream::connect(("127.0.0.1", port)).expect("the server is there");
+    asks.write_all(b"after a minute\n").unwrap();
+    let mut answer = String::new();
+    asks.read_to_string(&mut answer).unwrap();
+    assert_eq!(answer, "you asked after a minute\n");
+    assert_eq!(s.end().code, 0);
 }
 
 #[test]

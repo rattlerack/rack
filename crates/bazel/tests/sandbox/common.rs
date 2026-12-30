@@ -95,7 +95,7 @@ fn watchdog_ends_timed_out_and_cancelled_runs() -> Outcome {
     Ok(())
 }
 
-/// Runs `script` announced, as rack run runs a program, and calls `then` with its token once it wrote
+/// Runs `script` announced, as rack trace runs a program, and calls `then` with its token once it wrote
 /// "ready".
 pub fn announced(s: &Sandbox, script: &str, limits: Limits, then: impl FnOnce(&Cancel) + Send + 'static) -> (RunResult, String) {
     let (out, cancel) = (Arc::new(Mutex::new(Vec::<u8>::new())), Cancel::new());

@@ -3,7 +3,8 @@ use std::path::{Path, PathBuf};
 
 use rack_failure::Code;
 
-use crate::cgroup::{SCOPED, cap_from, check_delegated, has_scope, needs_scope, scoped};
+use crate::SCOPED;
+use crate::cgroup::{cap_from, check_delegated, has_scope, needs_scope, scoped};
 
 #[test]
 fn test_a_scope_is_started_only_by_a_rack_that_has_none_and_can_and_only_once() {

@@ -75,7 +75,7 @@ rack build
 ```
 
 It prints where the executable is, a path in rack's cache. `rack path` prints it again whenever you need it. Run the
-program in rack's sandbox. Nothing has changed since
+program. Nothing has changed since
 the build, so `run` starts the program that is there and says when it was built. After a change it builds and checks
 the program again first:
 
@@ -105,8 +105,7 @@ cp "$(rack path)" ~/programs/demo
 ~/programs/demo; echo $?
 ```
 
-It prints `0`, the program's exit status. Outside rack's sandbox it runs like any other program you
-start.
+It prints `0`, the program's exit status. It runs like any other program you start.
 
 ## Build it again from a copy
 
@@ -143,7 +142,7 @@ that, offline, it cannot learn of revocations issued since it last fetched the c
 ## What you did
 
 You installed a checked toolchain without building a compiler, built and tested a program with every
-proof checked, ran it confined and unconfined, and reproduced the build from the project's files
+proof checked, ran it from the project and by itself, and reproduced the build from the project's files
 alone, offline. Next:
 
 - [Rattle examples](examples.md): a loop with an invariant, and a proof by hand

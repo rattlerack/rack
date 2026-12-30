@@ -63,31 +63,6 @@ fn after_every_command_a_project_holds_only_what_is_committed() {
     }
 }
 
-// A program finds none of the user's files in rack run. What rack then says is the line that starts it with them, as a shell reads it.
-#[test]
-fn a_program_that_fails_is_shown_how_to_start_with_the_users_files() {
-    let w = world("by-itself");
-    for (dir, flags) in [("app", &[][..]), ("site", &["--member", "probe"])] {
-        fs::write(w.at(dir).join("a friend's note.txt"), "read\n").unwrap();
-        let e = w.rack(dir, &[&["run"], flags, &["--", "reads", "a friend's note.txt"]].concat()).terminals(false, false, false).run();
-        assert!(e.code == 1 && e.stdout.is_empty(), "{e:?}");
-        let (_, said) = e.stderr.split_once("rack: the program exited with status 1\n").expect("its status");
-        let line = said.strip_prefix("rack: it was given none of your files. This starts it with them: ").expect("the line").strip_suffix('\n').unwrap();
-        assert_eq!(line.lines().count(), 1, "{e:?}");
-
-        let asked = [&["path"], flags].concat();
-        let script = format!("rack() {{ [ \"$*\" = '{}' ] && echo '{}'; }}\n{line}\n", asked.join(" "), path(&w, dir, flags).display());
-        let ran = Command::new("sh").args(["-c", &script]).current_dir(w.at(dir)).output().unwrap();
-        assert!(ran.status.success() && ran.stdout == b"read\n", "{script}{ran:?}");
-
-        // Nothing of it after a program that ended well, nor for one who asked for quiet.
-        let e = run(&w, dir, &[&["run"], flags, &["--", "once", "there"]].concat());
-        assert!(e.stdout == "hello there\n" && !e.stderr.contains("your files"), "{e:?}");
-        let e = w.rack(dir, &[&["-q", "run"], flags, &["--", "reads", "a friend's note.txt"]].concat()).terminals(false, false, false).run();
-        assert!(e.code == 1 && e.stderr.is_empty(), "{e:?}");
-    }
-}
-
 // What rack lsp starts to know the types ends soon where another rack holds the project, by a status of its own: it is no fault of the text.
 #[test]
 fn what_tells_the_types_does_not_wait_for_a_build() {

@@ -251,14 +251,13 @@ fn every_command_that_compiles_says_what_a_crate_lacks() {
     write(&program, &rack_project::read_manifest(&program).unwrap());
     lock_by_hand(&f, &program);
     let says = nothing_named("bump", "src/main.rt:1:5");
-    let sink = || std::sync::Arc::new(std::sync::Mutex::new(std::io::sink()));
     let want = "toolchain 0.1.0 does not have `bump`, a library that this crate uses: select a newer one with `rack toolchain use`";
     let step = ("//:app", "RattleBodies");
     for (what, e) in [
         ("build", refused(&f, step, &says, |e| build(e, &program, &Pick::Here, false))),
         ("test", refused(&f, step, &says, |e| test(e, &program, &Pick::Here, false, None, false))),
         ("verify", refused(&f, step, &says, |e| verify(e, &program, &Pick::Here, false, None))),
-        ("run", refused(&f, step, &says, |e| run(e, &program, &Pick::Here, false, &[], sink(), sink()))),
+        ("run", refused(&f, step, &says, |e| run(e, &program, &Pick::Here, false, &|_| Ok(())))),
         ("install --path", refused(&f, step, &says, |e| install_project(e, &program, ".", None, InstallOptions::default()))),
     ] {
         assert_eq!((e.code, e.message.as_str()), (Code::BuildFailed, want), "{what}");

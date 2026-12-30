@@ -221,14 +221,14 @@ rack says so. rack never locks again on its own: a stale lock fails with status 
         json: false,
         rest: true,
         steps: &["inputs", "proof results", "build", "result"],
-        what: "run the program confined, built first if anything changed",
+        what: "run the program, built first if anything changed",
         more: "Starts the program that the last build made when its files, its lock, the toolchain, the
 build's options and rack are the same as then, and builds it first otherwise. It says
 which, and what has changed. A program that rack did not build here, or that was changed
-since, is never started. The output is the program's, and so are Ctrl-C and the exit
-status once it has started: rack exits with its status, or 128 plus the signal that
-ended it. The program is given none of your files: to start it with them, run
-\"$(rack path)\" with its arguments.",
+since, is never started. rack then becomes the program: it runs in the current folder,
+with your files, variables, terminal and network, for as long as it likes, and its exit
+status is its own. So it, and the code of every can in it, can do whatever you can. Only
+its build is confined.",
         ..PLAIN
     },
     Command {
