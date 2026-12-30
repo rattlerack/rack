@@ -21,6 +21,8 @@ use rack_progress::Progress;
 use rack_failure::{Code, Error, Result};
 
 pub mod ask;
+mod attributes;
+mod authored;
 mod bins;
 mod builds;
 mod built;
@@ -47,6 +49,8 @@ pub(crate) mod txn;
 mod workspace;
 
 pub use ask::{Asked, ask};
+pub use attributes::{ATTRIBUTES, Attribute, Rule, Unsaid};
+pub use authored::{BUILD_FILES, NotTaken, Unsettled, not_taken, settled, unreadable};
 pub use bins::{BINS, Bin, BinsRefusal, chosen, decide_bins, started};
 pub use built::{BuiltAction, BuiltFacts, Ended, Need, RecordKind, RecordPlace, RecordStep, Tests, Work, WorkWhy, after, decide_built};
 pub use clear::{Cleared, Kept, Unfinished, bytes_under};
@@ -69,7 +73,7 @@ pub use builds::{Build, PlannedMember, builds, built};
 pub use proofs::{Fault, Harm, ImportFacts, ImportVerdict, Library, Purpose, RecordAction, RecordFacts, Reuse, budget, decide_import, decide_record, kept, library, reuse};
 pub use skills::{Action, At, Found, SKILLS, SKILLS_RECORD, Skills, SkillsPlan, SkillsWritten, decide_file, decide_skills, skills_toolchain};
 pub use given::Given;
-pub use source::{Files, Shown, project_calls_rust, project_has_script, project_shows, project_shows_tests};
+pub use source::{Files, Shown, project_asks_for_feature, project_calls_rust, project_has_script, project_shows, project_shows_tests};
 pub use workspace::{CanCode, CrateCode, Member, Part, Place, SOURCE_FOLDERS, Source, WORKSPACE_FILE, Workspace, init_member, lists_none, locate, member_path, workspace_above};
 pub use txn::{DEFAULT_PROJECT_WAIT, Project, STATE_DIR, TRANSACTED};
 

@@ -429,20 +429,32 @@ impl Workspace {
     }
 
     /// The BUILD.bazel that rack writes for the package of this manifest, alone, with these files. `below` adds the foreign code of the crates below it.
-    pub fn build_of_package<'a>(manifest: &Manifest, files: impl Into<Files<'a>>, below: impl FnOnce(&mut Linked)) -> Result<Vec<u8>> {
+    /// `asked` is what its crates are given, where the files do not have that on record.
+    pub fn build_of_package<'a>(manifest: &Manifest, files: impl Into<Files<'a>>, asked: &BTreeMap<String, Given>, below: impl FnOnce(&mut Linked)) -> Result<Vec<u8>> {
         let files = files.into();
-        let w = Workspace::alone(manifest.clone(), vec![])?.unrolled(files)?;
+        let w = Workspace { asked: asked.clone(), ..Workspace::alone(manifest.clone(), vec![])? }.unrolled(files)?;
         let m = w.by_name(&manifest.name).expect("an unrolled workspace has its packages");
-        let shown = m.shows(files)?;
+        let code = w.code(files, &CanCode::new())?;
+        let shown = code[&manifest.name].0;
         let mut linked = Linked::alone(&manifest.name, shown);
         below(&mut linked);
-        m.build_file(shown, &linked, &w.programs_given(&manifest.name, &w.code(files, &CanCode::new())?))
+        m.build_file(shown, &linked, &w.programs_given(&manifest.name, &code))
     }
 
     /// Whether a build has the members as modules below a root of rack's own: those of a listed workspace, and the programs of a package that has
     /// several. A project of one crate is the root itself.
     pub fn is_apart(&self) -> bool {
         self.listed || self.members.len() > 1
+    }
+
+    /// Whether the package of this manifest, alone, with these files, has a library on record that not every crate is given.
+    pub fn package_has_libraries<'a>(manifest: &Manifest, files: impl Into<Files<'a>>) -> Result<bool> {
+        let files = files.into();
+        let code = Workspace::alone(manifest.clone(), vec![])?.unrolled(files)?.code(files, &CanCode::new())?;
+        Ok(code.values().any(|(shown, _)| {
+            let of_script = if shown.script { shown.given.script.without(Given::every_scripts()) } else { Default::default() };
+            !shown.given.own.and(shown.given.tests).and(of_script).is_empty()
+        }))
     }
 
     /// What each program of `src/bin` in the package `name` is given, by its crate's name. The workspace is unrolled, and `code` says what its members show.

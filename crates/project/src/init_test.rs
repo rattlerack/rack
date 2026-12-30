@@ -49,6 +49,7 @@ fn init_makes_bin_and_lib_projects() {
         let files: Vec<String> = tree(&res.path).into_keys().filter(|p| !p.ends_with('/')).collect();
         assert_eq!(files, want_files, "{kind}: files");
         let mut want = manifest(name, kind, "0.1.0", "0.1.0", &[]);
+        want.const_eval = true;
         if kind == "lib" {
             want.description = Some("Describe example here, in 1 to 256 characters".into());
             want.homepage = Some("https://example.test/example".into());

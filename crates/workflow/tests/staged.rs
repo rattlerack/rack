@@ -34,7 +34,7 @@ fn main() {
         quick(&s, &staged(&dir, &m, &toolchain_dir, &toolchain, vec![], None), Path::new(&args[3]), None).0.unwrap();
         return;
     }
-    let tests: [Test; 21] = [
+    let tests: [Test; 22] = [
         ("a_library_over_c_is_linked_without_a_test", a_library_over_c_is_linked_without_a_test),
         ("a_program_calls_the_c_that_its_build_script_compiled", a_program_calls_the_c_that_its_build_script_compiled),
         ("a_build_that_fills_its_scratch_decides_nothing", a_build_that_fills_its_scratch_decides_nothing),
@@ -49,6 +49,7 @@ fn main() {
         ("quick_check_of_a_crate_without_tests", quick_check_of_a_crate_without_tests),
         ("a_can_of_the_tests_left_out_costs_no_verdict", a_can_of_the_tests_left_out_costs_no_verdict),
         ("const_eval_takes_another_cans_layout", const_eval_takes_another_cans_layout),
+        ("a_failure_says_what_the_crate_lacks", a_failure_says_what_the_crate_lacks),
         ("a_large_crate_is_proved_with_few_threads", a_large_crate_is_proved_with_few_threads),
         ("quick_check_of_a_program_with_cans", quick_check_of_a_program_with_cans),
         ("quick_check_survives_a_kill", quick_check_survives_a_kill),
@@ -142,6 +143,7 @@ fn staged(dir: &Path, m: &Manifest, toolchain_dir: &Path, toolchain: &ToolchainM
         scripts: Default::default(),
             code: Default::default(),
             cans: Default::default(),
+            whose: Default::default(),
     }
 }
 
@@ -217,7 +219,9 @@ fn const_eval_takes_another_cans_layout() -> Outcome {
     assert_eq!(err.as_ref().err().map(|e| e.code), Some(Code::ProofFailed), "without const-eval: {err:?}\n{}", diagnostics(&run));
     // Each constant is named, with its place and what the crate lacks.
     let line_of = |text: &str| TABLE.lines().position(|l| l.starts_with(text)).unwrap() as u32 + 1;
-    let refused = err.unwrap_err().failures;
+    let err = err.unwrap_err();
+    assert_eq!(err.message, "a constant of this crate needs another crate's code or layout: write `const-eval = true` in rack.toml, above [dependencies], then run `rack lock`");
+    let refused = err.failures;
     for constant in ["static TABLE", "const BYTES"] {
         let named = |f: &Failure| matches!(f, Failure::Compiler { message, place: Some(p), .. } if message.contains("lacks `const_eval = True`") && p.file == "src/lib.rt" && p.line == line_of(constant));
         assert!(refused.iter().any(named), "{constant}: {refused:?}");
@@ -240,6 +244,48 @@ fn const_eval_takes_another_cans_layout() -> Outcome {
     }
     let status = std::process::Command::new(&run.unwrap().artifacts[0].1).status().unwrap();
     assert_eq!(status.code(), Some(7), "the program exited with {status}");
+    Ok(())
+}
+
+const HELD: &str = "//! A constant that no proof knows without const-eval.\n\n/// Seven, worked out.\npub const HELD: Option<u8> = Some(3 + 4);\n";
+const HOLDER: &str = "//! Two constants, a can's and its own.\n\nconst OWN: (u8, u8) = (1, 1 + 1);\n\n#[total]\npub fn held() -> Option<u8>\n    ensures { result ≡ Some 7 }\n{\n    held::HELD\n}\n\n#[total]\npub fn own() -> u8\n    ensures { result ≡ 2 }\n{\n    OWN.1\n}\n";
+// rack reads the compiler's own words for what a crate lacks, so a toolchain that has others for it fails here: a library named in a path and one in
+// that of a macro, whose name the message does not have; and a constant without a value, which it does not mention at all.
+fn a_failure_says_what_the_crate_lacks() -> Outcome {
+    let (s, toolchain_dir, toolchain) = real_toolchain()?;
+    let home = Home::new("lacks");
+    let cancel = Cancel::new();
+    for (name, library, source) in [("calling", "access", "access::lent_local! { mod m: u8, uses [std] }\n"), ("naming", "alloc", "pub fn length(x: alloc::vec::Vec<u8>) -> usize {\n    x.len()\n}\n")] {
+        let (dir, m) = new_project(&home, &toolchain, name, "lib", &BTreeMap::new(), source);
+        let (run, err) = build_staged(&cancel, &s, &staged(&dir, &m, &toolchain_dir, &toolchain, vec![], None), &home.path().join(format!("out-{name}")));
+        let err = err.expect_err("a crate was built without the library that it names");
+        assert_eq!((err.code, err.message), (Code::BuildFailed, format!("`{library}` is a library of the toolchain that BUILD.bazel does not give this crate yet: run `rack lock`")), "{}", diagnostics(&run));
+    }
+
+    let can = Library::new("held", "1.0.0", &[], HELD.into(), &[&toolchain.id]);
+    let archive = can.archive().unwrap();
+    let record = can.record(&archive, Time::now());
+    let cas = home.path().join("cas");
+    fs::create_dir_all(cas.join("sha256")).unwrap();
+    fs::write(cas.join("sha256").join(&record.archive.sha256), archive).unwrap();
+    let locked = rack_schema::LockedCan { name: "held".into(), version: "1.0.0".into(), archive_sha256: record.archive.sha256.clone(), dependencies: BTreeMap::new() };
+    let facts = rack_workflow::check_can_archive(fs::File::open(cas.join("sha256").join(&record.archive.sha256)).unwrap(), &record, home.path()).unwrap();
+    let (dir, m) = new_project(&home, &toolchain, "holder", "lib", &BTreeMap::from([("held".to_string(), "1.0.0".to_string())]), HOLDER);
+    let st = Staged { expect: Some(vec![locked]), cans: [("held".to_string(), facts)].into(), ..staged(&dir, &m, &toolchain_dir, &toolchain, vec![rack_registry::Release { record, yanked: false }], Some(cas)) };
+    let (run, err) = build_staged(&cancel, &s, &st, &home.path().join("out-holder"));
+    let err = err.expect_err("a proof knew a constant that Rattle leaves out");
+    assert_eq!(err.code, Code::ProofFailed, "{err}\n{}", diagnostics(&run));
+    let hint = err.hinted().unwrap_or_else(|| panic!("no word of the constants: {err:?}"));
+    let own = "the proof does not know the value of `OWN` (src/lib.rt:3), since this crate is built without `const-eval`. If the goal needs it, write `const-eval = true` in rack.toml, above [dependencies], and run `rack lock`";
+    let cans = "the proof does not know the value of `HELD` in the can held, which was published without `const-eval`. If the goal needs it, only its author can mend that, by a version with `const-eval = true` in its rack.toml";
+    assert!([own, cans].contains(&hint), "{hint}");
+    // With the setting its own is known, and the can's is all that is left.
+    let on = Manifest { const_eval: true, ..m };
+    fs::write(dir.join(rack_project::MANIFEST_FILE), on.text()).unwrap();
+    write_build(&dir, &on);
+    let (run, err) = build_staged(&cancel, &s, &Staged { workspace: Workspace::alone(on, vec![]).unwrap(), ..st }, &home.path().join("out-on"));
+    let err = err.expect_err("a proof knew a can's constant that Rattle leaves out");
+    assert_eq!((err.failures.len(), err.hinted()), (1, Some(cans)), "{err}\n{}", diagnostics(&run));
     Ok(())
 }
 

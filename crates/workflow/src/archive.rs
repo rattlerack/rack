@@ -143,7 +143,7 @@ pub(crate) fn unpack_can(archive: impl Read, r: &CanRecord, dest: &Path) -> Resu
     let want_module = rack_project::generate_module(&m, &generation_toolchain(&m.toolchain))?;
     let shown = rack_project::project_shows(dest)?;
     let named = rack_project::Linked::named_in(&read(BUILD_FILE)?);
-    let want_build = Workspace::build_of_package(&m, dest, |linked| linked.extend_beyond(&|name| name == m.name, &named))
+    let want_build = Workspace::build_of_package(&m, dest, &Default::default(), |linked| linked.extend_beyond(&|name| name == m.name, &named))
         .map_err(|e| Error::wrap(Code::Integrity, e, format!("can {key} is no package that rack builds")).with("can", key.clone()))?;
     for (name, want) in [(BUILD_FILE, want_build), (MODULE_FILE, want_module)] {
         if read(name)? != want {

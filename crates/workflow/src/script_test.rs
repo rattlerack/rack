@@ -129,7 +129,10 @@ pub(crate) struct Scripted {
 impl Scripted {
     /// `script` is what it does after it has told that it runs.
     pub fn new(script: &str) -> Scripted {
-        let f = Fixture::new();
+        Scripted::over(Fixture::new(), script)
+    }
+
+    pub fn over(f: Fixture, script: &str) -> Scripted {
         let dir = f.project("app", "bin");
         let s = Scripted { m: machine(), runs: dir.join("../runs"), dir, f };
         s.write("data.txt", "one\n");

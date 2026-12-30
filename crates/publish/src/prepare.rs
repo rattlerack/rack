@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use rack_failure::{Code, Error, Result};
 use rack_licenses::is_licence_file;
+use rack_project::NotTaken;
 use rack_schema::{EntryVersion, Manifest, ToolchainManifest, Status};
 
 use crate::archive::{archive_name, pack};
@@ -217,6 +218,8 @@ pub struct Source {
     pub recipe: Option<String>,
     /// The cans below it that call C, where a recipe packages it.
     pub foreign: Vec<String>,
+    /// What its crates are given of the toolchain's library, where a recipe packages it, as [`rack_project::Given::table`] has it.
+    pub libraries: std::collections::BTreeMap<String, rack_schema::Libraries>,
     /// The author's licence files that are not known texts and are left out knowingly.
     pub left_out: Vec<String>,
 }
@@ -226,7 +229,7 @@ pub fn source_of(dir: &Path, c: &Compared, licences_left_out: &[String]) -> Resu
     let Compared::Commit { commit, .. } = c else { return Ok(None) };
     let git = Git::new(dir);
     let Some(repository) = git.origin() else { return Ok(None) };
-    Ok(Some(Source { repository, folder: git.folder()?, commit: commit.clone(), pushed: git.is_on(commit, &["refs/remotes/origin"])?, recipe: None, foreign: vec![], left_out: licences_left_out.to_vec() }))
+    Ok(Some(Source { repository, folder: git.folder()?, commit: commit.clone(), pushed: git.is_on(commit, &["refs/remotes/origin"])?, recipe: None, foreign: vec![], libraries: Default::default(), left_out: licences_left_out.to_vec() }))
 }
 
 /// The version's table for the can's entry in the index, in a prepared can's folder.
@@ -240,6 +243,8 @@ pub struct Prepared {
     /// The version's table for the can's entry in the index, and its file; none when the project
     /// is not in a GitHub repository.
     pub version: Option<(PathBuf, String)>,
+    /// What the crate's author says in a build file of their own and a recipe's can does not take over.
+    pub not_taken: Vec<NotTaken>,
 }
 
 /// Makes what a library's author submits (sections 8.2 and 8.4, F13) from its can tree, checked
@@ -271,6 +276,7 @@ pub fn write_prepared(t: &Tree, toolchain: &ToolchainManifest, source: Option<&S
                 sha256: sha256.clone(),
                 recipe: s.recipe.clone(),
                 foreign: s.foreign.clone(),
+                libraries: s.libraries.clone(),
                 // Whoever submits it knows what its script looks for.
                 packages: vec![],
                 left_out: s.left_out.clone(),
@@ -282,5 +288,5 @@ pub fn write_prepared(t: &Tree, toolchain: &ToolchainManifest, source: Option<&S
             Some((path, text))
         }
     };
-    Ok(Prepared { archive_path, sha256, version })
+    Ok(Prepared { archive_path, sha256, version, not_taken: vec![] })
 }

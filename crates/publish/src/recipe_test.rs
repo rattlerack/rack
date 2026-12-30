@@ -69,7 +69,7 @@ fn submit(f: &Fixture, want: &Tree, edit: Option<&dyn Fn(&Path)>) -> Submitted {
         commit: git(&clone, &["rev-parse", "HEAD"]),
         sha256: rack_project::sha256(&pack("hexbite", "1.0.0", want).unwrap()),
         recipe: Some(recipe.digest()),
-        foreign: vec![],
+        foreign: vec![], libraries: Default::default(),
         packages: vec![],
         left_out: vec![],
         state: Status::Active,
@@ -118,7 +118,7 @@ fn test_a_recipe_packages_a_program() {
     let s = submit(&f, &tree, None);
     let (p, ..) = package_head(&s.clone.join("checker"), &alone(tree.get(MANIFEST_FILE).unwrap()), "recipe", &[]).unwrap();
     assert_eq!(p.manifest.kind, "bin");
-    assert_eq!(p.tree(&f.toolchain.manifest, &[]).unwrap(), tree);
+    assert_eq!(p.tree(&f.toolchain.manifest, &[], &Default::default()).unwrap(), tree);
 }
 
 // A recipe names the cans that only the tests need as a rack.toml does, and the can is the one that its author would make: whoever takes
@@ -382,7 +382,7 @@ fn test_a_recipe_takes_the_licence_files_by_what_they_hold() {
     assert_eq!((p.from_root, p.licences_left_out), (vec!["LICENSE-APACHE".to_string(), "NOTICE".into()], vec!["LICENSE-MIT".to_string()]));
     // Both: each under the name that its author gave it.
     let (p, ..) = package_head(&dir, &recipe("MIT OR Apache-2.0"), "recipe", &[]).unwrap();
-    let both = p.tree(&f.toolchain.manifest, &[]).unwrap();
+    let both = p.tree(&f.toolchain.manifest, &[], &Default::default()).unwrap();
     assert!(both.get("LICENSE-MIT") == Some(&mit[..]) && both.get("LICENSE-APACHE").is_some() && both.get(LICENSE_FILE).is_none());
     assert!(p.licences_left_out.is_empty());
     let e = package_head(&dir, &recipe("MIT OR Zlib"), "recipe", &[]).unwrap_err();

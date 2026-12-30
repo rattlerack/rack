@@ -29,7 +29,7 @@ pub mod version;
 mod workspace;
 
 pub use canonical::{canonical, canonical_bytes, format_number};
-pub use cans::{Cans, FIRST_RACK, KINDS_RACK, Need, THIS_RACK, rack_for};
+pub use cans::{Cans, FIRST_RACK, KINDS_RACK, LIBRARIES_RACK, Need, THIS_RACK, rack_for};
 pub use documents::*;
 pub use encode::{m, nullable, string_map};
 pub use entry::*;
@@ -37,8 +37,8 @@ pub use statement::*;
 pub use fields::{FieldError, MAX_URL_LENGTH, address_part, is_uuid, parse_https_url, parse_release_url};
 pub use json::{Kind, MAX_DEPTH, MAX_SAFE_INTEGER, Member, Mode, SyntaxError, Value, parse};
 pub use ledger::*;
-pub use licence::{Expr, FIRST_LICENCES, MAX_LICENCE_BYTES, Term};
 pub use libraries::{LIBRARIES, Libraries, Library};
+pub use licence::{Expr, FIRST_LICENCES, MAX_LICENCE_BYTES, Term};
 pub use manifest::{LINKS, Manifest, ReadFrom, in_variable, with_tests};
 pub use platforms::*;
 pub use seen::*;

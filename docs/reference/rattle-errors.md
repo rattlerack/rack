@@ -29,7 +29,26 @@ mean that a fact is missing, most often from a loop's invariant.
 | `invariant_of-self`, after a loop that sets a field | The loop's invariant does not repeat the type's | Restate the type's invariant in the loop's |
 | `assert_eq!abort-…-allowed`, in a test | Tests are proved too, and take the crate's `#![total]` | Mark the test `#[partial]` |
 
+### An open goal with a constant that has no value
+
+The goal rests on a constant such as `const FIXED: Option<u8> = Some(3 + 4);`, and what is known there has `FIXED : { result : …`, with its type's range and no value. Rattle works out
+such a value, one that takes a computation and holds a tuple or another crate's type, only for a crate with `const-eval = true` in its `rack.toml`, and says nothing where it does not.
+rack then names the constant in a hint. The setting has to be in the crate that declares the constant, and for a can only its author can add it.
+
 ## Messages of the compiler
+
+### "nothing named … is in scope", "no macro named … is in scope"
+
+The name is misspelled, or is that of a crate that this one is not given. For a crate of Rattle's library, such as `alloc`, rack says so above the message: run `rack lock`. For a can, add it:
+`rack add NAME@VERSION`. A path such as `alloc::string` stops at `string`, since Rattle's `alloc` has less than Rust's: write `std::string`.
+
+### "… could mean more than one thing"
+
+Two things that are in scope have the name, such as a module of yours called `heap`, brought by `use super::*;`, and Rattle's library `heap`. Write `self::heap` or `crate::heap` for yours.
+
+### "the build gives no variable of this name, as with --env"
+
+`env!` names a variable that nothing sets. rack gives a crate those that its [build script](cli.md#build-scripts) prints as `cargo::rustc-env=NAME=VALUE`, and none of Cargo's.
 
 ### "a value that can't be dropped is lost here"
 
@@ -55,7 +74,7 @@ The function is too large, such as a `match` of some two hundred arms. Split it,
 
 ### "the codegen interfaces don't describe …"
 
-A constant uses another crate's code. Set `const-eval` in `rack.toml`:
+A constant uses another crate's code, and rack says above the message what to do. Set `const-eval` in `rack.toml`:
 [Use another crate in a constant](../how-to/everyday-work.md#use-another-crate-in-a-constant).
 
 ## Messages about contracts and specifications
@@ -81,6 +100,11 @@ A parameter behind `&` was used without `.now`. Write `length xs.now`. For a `&m
 
 The name is not public where contracts look. Define it in `specs/Lib.antt` with `abbrev pub`, or bring it there: `pub from Sizes use *`.
 
+### "module … not found: … is no child of the module that writes it"
+
+The import starts with a name that the file cannot see. For `Rattle.arena`, `Rattle.bump` or `Rattle.process`, the crate is not given that library: run `rack lock`. For another library of AnTT, such as
+`mathlib`, copy the files that you need into `proofs/`: rack gives none beside Rattle's.
+
 ## Messages about proofs
 
 ### "omega: the goal does not follow from what it read"
@@ -92,6 +116,10 @@ fact as an argument.
 
 `grind` does no induction. State the fact about your specification as a lemma, prove it by cases with a call of itself, and give it to the tactic:
 [a proof by hand](../tutorials/examples.md#a-proof-by-hand) shows one. The message is the same when the code is wrong.
+
+### "this rests on the axiom …"
+
+A proof uses an axiom, such as the excluded middle, `Prim.Axiom.lem`, or declares one. The place is the start of the file and not the use. rack accepts no axiom: prove it without.
 
 ### "cannot be unfolded here: take it out of this unfolding"
 

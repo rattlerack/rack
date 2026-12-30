@@ -210,13 +210,17 @@ impl Failure {
         let rest: Vec<&str> = rest.lines().skip_while(drawn).collect();
         let indent = rest.iter().filter(|l| !l.trim().is_empty()).map(|l| l.len() - l.trim_start_matches(' ').len()).min().unwrap_or(0);
         let rest = rest.iter().map(|l| l.get(indent..).unwrap_or("")).collect::<Vec<_>>().join("\n");
+        // What rack itself says of the cause comes before the compiler's words: before its advice where it lists goals, which stand by themselves.
+        let after = |note: String, said: String| [note, said].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n");
+        let said = if rest.trim().is_empty() { message.clone() } else { format!("{message}\n{rest}") };
+        let (message, advice) = if goals.is_empty() { (after(text(f, "note"), said), text(f, "advice")) } else { (said, after(text(f, "note"), text(f, "advice"))) };
         Failure {
             file: f["file"].as_str().map(|p| top.join(p)),
             line: f["line"].as_u64().unwrap_or(1) as usize,
-            message: if rest.trim().is_empty() { message.clone() } else { format!("{message}\n{rest}") },
+            message,
             goals,
             more_goals: f["moreGoals"].as_u64().unwrap_or(0),
-            advice: text(f, "advice"),
+            advice,
         }
     }
 }

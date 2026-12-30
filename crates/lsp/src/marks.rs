@@ -65,6 +65,11 @@ pub fn read(record: &Value, top: &Path, manifest: &Path) -> Verdict {
         if !drawn.is_empty() && !drawn.starts_with('|') {
             said = format!("{said}\n{drawn}");
         }
+        // What rack itself says of the cause, and then the compiler's words.
+        let note = text(f, "note");
+        if !note.is_empty() {
+            said = format!("{note}\n{said}");
+        }
         let file = top.join(text(f, "file"));
         let line = number(f, "line").filter(|_| !text(f, "file").is_empty());
         let goals = f["goals"].as_array().map(Vec::as_slice).unwrap_or_default();
@@ -155,6 +160,7 @@ mod tests {
             {"message": "`f` has goals", "file": "src/lib.rt", "line": 5, "column": 1, "goals": [
                 {"name": "returns", "line": 15, "text": "goal returns : x\n  -- at x = 1"}, {"name": "other", "text": "goal other"}]},
             {"message": "no `valu`", "file": "src/lib.rt", "line": 14, "column": 9, "text": "|\n14 | valu\n| ^^^^"},
+            {"message": "nothing named `alloc` is in scope", "file": "src/lib.rt", "line": 2, "column": 5, "note": "run `rack lock`"},
         ]}}));
         assert_eq!((v.answer, &v.notice, v.faults.len()), (Answer::Failed, &None, 1));
         let faults = &v.faults[&p.0.join("src/lib.rt")];
@@ -165,6 +171,8 @@ mod tests {
             // A goal that names no line stands at its error's.
             (5, Some(1), "goal other", true),
             (14, Some(9), "no `valu`", false),
+            // What rack itself says of it stands first.
+            (2, Some(5), "run `rack lock`\nnothing named `alloc` is in scope", false),
         ]);
     }
 

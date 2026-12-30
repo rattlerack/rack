@@ -191,7 +191,7 @@ pub fn review(s: &State, listed: Listed, target: &str, toolchains: ToolchainSour
     let tree = match from {
         From::Author(tree) => tree,
         // The build holds these against the sources of the cans below it.
-        From::Recipe(p) => p.tree(&own, &v.foreign)?,
+        From::Recipe(p) => p.tree(&own, &v.foreign, &rack_project::Given::of_table(&v.libraries))?,
     };
     let can = check_can(&tree, &own)?;
     let m = &can.manifest;
@@ -246,7 +246,7 @@ pub fn review(s: &State, listed: Listed, target: &str, toolchains: ToolchainSour
 /// The kinds that a can is of by its source. Whether its build script leaves files to install is told by the build.
 fn shown_kinds(can: &crate::policy::Can) -> std::collections::BTreeSet<CanKind> {
     let programs = can.manifest.kind == "bin" && can.tree.files.iter().any(|f| f.path.starts_with(&format!("{}/", rack_project::BINS)));
-    programs.then_some(CanKind::Programs).into_iter().collect()
+    programs.then_some(CanKind::Programs).into_iter().chain(can.has_libraries.then_some(CanKind::Libraries)).collect()
 }
 
 /// A version's can as its author has it, or as a recipe packages it.

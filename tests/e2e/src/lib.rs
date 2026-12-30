@@ -32,6 +32,8 @@ use rack_registrytest::{Catalog, Home, Library, Origin, REGISTRY_HOST, TOOLCHAIN
 use rack_schema::{ToolchainManifest, ToolchainRecord, Status, Time};
 use serde_json::Value;
 
+pub mod rules;
+
 /// The repository's root.
 pub fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().expect("the repository's root")
@@ -118,6 +120,13 @@ pub fn manifest_of(archive: &[u8]) -> ToolchainManifest {
         }
     }
     panic!("the toolchain archive has no toolchain.json");
+}
+
+/// The paths of the files in a toolchain archive.
+pub fn members_of(archive: &[u8]) -> Vec<String> {
+    let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(archive));
+    let entries = tar.entries().expect("the toolchain archive is a tar.gz").map(|entry| entry.expect("a member of the toolchain archive"));
+    entries.filter(|entry| entry.header().entry_type().is_file()).map(|entry| entry.path().expect("a member's path").to_string_lossy().into_owned()).collect()
 }
 
 /// A minute ago, when the fixture catalogs were issued.

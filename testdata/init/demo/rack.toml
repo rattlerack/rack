@@ -3,5 +3,6 @@ name = "demo"
 kind = "bin"
 version = "0.1.0"
 toolchain = "0.1.0"
+const-eval = true
 
 [dependencies]

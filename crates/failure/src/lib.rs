@@ -188,6 +188,8 @@ pub enum Failure {
         advice: String,
         /// How many goals the log has beside these.
         more_goals: usize,
+        /// What rack itself says of it, where it knows the cause: what is wrong, and what to do.
+        note: String,
     },
 }
 

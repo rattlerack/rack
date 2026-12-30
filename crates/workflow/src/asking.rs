@@ -19,6 +19,7 @@ use rack_toolchain::Installed;
 use rack_transport::Cancel;
 
 use crate::archive::{Cans, temp_dir};
+use crate::consumer::Env;
 use crate::staged::Staged;
 
 /// What the compiler asked for.
@@ -28,6 +29,8 @@ pub(crate) struct Found {
     pub given: BTreeMap<String, Given>,
     /// The crates that do not compile yet, each with what the compiler says first. They keep what they had.
     pub unfinished: Vec<(String, String)>,
+    /// Those that cannot be read before a build script has run, their own or one below them. A build asks for them again once it has.
+    pub waiting: Vec<String>,
     /// Those that seem to name a library, with a toolchain that cannot be asked.
     pub unasked: Vec<String>,
 }
@@ -40,9 +43,8 @@ const SAID: &str = "said";
 /// The end of the name of an interface, and that of what other crates' code needs of the crate.
 const ENDS: [&str; 2] = ["rti", "rtc"];
 
-/// Asks for each member of the workspace that `st` stages. `graph` are the cans below them, whose archives `st` can unpack.
-pub(crate) fn asked(cancel: &Cancel, s: &dyn Confine, st: &Staged, inst: &Installed, graph: &[LockedCan], cans: &Cans) -> Result<Found> {
-    let workspace = st.workspace.unrolled(&st.top)?;
+/// Asks for each member of this workspace, which `st` stages and which is unrolled. `graph` are the cans below them, whose archives `st` can unpack.
+pub(crate) fn asked(cancel: &Cancel, s: &dyn Confine, st: &Staged, workspace: &Workspace, inst: &Installed, graph: &[LockedCan], cans: &Cans) -> Result<Found> {
     let mut crates = Vec::new();
     for name in &workspace.order {
         let m = workspace.by_name(name).expect("the order holds the members' names");
@@ -80,10 +82,10 @@ pub(crate) fn asked(cancel: &Cancel, s: &dyn Confine, st: &Staged, inst: &Instal
         let Some(library) = Library::of(st, inst)? else {
             return keep(&crates, inst, &mut found);
         };
-        let mut run = Run { cancel, s, st, library: &library, temp: &temp, runs: 0, made: BTreeSet::new() };
+        let mut run = Run { cancel, s, st, library: &library, cans, temp: &temp, runs: 0, made: BTreeSet::new() };
         run.interfaces_of(graph, cans)?;
         for c in &crates {
-            run.ask_for(&workspace, c, &mut found)?;
+            run.ask_for(workspace, c, &mut found)?;
         }
         Ok(())
     })();
@@ -119,6 +121,91 @@ pub(crate) fn told(found: &Found) -> String {
     let named: Libraries = found.given.values().map(|g| g.own.and(g.tests)).collect();
     let names: Vec<&str> = named.iter().map(|l| l.name).collect();
     if names.is_empty() { "std alone".into() } else { format!("std, {}", names.join(", ")) }
+}
+
+/// Asks again for the members that `st` builds, once the build scripts below them have run, since those may write a part of a crate's source. Gives what
+/// each is given where that is not what its BUILD.bazel has on record. The answer is kept for as long as nothing that it rests on changes. `lock` is
+/// the lock's text.
+pub(crate) fn after_scripts(e: &Env, s: &dyn Confine, st: &Staged, inst: &Installed, lock: &[u8]) -> Result<BTreeMap<String, Given>> {
+    if st.scripts.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let mut rests_on = String::new();
+    let mut add = |part: &[u8]| rests_on.push_str(&rack_project::sha256(part));
+    add(lock);
+    add(inst.record.archive_sha256.as_bytes());
+    for m in &st.workspace.members {
+        add(m.manifest.name.as_bytes());
+        for (path, data) in m.files(&st.top)?.iter().map(|(p, d)| (p.as_str(), d)).chain(read_script(st, m)?.iter().map(|d| (SCRIPT_FILE, d))) {
+            add(path.as_bytes());
+            add(data);
+        }
+    }
+    for script in st.scripts.values() {
+        script.each_left(&mut add)?;
+    }
+    let (key, kept) = (rack_project::sha256(rests_on.as_bytes()), st.state.join(ANSWER));
+    let known = fs::read_to_string(&kept).ok().and_then(|text| text.strip_prefix(&format!("{key}\n")).map(String::from));
+    let given = match known {
+        // As the version's table in the index of cans has it.
+        Some(text) => read_answer(&text),
+        None => {
+            let step = e.progress.begin("libraries");
+            e.progress.working_on("asking the compiler which of Rattle's libraries each crate needs, with what the build scripts wrote");
+            let found = asked(e.cancel, s, st, &st.workspace, inst, st.expect.as_deref().unwrap_or_default(), &st.cans)?;
+            step.done(told(&found));
+            // What does not compile is told by the build.
+            if found.unfinished.is_empty() && found.waiting.is_empty() {
+                let text: String = Given::table(&found.given).iter().map(|(name, l)| format!("{name} {}\n", l.iter().map(|l| l.name).collect::<Vec<_>>().join(" "))).collect();
+                rack_project::write_file_atomic(&kept, format!("{key}\n{text}").as_bytes(), 0o600)?;
+            }
+            found.given
+        }
+    };
+    Ok(not_on_record(st, &given))
+}
+
+/// Those of these that are not what a crate's BUILD.bazel has on record.
+fn not_on_record(st: &Staged, given: &BTreeMap<String, Given>) -> BTreeMap<String, Given> {
+    let on_record = |name: &str| st.code.get(name).map(|(shown, _)| shown.given).unwrap_or_default();
+    let names = st.workspace.members.iter().map(|m| &m.manifest.name);
+    names.map(|name| (name.clone(), given.get(name).copied().unwrap_or_default())).filter(|(name, given)| *given != on_record(name)).collect()
+}
+
+/// What each crate that `st` builds is given by the compiler's answer of now, where its BUILD.bazel has another on record: a can is published with what
+/// it needs, and no more. Of a crate that does not compile the build says why.
+pub(crate) fn asked_now(e: &Env, s: &dyn Confine, st: &Staged, inst: &Installed) -> Result<BTreeMap<String, Given>> {
+    let step = e.progress.begin("libraries");
+    e.progress.working_on("asking the compiler which of Rattle's libraries each crate needs");
+    let found = asked(e.cancel, s, st, &st.workspace, inst, st.expect.as_deref().unwrap_or_default(), &st.cans)?;
+    step.done(told(&found));
+    Ok(not_on_record(st, &found.given))
+}
+
+/// The refusal of a can whose BUILD.bazel has another answer on record.
+pub(crate) fn another_on_record(given: &BTreeMap<String, Given>) -> Error {
+    let of = |(name, given): (&String, &Given)| {
+        let list = |l: Libraries| l.iter().map(|l| format!("`{}`", l.name)).collect::<Vec<_>>().join(", ");
+        let parts = [("", given.own), ("its tests ", given.tests), ("its build script ", given.script)].into_iter().filter(|(_, l)| !l.is_empty()).map(|(who, l)| format!("{who}{}", list(l)));
+        let parts: Vec<String> = parts.collect();
+        format!("{name} needs {}", if parts.is_empty() { "none beside std".into() } else { parts.join(", ") })
+    };
+    let all: Vec<String> = given.iter().map(of).collect();
+    rack_publish::policy_error(rack_publish::RULE_GENERATED, rack_project::BUILD_FILE, format!("BUILD.bazel does not give the libraries of Rattle's that the compiler asks for: {}. Run `rack lock`, which writes them, and commit the file", all.join("; ")))
+}
+
+/// What is said where a build goes by another answer than the record.
+pub(crate) fn told_anew(given: &BTreeMap<String, Given>) -> String {
+    let names: Vec<&str> = given.keys().map(String::as_str).collect();
+    format!("what the build scripts wrote changes which of Rattle's libraries {} needs. This build goes by it, and `rack lock` writes it into BUILD.bazel", names.join(", "))
+}
+
+/// The answer of the last asking after the build scripts, in the project's state, below the digest of what it rests on.
+const ANSWER: &str = "libraries";
+
+fn read_answer(text: &str) -> BTreeMap<String, Given> {
+    let table = text.lines().filter_map(|line| line.split_once(' ')).map(|(name, names)| (name.to_string(), names.split(' ').filter_map(Libraries::named).collect())).collect();
+    Given::of_table(&table)
 }
 
 /// A member with what is read of it.
@@ -207,6 +294,7 @@ struct Run<'a> {
     s: &'a dyn Confine,
     st: &'a Staged,
     library: &'a Library,
+    cans: &'a Cans,
     temp: &'a Path,
     runs: usize,
     /// The crates whose interfaces are made.
@@ -330,6 +418,14 @@ impl Run<'_> {
         self.steps(&steps).map(drop)
     }
 
+    /// Whether a build script that this member rests on has left nothing yet: its own, one of a member below it, or one of a can.
+    fn waits_for_a_script(&self, w: &Workspace, m: &Member) -> bool {
+        let below = w.closure(std::slice::from_ref(&m.manifest.name));
+        let of_members = below.iter().map(|m| m.package()).filter(|name| self.st.top.join(w.by_name(name).map_or("", |m| m.folder.as_str())).join(SCRIPT_FILE).exists());
+        let of_cans = self.cans.iter().filter(|(_, can)| can.shown.script).map(|(name, _)| name.as_str());
+        of_members.chain(of_cans).any(|name| !crate::script::of(&self.st.state, name).has_run())
+    }
+
     fn root(&self, folder: &str, base: &str) -> String {
         let end = if !self.folder_of(folder).join(format!("src/{base}.rt")).exists() && self.folder_of(folder).join(format!("src/{base}.rs")).exists() { "rs" } else { "rt" };
         format!("src/{base}.{end}")
@@ -408,7 +504,11 @@ impl Run<'_> {
             given.own = of_proofs.own.and(asked);
             given.tests = of_proofs.tests.and(tests).without(given.own);
             if !compiles {
-                found.unfinished.push((name.clone(), first.take().unwrap_or_default()));
+                if self.waits_for_a_script(w, m) {
+                    found.waiting.push(name.clone());
+                } else {
+                    found.unfinished.push((name.clone(), first.take().unwrap_or_default()));
+                }
             }
             if m.manifest.kind == "lib" {
                 self.steps(&[step(given.own, false, true)])?;

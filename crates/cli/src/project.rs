@@ -545,7 +545,7 @@ fn lock(s: &Session, e: &Env, dir: &Path, opts: LockOptions) -> Result<Answer> {
         let digest = if s.verbose() { format!("  {}", p.sha256) } else { String::new() };
         text.push_str(&format!("{}@{}{digest}\n", p.name, p.version));
     }
-    let result = J::obj([("toolchain", J::str(&r.toolchain)), ("catalogSequence", J::Int(r.catalog_sequence)), ("cans", refs_json(&r.cans)), ("lockSha256", J::str(&r.lock_sha256))]);
+    let result = J::obj([("toolchain", J::str(&r.toolchain)), ("catalogSequence", J::Int(r.catalog_sequence)), ("cans", refs_json(&r.cans)), ("lockSha256", J::str(&r.lock_sha256)), ("notTaken", not_taken(&r.not_taken))]);
     let a = Answer::did(result, format!("locked {} can(s) from catalog {} for toolchain {}", r.cans.len(), r.catalog_sequence, r.toolchain)).text(text);
     Ok(if s.verbose() { a.more(format!("rack.lock sha256 {}", r.lock_sha256)) } else { a })
 }
@@ -583,12 +583,16 @@ fn named_check(failures: &[rack_failure::Failure]) -> Option<String> {
     Some(format!("`rack check {function}` checks only the functions whose names start with {function}, and what they use"))
 }
 
+/// A failed check with that hint, unless it was for a name already. What rack says of the cause comes before it.
+fn with_named_check(err: Error, only: Option<&str>) -> Error {
+    let Some(named) = named_check(&err.failures).filter(|_| only.is_none()) else { return err };
+    let hint = err.hinted().map_or(named.clone(), |said| format!("{said}. {named}"));
+    err.hint(hint)
+}
+
 fn check(s: &Session, e: &Env, dir: &Path, pick: &Pick) -> Result<Answer> {
     let only = s.line.one("name");
-    let r = rack_workflow::check(e, dir, pick, s.global.offline, only).map_err(|err| match named_check(&err.failures) {
-        Some(hint) if only.is_none() => err.hint(hint),
-        _ => err,
-    })?;
+    let r = rack_workflow::check(e, dir, pick, s.global.offline, only).map_err(|err| with_named_check(err, only))?;
     let whose = r.checked.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>().join(", ");
     let what = match &r.only {
         Some(name) => format!("the functions of {whose} whose names start with {name}"),
@@ -769,7 +773,12 @@ fn recipe(s: &Session) -> Result<Option<PathBuf>> {
     s.line.one("recipe").map(|file| s.path("recipe", file)).transpose()
 }
 
-/// The licence files that the line names as left out of the can.
+/// What an author's own BUILD.bazel says and rack does not take over.
+fn not_taken(all: &[rack_project::NotTaken]) -> J {
+    J::Arr(all.iter().map(|n| J::obj([("file", J::str(&n.file)), ("line", n.line.map_or(J::Null, |line| J::Int(line as i64))), ("name", J::opt(&n.name)), ("why", J::str(&n.why))])).collect())
+}
+
+/// What the line names as left out of the can: licence files, and with a recipe attributes of the author's BUILD.bazel.
 fn leave_out(s: &Session) -> Vec<String> {
     s.line.one("leave-out").map(|paths| paths.split(',').map(str::to_string).collect()).unwrap_or_default()
 }
@@ -785,7 +794,7 @@ pub(crate) fn can_prepare(s: &Session) -> Result<Answer> {
     };
     let archive = r.archive_path.to_string_lossy().into_owned();
     let version = r.version.as_ref().map(|(p, _)| p.to_string_lossy().into_owned());
-    let result = J::obj([("archivePath", J::str(&archive)), ("versionPath", J::opt(&version)), ("sha256", J::str(&r.sha256))]);
+    let result = J::obj([("archivePath", J::str(&archive)), ("versionPath", J::opt(&version)), ("sha256", J::str(&r.sha256)), ("notTaken", not_taken(&r.not_taken))]);
     let a = Answer::did(result, "prepared the can").made([Some(archive), version].into_iter().flatten().collect());
     Ok(match &r.version {
         Some((_, table)) => a.text(table.clone()).more("add this table to the can's entry in the index of cans, by a pull request"),
@@ -856,12 +865,26 @@ mod tests {
     // The hint names what the command takes, in the words of its help, so that neither says less than the other.
     #[test]
     fn a_failed_checks_hint_says_what_a_named_check_takes() {
-        let failed = |goals| rack_failure::Failure::Compiler { message: "`is_space` has goals that its tactic doesn't prove".into(), place: None, goals, text: String::new(), advice: String::new(), more_goals: 0 };
+        let failed = |goals| rack_failure::Failure::Compiler { message: "`is_space` has goals that its tactic doesn't prove".into(), place: None, goals, text: String::new(), advice: String::new(), more_goals: 0, note: String::new() };
         let goal = rack_failure::Goal { name: "returns".into(), line: Some(435), text: String::new(), parts: rack_failure::GoalParts::default() };
         let takes = crate::commands::Command::named("check").unwrap().params[0].what.strip_prefix("check ").unwrap();
         assert_eq!(named_check(&[failed(vec![goal])]).unwrap(), format!("`rack check is_space` checks {}", takes.replace("NAME", "is_space")));
         assert_eq!(named_check(&[failed(vec![])]), None);
         assert_eq!(named_check(&[]), None);
+    }
+
+    #[test]
+    fn what_rack_says_of_a_failed_checks_cause_stays_before_the_hint_of_a_named_check() {
+        let goal = rack_failure::Goal { name: "returns".into(), line: None, text: String::new(), parts: rack_failure::GoalParts::default() };
+        let err = || {
+            let mut err = Error::new(Code::ProofFailed, "a proof does not check");
+            err.failures = vec![rack_failure::Failure::Compiler { message: "`f` has goals".into(), place: None, goals: vec![goal.clone()], text: String::new(), advice: String::new(), more_goals: 0, note: String::new() }];
+            err
+        };
+        const NAMED: &str = "`rack check f` checks only the functions whose names start with f, and what they use";
+        assert_eq!(with_named_check(err(), None).hinted(), Some(NAMED));
+        assert_eq!(with_named_check(err().hint("write it"), None).hinted(), Some(format!("write it. {NAMED}").as_str()));
+        assert_eq!(with_named_check(err().hint("write it"), Some("f")).hinted(), Some("write it"));
     }
 
     #[test]

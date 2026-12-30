@@ -117,7 +117,7 @@ fn unread(u: &Unshown, own: Option<&Member>) -> Error {
         Some(member) => {
             let file = member.authors_path(&at.file);
             let mut e = Error::new(Code::BuildFailed, format!("cannot read the items of {}", u.name)).hint("`rack check` says what the compiler finds there");
-            e.failures.push(Failure::Compiler { place: Some(rack_failure::Place { file, line: at.line as u32, column: None }), message: u.unread.why.clone(), goals: vec![], text: String::new(), advice: String::new(), more_goals: 0 });
+            e.failures.push(Failure::Compiler { place: Some(rack_failure::Place { file, line: at.line as u32, column: None }), message: u.unread.why.clone(), goals: vec![], text: String::new(), advice: String::new(), more_goals: 0, note: String::new() });
             e
         }
         None => {

@@ -6,11 +6,13 @@
 
 mod archive;
 mod asking;
+mod authored;
 mod built;
 mod clear;
 mod consumer;
 mod declared;
 mod doc;
+mod explain;
 mod foreign;
 mod frozen;
 mod can;
@@ -41,6 +43,7 @@ pub use named::{did_not_run, listed};
 pub use clear::{ClearedProject, Listed, Listing, Pruned, Which, cache_list, cache_prune, clear_projects, told_of};
 pub use path::{What, Where, path};
 pub use pick::Pick;
+pub use explain::Whose;
 pub use doc::{Documented, DocResult, Part, doc, registry_proved, registry_reference};
 pub use built::clock;
 pub use foreign::{Assumed, not_whole_over_foreign};
@@ -62,6 +65,10 @@ pub use staged::{Resolution, Staged, StagedRun, build_staged, check_staged, libr
 mod built_test;
 #[cfg(test)]
 mod doc_test;
+#[cfg(test)]
+mod asking_test;
+#[cfg(test)]
+mod explain_test;
 #[cfg(test)]
 mod foreign_test;
 #[cfg(test)]

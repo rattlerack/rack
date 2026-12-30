@@ -128,6 +128,11 @@ impl Manifest {
         Ok(manifest)
     }
 
+    /// Whether a rack.toml has a line for const-eval, whichever way it says.
+    pub fn says_const_eval(data: &[u8]) -> Result<bool, Error> {
+        Ok(File::read(data)?.item(CONST_EVAL).is_some())
+    }
+
     /// Checks every field's value, as [`Manifest::parse`] does.
     pub fn check(&self) -> Result<(), Error> {
         check_project_name(&self.name, "name")?;
@@ -258,6 +263,11 @@ impl Manifest {
                 text.replace_range(at, &quoted(now));
             }
         }
+        if self.const_eval && !Manifest::says_const_eval(text.as_bytes())? {
+            let at = File::read(text.as_bytes())?.item("toolchain").and_then(Item::span).expect("a parsed value has its place").end;
+            let line = text[at..].find('\n').map_or(text.len(), |end| at + end);
+            text.insert_str(line, &format!("\n{CONST_EVAL} = true"));
+        }
         for ((table, was), (_, now)) in old.tables().into_iter().zip(self.tables()) {
             for name in was.keys().filter(|name| !now.contains_key(*name)) {
                 text = File::read(text.as_bytes())?.without_dependency(table, name);
@@ -267,7 +277,7 @@ impl Manifest {
             }
         }
         if Manifest::parse(text.as_bytes())? != *self {
-            return Err(field_error("", "the edit would change more than the version, the toolchain and the dependencies"));
+            return Err(field_error("", "the edit would change more than the version, the toolchain, the dependencies and a const-eval that is not there"));
         }
         Ok(text.into_bytes())
     }

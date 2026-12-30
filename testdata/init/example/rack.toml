@@ -6,5 +6,6 @@ toolchain = "0.1.0"
 description = "Describe example here, in 1 to 256 characters"
 homepage = "https://example.test/example"
 license = "Apache-2.0"
+const-eval = true
 
 [dependencies]

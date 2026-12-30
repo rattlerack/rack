@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use rack_bazel::{Confine, Limits};
 use rack_failure::{Code, Error, Result};
-use rack_project::{BUILD_FILE, Generated, GeneratedVerdict, LOCK_FILE, MANIFEST_FILE, MODULE_FILE, Member, Project, Workspace, member_path};
+use rack_project::{BUILD_FILE, Generated, GeneratedVerdict, LOCK_FILE, MANIFEST_FILE, MODULE_FILE, Member, NotTaken, Project, Workspace, member_path};
 use rack_registry::{Catalogs, Mode, Release};
 use rack_schema::{Lock, LockedCan, LockedMember, Manifest, CanRecord, ToolchainRecord};
 use rack_progress::Progress;
@@ -15,6 +15,7 @@ use rack_transport::{Cancel, Held};
 use rack_trust::{Catalog, Use};
 
 use crate::archive::{Cans, check_can_archive, foreign_code_of};
+use crate::authored;
 use crate::pick::Open;
 use crate::staged::{Staged, resolve, same_graph};
 
@@ -72,6 +73,7 @@ impl Env<'_> {
             scripts: Default::default(),
             code: Default::default(),
             cans: Default::default(),
+            whose: Default::default(),
         }
     }
 }
@@ -372,6 +374,8 @@ pub struct LockResult {
     pub catalog_sequence: i64,
     pub cans: Vec<CanRef>,
     pub lock_sha256: String,
+    /// What the build files that somebody edited by hand said, and those that rack wrote over them do not.
+    pub not_taken: Vec<NotTaken>,
 }
 
 /// Resolves the graph of the project, or of all the members of its workspace together, from the
@@ -414,10 +418,41 @@ fn lock_in(e: &Env, o: &Open, opts: &LockOptions) -> Result<LockResult> {
             &|m| m.folder == here,
         )?;
     }
+    let_proofs_know_constants(e, o, &mut w, &mut files)?;
     let (toolchain_record, inst) = lockable_toolchain(e, &cat, w.toolchain(), false)?;
     let result = lock_with(e, &o.p, &w, &cat, &toolchain_record, &inst, opts, files);
     inst.release()?;
     result
+}
+
+/// Turns const-eval on in each rack.toml that has no line for it. The compiler asks for it only where a constant cannot be computed without it. Where
+/// that can, and a proof needs its value, nothing says so, and the proof may be another crate's. Set for a crate that has no use for it, it changes nothing.
+/// `const-eval = false` stays, and a file that cannot be written is left as it is.
+fn let_proofs_know_constants(e: &Env, o: &Open, w: &mut Workspace, files: &mut BTreeMap<String, Vec<u8>>) -> Result<()> {
+    let (mut members, mut set, mut left) = (w.members.clone(), vec![], vec![]);
+    for m in &mut members {
+        let file = member_path(&m.folder, MANIFEST_FILE);
+        if Manifest::says_const_eval(&m.text).map_err(|err| Error::wrap(Code::InvalidManifest, err, format!("{file} is invalid")))? {
+            continue;
+        }
+        if std::fs::OpenOptions::new().write(true).open(o.p.dir.join(&file)).is_err() {
+            left.push(file);
+            continue;
+        }
+        m.manifest.const_eval = true;
+        m.text = rack_project::edit_manifest(&m.text, &m.manifest)?;
+        files.insert(file.clone(), m.text.clone());
+        set.push(file);
+    }
+    const WHY: &str = "so that proofs know the values of its constants";
+    if !set.is_empty() {
+        e.progress.note(format!("wrote `const-eval = true` into {}, {WHY}: leave it there", set.join(", ")));
+        *w = Workspace::new(w.listed, members)?;
+    }
+    if !left.is_empty() {
+        e.progress.note(format!("{} cannot be written here. Write `const-eval = true` below its toolchain, {WHY}", left.join(", ")));
+    }
+    Ok(())
 }
 
 /// The toolchain a new lock is made with: active in the catalog, and installed from its archive, now if it was not.
@@ -494,26 +529,34 @@ fn lock_with(e: &Env, p: &Project, w: &Workspace, cat: &Catalog, toolchain_recor
     let generated = p.read_generated(w, &inst.manifest, None)?;
     let states: Vec<_> = generated.iter().flat_map(|g| <[_; 2]>::from(g.states())).collect();
     let modified = rack_project::modified_files(&generated);
+    let not_taken = authored::not_taken(p, w, &generated)?;
     match rack_project::decide_generated(&states, opts.regenerate) {
         GeneratedVerdict::Refuse => {
             let modified: Vec<String> = modified.into_iter().map(|(name, _)| name).collect();
-            return Err(Error::new(
+            let refused = Error::new(
                 Code::InvalidManifest,
-                format!("{} was edited by hand: review the change, then run `rack lock --regenerate`, which keeps a copy and says where", modified.join(" and ")),
+                format!("{} was edited by hand: review the change, then run `rack lock --regenerate`, which keeps a copy and says where{}", modified.join(" and "), authored::told_of(&not_taken)),
             )
-            .with("files", modified.join(",")));
+            .with("files", modified.join(","));
+            return Err(authored::about(refused, &not_taken));
         }
         GeneratedVerdict::WriteWithBackup => {
             for (name, data) in modified {
                 let backup = p.backup(&name, data)?;
                 e.progress.note(format!("replacing hand-edited {name}; its copy is {}", backup.display()));
             }
+            authored::tell(&e.progress, &not_taken);
         }
         GeneratedVerdict::Write => {}
     }
     for g in &generated {
         files.insert(member_path(&g.folder, MODULE_FILE), g.want_module.clone());
         files.insert(member_path(&g.folder, BUILD_FILE), g.want_build.clone());
+    }
+    for m in &w.members {
+        if let Some(warning) = feature_warning(&p.dir.join(&m.folder), &m.folder)? {
+            e.progress.warning(warning);
+        }
     }
     let st = e.staged(p, w, w.order.clone(), inst, vec![], files.clone());
     let resolved = resolve_lock(e, p, st, cat, toolchain_record, inst, &|cans, given| p.read_generated(&Workspace { asked: given.clone(), ..w.clone() }, &inst.manifest, Some(cans)))?;
@@ -528,7 +571,18 @@ fn lock_with(e: &Env, p: &Project, w: &Workspace, cat: &Catalog, toolchain_recor
     files.insert(LOCK_FILE.into(), data);
     p.commit(&files)?;
     step.done(LOCK_FILE);
-    Ok(LockResult { toolchain: l.toolchain_id.clone(), catalog_sequence: l.catalog_sequence, cans: refs(&l.cans), lock_sha256: sha })
+    Ok(LockResult { toolchain: l.toolchain_id.clone(), catalog_sequence: l.catalog_sequence, cans: refs(&l.cans), lock_sha256: sha, not_taken })
+}
+
+/// What is said of a package whose code asks for a feature, by the first place that does: rack.toml has none to give, and the compiler takes the
+/// condition for false without a word. A build script may set such a condition itself.
+fn feature_warning(dir: &Path, folder: &str) -> Result<Option<String>> {
+    let Some((file, line, name)) = rack_project::project_asks_for_feature(dir)? else { return Ok(None) };
+    let script = rack_project::project_has_script(dir)?.then(|| std::fs::read(dir.join(rack_project::SCRIPT_FILE))).transpose().map_err(|e| Error::wrap(Code::Io, e, format!("cannot read {}", rack_project::SCRIPT_FILE)))?;
+    if script.is_some_and(|text| String::from_utf8_lossy(&text).contains("rustc-cfg=feature")) {
+        return Ok(None);
+    }
+    Ok(Some(format!("{}:{line}: rack has no features yet, so `feature = \"{name}\"` is false here, as any other is, and the code that needs it is left out", member_path(folder, &file))))
 }
 
 /// What a resolution gives: the lock, its archives, the members' generated files, which name the cans below them that have foreign code, and what was
@@ -563,10 +617,13 @@ pub(crate) fn resolve_lock(e: &Env, p: &Project, mut st: Staged, cat: &Catalog, 
         st.cas_dir = Some(held.dir.clone());
         let step = e.progress.begin("libraries");
         e.progress.working_on("asking the compiler which of Rattle's libraries each crate needs");
-        let found = crate::asking::asked(e.cancel, &*s, &Staged { expect: Some(first.graph.clone()), ..st.clone() }, inst, &first.graph, &cans)?;
+        let found = crate::asking::asked(e.cancel, &*s, &Staged { expect: Some(first.graph.clone()), ..st.clone() }, &st.workspace.unrolled(&st.top)?, inst, &first.graph, &cans)?;
         step.done(crate::asking::told(&found));
         for (name, why) in &found.unfinished {
             e.progress.note(format!("{name} does not compile yet, so it keeps the libraries that it had, with those asked for so far. Run `rack lock` again once it compiles. The compiler says: {why}"));
+        }
+        if !found.waiting.is_empty() {
+            e.progress.note(format!("{} can be read in full only once a build script has run: the next build asks the compiler again", found.waiting.join(", ")));
         }
         if !found.unasked.is_empty() {
             e.progress.note(format!("{} may need more of Rattle's library than std, and toolchain {} cannot say what: if a build does not find a name such as `alloc`, select a newer one with `rack toolchain use`", found.unasked.join(", "), inst.id));

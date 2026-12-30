@@ -203,6 +203,26 @@ fn a_cache_on_another_disk_serves_as_well() {
 }
 
 #[test]
+fn what_goes_with_an_edited_build_file_is_in_the_answer() {
+    let w = world("edited-build");
+    let file = w.at("app/BUILD.bazel");
+    let own = fs::read_to_string(&file).unwrap();
+    fs::write(&file, own.replacen("    o3 = True,\n", "    o3 = True,\n    whole_program = True,\n    stack_size = 1,\n", 1)).unwrap();
+    let answer = |args: &[&str], code: i32| {
+        let e = w.rack("app", args).terminals(false, false, false).run();
+        assert_eq!(e.code, code, "{e:?}");
+        serde_json::from_str::<Value>(e.stdout.lines().last().unwrap()).unwrap()
+    };
+    let refused = answer(&["--json", "lock"], 2);
+    assert_eq!((&refused["error"]["details"]["attributes"], &refused["error"]["details"]["files"]), (&"stack_size,whole_program".into(), &"BUILD.bazel".into()), "{refused}");
+    let locked = answer(&["--json", "lock", "--regenerate"], 0);
+    let line = 1 + own.lines().position(|l| l == "    o3 = True,").unwrap() as i64;
+    let taken: Vec<_> = locked["result"]["notTaken"].as_array().unwrap().iter().map(|n| (n["file"].as_str().unwrap(), n["line"].as_i64().unwrap(), n["name"].as_str().unwrap(), n["why"].as_str().unwrap().split(": ").next().unwrap())).collect();
+    assert_eq!(taken, [("BUILD.bazel", line + 1, "whole_program", "whole_program = True"), ("BUILD.bazel", line + 2, "stack_size", "stack_size = 1")]);
+    assert_eq!((fs::read_to_string(&file).unwrap(), &answer(&["--json", "lock"], 0)["result"]["notTaken"]), (own, &serde_json::json!([])));
+}
+
+#[test]
 fn what_is_kept_is_listed_and_cleared() {
     let w = world("cache");
     run(&w, "app", &["build"]);

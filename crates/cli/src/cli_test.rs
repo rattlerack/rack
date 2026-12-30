@@ -186,6 +186,8 @@ fn test_help_lists_commands() {
         ("proofs import --help", "cannot tell whether it is true"),
         ("run --help", "128 plus the signal"),
         ("can prepare --help", "version.toml"),
+        ("can prepare --help", "--leave-out processor,crate_features"),
+        ("lock --help", "A BUILD.bazel that was edited by hand is not replaced"),
         ("can --help", "can list"),
         ("info --help", "[--version V]"),
     ] {

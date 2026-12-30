@@ -6,9 +6,9 @@
 | `crates/progress` | What a command reports while it works: its steps, how far each is, notes and warnings |
 | `crates/terminal` | How rack speaks to a person: the live view, lines, questions, colours and marks, and what Ctrl-C does |
 | `crates/schema` | The manifest's TOML, strict JSON, its RFC 8785 canonical form, and every document that rack and its registry exchange |
-| `crates/source` | What rack reads in Rattle and AnTT source without the compiler: its tokens, whether a crate may have tests, a crate's items with their contracts and documentation, which item a name leads to, and what the source says is proved |
+| `crates/source` | What rack reads in Rattle and AnTT source without the compiler: its tokens, whether a crate may have tests, a crate's items with their contracts and documentation, which item a name leads to, and what the source says is proved; and the calls in a BUILD.bazel |
 | `crates/doc` | The reference pages of crates, drawn from their source: the files of `rack doc`, and what `rack registry reference` writes, with their stylesheet and fonts |
-| `crates/project` | Advisory transaction locks, atomic file replacement and private state directories; a project's rack.toml and rack.lock, its generated MODULE.bazel and BUILD.bazel with their seals, the freshness and regeneration decisions, rack init, the skills of an AI agent that rack skills writes, and the project's transactions |
+| `crates/project` | Advisory transaction locks, atomic file replacement and private state directories; a project's rack.toml and rack.lock, its generated MODULE.bazel and BUILD.bazel with their seals, the freshness and regeneration decisions, all that can be said to Rattle's rules of a crate with what rack does of each, and what an author's own BUILD.bazel says beyond rack.toml, rack init, the skills of an AI agent that rack skills writes, and the project's transactions |
 | `crates/trust` | Signed catalog verification, the acceptance decision, the use policy, and the trust state |
 | `crates/transport` | HTTPS fetches under a host policy, the content-addressed archive cache with holds and pruning, and safe archive extraction |
 | `crates/registry` | The Bzlmod index registry of a catalog's releases, discovery under the use policy, the check of Bazel's module graph against minimal version selection, and search |

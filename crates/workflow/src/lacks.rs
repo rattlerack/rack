@@ -33,10 +33,32 @@ pub enum Lack {
 /// compiler can tell once it is given: where it has no such item, where a macro of the crate makes a value of the name, and
 /// where the crate has a module of that name that lacks the macro called.
 pub fn lack(message: &str, place_line: Option<(&str, usize)>) -> Option<Lack> {
-    let Some((text, column)) = place_line else { return read(message, None) };
+    let Some((text, column)) = place_line else { return read(message, None, Libraries::default()) };
     let lines: Vec<&str> = text.lines().collect();
     let line_at = |line: usize| lines.get(line.checked_sub(1)?).map(|l| l.to_string());
-    read(message, Spot::of(lines.len(), column, &line_at).as_mut())
+    read(message, Spot::of(lines.len(), column, &line_at).as_mut(), Libraries::default())
+}
+
+/// The libraries that a crate is given beside those that every crate has.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Given {
+    pub all: Libraries,
+    /// Those of its tests alone.
+    pub tests: Libraries,
+}
+
+/// [`lack`], for a crate of which it is known what it is given: a library that it has is not what it lacks, and one that it has not is neither
+/// what clashes nor what its path names. `text` is that of the place's file, and the place has a line and a column there.
+pub(crate) fn lack_of(message: &str, place: Option<(&str, usize, usize)>, given: Given) -> Option<Lack> {
+    let lines: Vec<&str> = place.iter().flat_map(|(text, ..)| text.lines()).collect();
+    let line_at = |line: usize| lines.get(line.checked_sub(1)?).map(|l| l.to_string());
+    let mut spot = place.and_then(|(_, line, column)| Spot::of(line, column, &line_at));
+    let has = |name: &str| Libraries::named(name).is_none() || given.all.and(given.tests).has(name);
+    match read(message, spot.as_mut(), given.all)? {
+        Lack::Library(name) if given.all.has(name) => None,
+        Lack::Clash(name) | Lack::InLibrary { library: name, .. } if !has(name) => None,
+        lack => Some(lack),
+    }
 }
 
 /// The libraries that the errors in `said` ask for, all that the compiler wrote. `line_at` gives a line of a file, by the path that the
@@ -45,7 +67,7 @@ pub fn missing_libraries(said: &str, line_at: &dyn Fn(&str, usize) -> Option<Str
     let asked = |(message, place): (String, Option<rack_failure::Place>)| {
         let line_at = |line: usize| line_at(&place.as_ref()?.file, line);
         let mut spot = place.as_ref().and_then(|p| Spot::of(p.line as usize, p.column? as usize, &line_at));
-        match read(&message, spot.as_mut())? {
+        match read(&message, spot.as_mut(), Libraries::default())? {
             Lack::Library(name) => Libraries::named(name),
             _ => None,
         }
@@ -62,14 +84,15 @@ fn named<'m>(message: &'m str, before: &str, after: &str) -> Option<&'m str> {
     message.strip_prefix(before)?.strip_suffix(after)
 }
 
-fn read(message: &str, spot: Option<&mut Spot>) -> Option<Lack> {
+/// `has` are the libraries that the crate is known to be given: one of those lacks the macro that a path of it names.
+fn read(message: &str, spot: Option<&mut Spot>, has: Libraries) -> Option<Lack> {
     if let Some(name) = named(message, "nothing named `", "` is in scope") {
         return unknown(name, spot);
     }
     if message.starts_with("no macro named `") {
         return spot?.called().and_then(|path| match Libraries::named(&path[0]) {
-            Some(_) => Some(Lack::Library(library(&path[0])?.name)),
-            None => in_library(&path),
+            Some(_) if !has.has(&path[0]) => Some(Lack::Library(library(&path[0])?.name)),
+            _ => in_library(&path),
         });
     }
     if let Some(name) = named(message, "`", "` could mean more than one thing") {
@@ -385,6 +408,7 @@ mod tests {
             "use super::super::^heap::X;",
             "use $crate::^heap::X;",
             "pub fn f() { $x::^heap::trim(); }",
+            "pub fn f() { $std::^heap::trim(); }",
             "pub fn f() { serde::^heap::trim(); }",
             "use serde::{\n    de::{self, Error},\n    ^heap::X,\n};",
         ] {
@@ -424,6 +448,29 @@ mod tests {
             assert_eq!(no_macro("lent_local", source), None, "{source}");
         }
         assert_eq!(lack("no macro named `lent_local` is in scope", None), None);
+    }
+
+    /// What a crate has decides it where the words are the same.
+    #[test]
+    fn a_library_that_a_crate_has_is_not_what_it_lacks() {
+        let given = |all: &[&str], tests: &[&str]| {
+            let set = |names: &[&str]| names.iter().filter_map(|n| Libraries::named(n)).collect::<Libraries>();
+            Given { all: set(all), tests: set(tests) }
+        };
+        let of = |message: &str, line: &str, given: Given| lack_of(message, Some((&format!("//! Text.\n{line}\n"), 2, 1 + line.find("access").or(line.find("string")).unwrap())), given);
+        const NO_MACRO: &str = "no macro named `lent_local` is in scope";
+        assert_eq!(of(NO_MACRO, "access::lent_local! {}", given(&[], &[])), Some(Lack::Library("access")));
+        assert_eq!(of(NO_MACRO, "access::lent_local! {}", given(&["access"], &[])), item("access", "lent_local"));
+        // The crate itself is compiled without what its tests have.
+        assert_eq!(of(NO_MACRO, "access::lent_local! {}", given(&[], &["access"])), Some(Lack::Library("access")));
+        assert_eq!(of("nothing named `access` is in scope", "use access::Lent;", given(&["access"], &[])), None);
+        const NO_STRING: &str = "nothing named `string` is in scope";
+        assert_eq!(of(NO_STRING, "use alloc::string::String;", given(&["alloc"], &[])), item("alloc", "string"));
+        // Then `alloc` is a module of the crate's own.
+        assert_eq!(of(NO_STRING, "use alloc::string::String;", given(&["access"], &[])), None);
+        const CLASH: &str = "`access` could mean more than one thing";
+        assert_eq!(of(CLASH, "use access::Lent;", given(&[], &["access"])), Some(Lack::Clash("access")));
+        assert_eq!(of(CLASH, "use access::Lent;", given(&["alloc"], &[])), None);
     }
 
     #[test]

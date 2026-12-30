@@ -49,6 +49,8 @@ With `--json`, the last line of stdout is the answer: `{"type":"result","ok":tru
 | `start` | Text to start its proof from, for `proofs/Lib.antt` |
 | `text` | The same for a person, cut at 20 lines |
 
+If an entry has a `note`, do what that says first: rack knows the cause, and it is what the crate is given and not its code, such as a library of the toolchain or a line of `rack.toml`.
+
 Read `why` first. Values that can happen mean that the code or the contract is wrong, so mend that. Values that can't happen mean that a fact is missing: an invariant, a callee's `ensures` or a lemma. If it shows no values, the goal may still be false; if it is true, the tactic may only need a lemma.
 
 An answer that cites goals needs these two lines on top of `proofs/Lib.antt`, above the imports. A new project's file lacks them.

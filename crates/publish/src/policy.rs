@@ -250,6 +250,8 @@ pub struct Can {
     pub tree: Tree,
     pub manifest: Manifest,
     pub metadata: AuthorMetadata,
+    /// Its BUILD.bazel gives a crate of it, its tests or its build script a library of the toolchain that not every one has.
+    pub has_libraries: bool,
 }
 
 /// Checks the files of a can tree alone, before any is read as a document: their paths, number,
@@ -356,7 +358,7 @@ pub fn check_can(t: &Tree, toolchain: &ToolchainManifest) -> Result<Can> {
     }
     // Which foreign code there is below it is told where its dependencies are at hand, by the build that the registry checks.
     let named = rack_project::Linked::named_in(t.get(BUILD_FILE).unwrap_or_default());
-    let build = Workspace::build_of_package(&m, &t.held(), |linked| linked.extend_beyond(&|name| name == m.name, &named))?;
+    let build = Workspace::build_of_package(&m, &t.held(), &Default::default(), |linked| linked.extend_beyond(&|name| name == m.name, &named))?;
     for (name, want) in [(MODULE_FILE, &module), (BUILD_FILE, &build)] {
         if t.get(name) != Some(want.as_slice()) {
             return Err(policy_error(
@@ -368,7 +370,8 @@ pub fn check_can(t: &Tree, toolchain: &ToolchainManifest) -> Result<Can> {
     }
 
     check_readable(t, &m)?;
-    Ok(Can { tree: t.clone(), manifest: m, metadata: meta })
+    let has_libraries = Workspace::package_has_libraries(&m, &t.held())?;
+    Ok(Can { tree: t.clone(), manifest: m, metadata: meta, has_libraries })
 }
 
 /// Holds a can's licence files to the licence that its rack.toml declares, which has to be one that a can may be under.

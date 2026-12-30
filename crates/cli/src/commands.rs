@@ -85,7 +85,7 @@ const MEMBER: Flag = flag("member", "MEMBER", false, "only the workspace's membe
 const BIN: Flag = flag("bin", "NAME", false, "only the program of this name, of a package that has several");
 const ALL: Flag = switch("all", "every member of the workspace, each after those it depends on");
 const RECIPE: Flag = flag("recipe", "FILE", false, "the rack.toml that packages a crate whose author does not: a recipe of the index");
-const LEAVE_OUT: Flag = flag("leave-out", "PATH[,PATH]", false, "licence files that no licence's text is in, by their paths in the repository");
+const LEAVE_OUT: Flag = flag("leave-out", "NAME[,NAME]", false, "what the can goes without: licence files that no licence's text is in, by their paths in the repository, and with --recipe attributes of the author's BUILD.bazel");
 const SHARED: Flag = flag("shared", "DIR", false, "take the toolchain's own libraries compiled from DIR, where the first check puts them");
 const REPO: Flag = flag("repo", "DIR", true, "the registry's folder");
 const NAME: Flag = flag("name", "NAME", true, "the can");
@@ -367,7 +367,7 @@ cannot, and whoever uses the crate neither fetches nor proves them.",
         name: "update",
         confines: true,
         params: &[CANS],
-        steps: &["catalog", "resolve", "cans", "check the graph", "write"],
+        steps: &["catalog", "resolve", "cans", "libraries", "check the graph", "write"],
         what: "change direct dependencies' least versions, and lock",
         more: "The manifest and the lock are changed together, or neither.",
         result: "as lock",
@@ -377,11 +377,15 @@ cannot, and whoever uses the crate neither fetches nor proves them.",
         name: "lock",
         confines: true,
         flags: &[switch("regenerate", "replace generated files edited by hand, keeping a copy of each")],
-        steps: &["catalog", "resolve", "cans", "check the graph", "write"],
+        steps: &["catalog", "resolve", "cans", "libraries", "check the graph", "write"],
         what: "resolve the graph and write rack.lock",
         more: "Has Bazel choose each can's version from the signed catalog, and writes rack.lock and the
-generated MODULE.bazel and BUILD.bazel, together or not at all.",
-        result: "{toolchain, catalogSequence, cans: [{name, version, sha256}], lockSha256}",
+generated MODULE.bazel and BUILD.bazel, together or not at all.
+
+A BUILD.bazel that was edited by hand is not replaced: rack names what it says that rack
+does not take over, with what to do about each. With --regenerate it is replaced, and the
+same is told as notes.",
+        result: "{toolchain, catalogSequence, cans: [{name, version, sha256}], lockSha256, notTaken: [{file, line, name, why}]}",
         ..PLAIN
     },
     Command {
@@ -465,7 +469,7 @@ a clone of its author's repository, as the commit has it.",
         name: "can prepare",
         confines: true,
         flags: &[flag("out", "DIR", true, "a folder outside the project, new or empty"), RECIPE, LEAVE_OUT],
-        steps: &["inputs", "files", "resolve", "build", "tests", "pack"],
+        steps: &["inputs", "files", "resolve", "libraries", "build", "tests", "pack"],
         what: "check, build and test this crate and write its archive and its table for the index",
         more: "Needs a fresh lock and, in a git repository, every file of the can as the commit has it,
 so that each machine packs the same. The can is checked against the publication policy,
@@ -486,8 +490,13 @@ Run it in the crate's folder of a clone, at the release's commit. The recipe is 
 can's rack.toml, and rack makes both Bazel files; the author's own are left out. NOTICE
 and the licence files are taken from the repository's root when the folder has none. A
 build script for it lies beside the recipe, VERSION.build.rt by VERSION.toml. It needs no
-lock, and writes nothing in the clone: the logs are in DIR/reports.",
-        result: "{archivePath, versionPath, sha256}",
+lock, and writes nothing in the clone: the logs are in DIR/reports.
+
+What the author says in a BUILD.bazel of their own is compared with the recipe before
+anything is built. What only concerns Bazel or speed is told as a note. What changes how
+the crate runs or what is proved is refused, with what to do about each: a line for the
+recipe, or --leave-out with its name, such as --leave-out processor,crate_features.",
+        result: "{archivePath, versionPath, sha256, notTaken: [{file, line, name, why}]}",
         ..PLAIN
     },
     Command {

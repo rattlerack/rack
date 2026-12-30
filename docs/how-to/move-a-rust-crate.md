@@ -16,6 +16,9 @@ Rattle reads Rust in [its Rust dialect](../explanation/rattle-for-rust-programme
 - uses no `asm!`, `core::arch`, `static mut` or `union`,
 - starts no processes, or can take `Command` from [the crate `process`](../reference/cli.md#foreign-code) in the place of `std::process`.
 
+`use alloc::vec::Vec;` and `extern crate alloc;` work as they are: `rack lock` [gives the crate the library](../reference/cli.md#rattles-libraries). In a `.rt` file, take `String`, `format!` and `Arc` from `std`, since
+Rattle's `alloc` does not have them.
+
 [What is missing](https://github.com/anthropics/rattle/blob/main/rattle/docs/GUIDE.md#what-is-missing) in Rattle has the whole list.
 
 ## Take the file as it is
@@ -48,7 +51,7 @@ rack lock
 rack test
 ```
 
-rack sets none of Cargo's features, so what stands under `#[cfg(feature = "std")]` is left out: here the aliases `FnvHashMap` and `FnvHashSet`. To keep such an
+rack sets none of Cargo's features, so what stands under `#[cfg(feature = "std")]` is left out: here the aliases `FnvHashMap` and `FnvHashSet`. `rack lock` warns of the first such place in a crate. To keep such an
 item, take the condition off it, and off the `use` line that it needs.
 
 The crate now has its proof: it has no undefined behaviour, and its functions do no input or output. Its tests ran as well. Nothing says yet that what it computes is right.

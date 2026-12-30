@@ -398,6 +398,16 @@ impl Script {
         Ok(files)
     }
 
+    /// Gives `each` all that a crate's source may take of what it left: what it said, and the files that it wrote, by path.
+    pub(crate) fn each_left(&self, each: &mut dyn FnMut(&[u8])) -> Result<()> {
+        each(self.said()?.as_bytes());
+        for (at, path) in self.files()? {
+            each(at.as_bytes());
+            each(&fs::read(&path).map_err(io_err("cannot read", &path))?);
+        }
+        Ok(())
+    }
+
     /// The files that it left to be installed, by path there.
     pub(crate) fn installs(&self) -> Result<BTreeMap<String, PathBuf>> {
         let at = self.at(INSTALLS);

@@ -224,6 +224,8 @@ pub struct CanRecord {
 pub enum CanKind {
     /// Its build script leaves files that are installed beside its programs.
     InstalledFiles,
+    /// It, a program of it, its tests or its build script is given a library of the toolchain that not every one has.
+    Libraries,
     /// It has programs in `src/bin/`.
     Programs,
 }
@@ -232,12 +234,13 @@ pub enum CanKind {
 const KINDS: &str = "kinds";
 
 impl CanKind {
-    pub const ALL: [CanKind; 2] = [CanKind::InstalledFiles, CanKind::Programs];
+    pub const ALL: [CanKind; 3] = [CanKind::InstalledFiles, CanKind::Libraries, CanKind::Programs];
 
     /// Its name in a record.
     pub fn word(self) -> &'static str {
         match self {
             CanKind::InstalledFiles => "installed-files",
+            CanKind::Libraries => "libraries",
             CanKind::Programs => "programs",
         }
     }

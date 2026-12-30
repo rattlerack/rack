@@ -120,7 +120,9 @@ pub(crate) fn new_manifest(name: &str, kind: &str, toolchain: &str) -> Result<Ma
     if kind != "bin" && kind != "lib" {
         return Err(Error::new(Code::InvalidArgument, format!("--kind is {kind:?}: it must be bin or lib")).with("kind", kind));
     }
-    let m = Manifest::new(name, kind, INITIAL_VERSION, toolchain);
+    let mut m = Manifest::new(name, kind, INITIAL_VERSION, toolchain);
+    // Proofs then know the value of each constant, those of a crate above too. For a crate without constants it changes nothing.
+    m.const_eval = true;
     m.check().map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{name:?} is not a valid project name")).with("name", name))?;
     Ok(m)
 }

@@ -377,7 +377,7 @@ fn setting_up_and_preparing_a_can_report_their_steps() {
     let out = w.at("prepared").to_string_lossy().into_owned();
     let (declared, done) = steps(&w, "", &["setup", "--toolchain", "0.2.0"]);
     assert_eq!(declared, done);
-    assert_eq!(steps(&w, "frames", &["lock"]).1.len(), 5);
+    assert_eq!(steps(&w, "frames", &["lock"]).1.len(), 6);
     // Only a member of a workspace is resolved for its can alone.
     let (mut declared, done) = steps(&w, "frames", &["can", "prepare", "--out", &out]);
     declared.retain(|s| s != "resolve");

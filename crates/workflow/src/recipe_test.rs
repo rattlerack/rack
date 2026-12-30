@@ -48,6 +48,9 @@ fn authors(f: &Fixture) -> (PathBuf, PathBuf) {
     std::fs::rename(made.join("LICENSE"), clone.join("LICENSE")).unwrap();
     rack_registrytest::fill_in(&made);
     std::fs::rename(made.join("rack.toml"), &recipe).unwrap();
+    // As those from before `rack init` wrote the line.
+    let text = std::fs::read_to_string(&recipe).unwrap();
+    std::fs::write(&recipe, text.replace("const-eval = true\n", "")).unwrap();
     std::fs::write(clone.join("NOTICE"), NOTICE).unwrap();
     std::fs::write(clone.join("lib/BUILD.bazel"), "# the author's\n").unwrap();
     std::fs::write(clone.join("MODULE.bazel"), "module(name = \"wire\")\n").unwrap();
@@ -151,4 +154,103 @@ fn a_recipe_brings_its_build_script() {
     let list = can_list_by_recipe(&dir, &recipe, &[]).unwrap();
     assert_eq!((list.tree.get("build.rt"), list.tree.get("shim.c")), (Some(script.as_bytes()), Some(&b"int shim;\n"[..])));
     assert_eq!(list.left_out, ["BUILD.bazel"]);
+}
+
+/// Commits this as the author's own BUILD.bazel of the library.
+fn says(clone: &Path, build: &str) {
+    std::fs::write(clone.join("lib/BUILD.bazel"), format!("load(\"@rattle//bazel:rules.bzl\", \"rattle_library\")\n\nrattle_library(\n    name = \"wire\",\n{build})\n")).unwrap();
+    git(clone, &["add", "-A"]);
+    git(clone, &["commit", "-q", "-m", "a build file"]);
+}
+
+// What the author's own build file says and the can does not take over stops the recipe before anything is built, all of it at once; what is named as
+// left out goes on, and is told, as what only concerns speed is.
+#[test]
+fn what_the_author_says_beside_the_recipe_has_to_be_settled() {
+    let f = Fixture::new();
+    let (clone, recipe) = authors(&f);
+    let dir = clone.join("lib");
+    says(&clone, "    const_eval = True,\n    processor = \"x86-64-v3\",\n    crate_features = [\"simd\"],\n    proved = False,\n    deps = [\"@rattle//library/std\"],\n");
+    let out = f.temp("prepared");
+    let names = |all: &[&str]| all.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    let prepare = |left_out: &[&str]| with(&f, "", |e| can_prepare_by_recipe(e, &dir, &recipe, &names(left_out), &out));
+
+    let (refused, ran) = prepare(&["processor"]);
+    let e = refused.unwrap_err();
+    assert_eq!((e.code, e.text("rule"), e.text("file"), e.text("attributes")), (Code::Policy, Some("recipe"), Some("BUILD.bazel"), Some("const_eval,crate_features")));
+    assert_eq!(
+        e.message,
+        "the crate's author says in BUILD.bazel what the recipe does not take over, and each of these has to be settled first:\n  \
+         BUILD.bazel:5: const_eval = True: the crate's constants need the code or the types of another crate: write `const-eval = true` in the recipe\n  \
+         BUILD.bazel:7: crate_features = [\"simd\"]: rack has no features yet, so a .rs file is built without what stands under one. If the can is right without it, leave it out by name: `--leave-out crate_features`"
+    );
+    assert_eq!(e.hinted(), Some("once you know that the can is right without them: `--leave-out processor,crate_features`"));
+    assert!(ran.is_empty() && !out.exists(), "{ran:?}");
+
+    let text = std::fs::read_to_string(&recipe).unwrap();
+    std::fs::write(&recipe, text.replacen("\n\n[dependencies]", "\nconst-eval = true\n\n[dependencies]", 1)).unwrap();
+    for (left_out, unknown) in [(&["processor", "crate_features", "sliced"][..], "sliced"), (&["processor", "crate_features", "procesor"], "procesor")] {
+        let e = prepare(left_out).0.unwrap_err();
+        assert!(e.code == Code::Policy && e.text("attributes") == Some(unknown) && e.message.contains(&format!("{unknown} is named as left out, and the author's BUILD.bazel does not say it")) && e.hinted().is_none(), "{e}");
+        assert!(can_list_by_recipe(&dir, &recipe, &names(left_out)).unwrap_err().message.contains(unknown));
+    }
+    let made = prepare(&["processor", "crate_features"]).0.unwrap();
+    let told: Vec<_> = made.not_taken.iter().map(|n| (n.name.as_deref().unwrap_or(""), n.line)).collect();
+    assert_eq!(told, [("processor", Some(6)), ("crate_features", Some(7)), ("proved", Some(8))]);
+    let said = f.said();
+    assert!(said.contains("BUILD.bazel:8: proved = False: rack proves the crate all the same") && said.contains("BUILD.bazel:6: processor = \"x86-64-v3\": it changes which code runs, and rack has no line for it. It is left out, as you say"), "{said}");
+    // They are no licence files, which are all that the version's table names.
+    let (_, table) = made.version.unwrap();
+    assert!(!table.contains("processor") && !table.contains("left-out"), "{table}");
+    assert_eq!(can_list_by_recipe(&dir, &recipe, &names(&["processor"])).unwrap().name, "wire");
+}
+
+// A build file is a stranger's, and in no can: whatever it is, it is only said that rack could not read it.
+#[test]
+fn a_build_file_that_cannot_be_read_stops_no_recipe() {
+    let f = Fixture::new();
+    let (clone, recipe) = authors(&f);
+    let (dir, file) = (clone.join("lib"), clone.join("lib/BUILD.bazel"));
+    let prepare = || with(&f, "", |e| can_prepare_by_recipe(e, &dir, &recipe, &[], &f.temp("prepared")).unwrap()).0.not_taken;
+    says(&clone, "    deps = [)\n");
+    let found = prepare();
+    assert!(found.len() == 1 && found[0].name.is_none() && found[0].why.starts_with("rack could not read this file, since in line 5 `)` closes nothing"), "{found:?}");
+    std::fs::write(&file, vec![b'#'; rack_publish::MAX_FILE_BYTES + 1]).unwrap();
+    git(&clone, &["commit", "-qam", "large"]);
+    assert!(prepare()[0].why.contains("since it has 4194305 bytes"));
+    std::fs::remove_file(&file).unwrap();
+    std::os::unix::fs::symlink("../NOTICE", &file).unwrap();
+    git(&clone, &["commit", "-qam", "a link"]);
+    assert!(prepare()[0].why.contains("since it is a link"));
+    // Bazel takes BUILD where there is no BUILD.bazel.
+    git(&clone, &["rm", "-q", "lib/BUILD.bazel"]);
+    std::fs::write(clone.join("lib/BUILD"), "rattle_library(name = \"wire\", proved = False)\n").unwrap();
+    git(&clone, &["add", "-A"]);
+    git(&clone, &["commit", "-qm", "the other name"]);
+    let found = prepare();
+    assert!(found.len() == 1 && found[0].told().starts_with("BUILD:1: proved = False"), "{found:?}");
+}
+
+// A lock does not replace a file that somebody wrote, and says what would go with it; told to, it does, and says the same.
+#[test]
+fn a_lock_tells_what_goes_with_a_build_file_that_was_edited_by_hand() {
+    let f = Fixture::new();
+    let dir = library(&f, PLAIN);
+    let build = dir.join("BUILD.bazel");
+    let own = std::fs::read_to_string(&build).unwrap();
+    std::fs::write(&build, own.replace("    const_eval = True,\n)", "    const_eval = True,\n    processor = \"x86-64-v3\",\n    sliced = True,\n)")).unwrap();
+    let lock = |regenerate| with(&f, "", |e| lock(e, &dir, &LockOptions { regenerate, update: vec![] })).0;
+    let e = lock(false).unwrap_err();
+    assert_eq!((e.code, e.text("files"), e.text("attributes")), (Code::InvalidManifest, Some("BUILD.bazel"), Some("processor,sliced")));
+    let (first, rest) = e.message.split_once('\n').unwrap();
+    assert_eq!(first, "BUILD.bazel was edited by hand: review the change, then run `rack lock --regenerate`, which keeps a copy and says where. What it says and rack does not take over:");
+    let lines: Vec<&str> = rest.lines().collect();
+    assert!(lines.len() == 2 && lines[0].contains(": processor = \"x86-64-v3\": it changes which code runs") && lines[1].contains(": sliced = True: rack chooses this itself"), "{rest}");
+    assert!(std::fs::read_to_string(&build).unwrap().contains("sliced"));
+    let locked = lock(true).unwrap();
+    assert_eq!(locked.not_taken.iter().filter_map(|n| n.name.as_deref()).collect::<Vec<_>>(), ["processor", "sliced"]);
+    assert_eq!(std::fs::read_to_string(&build).unwrap(), own);
+    let said = f.said();
+    assert!(lines.iter().all(|line| said.contains(&format!("not taken over: {}", line.trim()))), "{said}");
+    assert_eq!(lock(false).unwrap().not_taken, []);
 }

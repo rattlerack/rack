@@ -90,9 +90,8 @@ names and descriptions for [each word typed](../reference/registry.md#how-a-sear
 A project that is not published may leave the three out. They are part of the
 manifest the lock names, so run `rack lock` after you change one.
 
-If computing the crate's constants takes another crate's code or layout, its `rack.toml` also has `const-eval = true`:
-[Use another crate in a constant](everyday-work.md#use-another-crate-in-a-constant). The crate carries the setting,
-and a project that depends on it declares nothing.
+A library's `rack.toml` also has the line `const-eval = true`, which `rack init` and `rack lock` write: [proofs then know the value of its constants](everyday-work.md#use-another-crate-in-a-constant), those
+of whoever uses it too.
 
 A program that does not run on every computer says so itself: its build script ends with what is missing where it cannot be
 built, and the program says at its start what it lacks. Name it in `README.md` too, which people read before they install.
@@ -359,6 +358,9 @@ If the crate is listed already, go to [Submit its next version](#submit-its-next
    rack finds the licence files by what they hold, whatever their names. One that is no licence's text refuses the can: read it, and
    [leave it out by name](../reference/registry.md#licence-files) only if the can is right without it.
    The author's own Bazel files are left out, and nothing is written in the clone. The `--out` folder must be new or empty.
+   What the author says in `BUILD.bazel` and your recipe does not may refuse the can: each line of the message names what to do about one such thing. Most need a line in the recipe, such as
+   `const-eval = true`. For one that rack has no line for, such as `processor`, read in the author's sources what the crate does without it. If the can is right so, add
+   `--leave-out processor`, and say it in your pull request. [The reference](../reference/registry.md#what-the-authors-buildbazel-says) has the whole list.
 5. Make `cans/NAME.toml` and add the category as [for any new can](#submit-it), with the table from `~/prepared/version.toml`. The `owner` of the entry is the
    author, whoever opens the pull request.
    If the crate, or a can below it, takes [a library of the system](write-a-build-script.md#use-a-library-of-the-system), add the packages of Ubuntu that have it to the version's table, such as

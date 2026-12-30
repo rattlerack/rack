@@ -205,6 +205,9 @@ pub struct Git {
 /// A file with a licence's name: its bytes, or what it is instead of a file.
 pub(crate) type LicenceFile = (String, std::result::Result<Vec<u8>, String>);
 
+/// The name of an author's build file, with its bytes or why they cannot be read.
+pub(crate) type AuthorsBuild = (String, std::result::Result<Vec<u8>, String>);
+
 /// One entry of a commit's tree, by its path under the folder listed.
 #[derive(Clone)]
 pub(crate) struct Entry {
@@ -404,6 +407,24 @@ impl Git {
                 Ok((e.path.clone(), data))
             })
             .collect()
+    }
+
+    /// The build file that the author of a crate has, of the entries of its folder: its name, with its bytes or why they cannot be read. It is in no
+    /// can, so whatever it is refuses none.
+    pub(crate) fn authors_build(&self, entries: &[Entry]) -> Option<AuthorsBuild> {
+        let e = rack_project::BUILD_FILES.iter().find_map(|name| entries.iter().find(|e| e.path == *name && e.kind == "blob"))?;
+        let text = |out: Vec<u8>| String::from_utf8_lossy(&out).trim().to_string();
+        let read = || {
+            if e.mode == "120000" {
+                return Err("it is a link".to_string());
+            }
+            let size = self.run(&["cat-file", "-s", &e.object]).map(text).map_err(|err| err.message)?;
+            if size.parse::<usize>().map_or(true, |size| size > MAX_FILE_BYTES) {
+                return Err(format!("it has {size} bytes"));
+            }
+            self.run(&["cat-file", "blob", &e.object]).map_err(|err| err.message)
+        };
+        Some((e.path.clone(), read()))
     }
 
     /// Checks that this is a clone of the repository that a version names, and that its commit is on a

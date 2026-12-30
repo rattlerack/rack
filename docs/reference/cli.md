@@ -205,7 +205,7 @@ missing. The commands that confine are `doctor` (its sandbox probe), `lock`, `up
 | `add NAME@MINIMUM... [--build\|--test]` | Adds direct dependencies with their minimum versions to `rack.toml`, all of them or none, and names their licences and each can among them and those they need whose licence [asks something](registry.md#what-a-licence-asks); with `--build`, to [`build-dependencies`](#build-scripts), and with `--test`, to [`test-dependencies`](#cans-for-the-tests-alone). The lock is then stale. NAME may be another member of the workspace, whose own version must give the minimum: its name alone takes the version it has. A program is refused, since a project is built from libraries. rack fetches the can's source for that, or takes it from its cache; where it cannot be had, `add` goes on and says so, and `lock` refuses a program. | `{name, minimum, lockStale}`; for several, `{cans: [{name, minimum}], lockStale}` |
 | `remove NAME...` | Removes direct dependencies, from each table that has them. | `{name, removed, lockStale}`; for several, `{cans: [{name, removed}], lockStale}` |
 | `update NAME@MINIMUM...` | Changes direct dependencies' minimums, in each table that has them, and locks again, all together or not at all. | as `lock` |
-| `lock [--regenerate]` | Refreshes the catalog, resolves the graph with Bazel's minimal version selection, checks every selected release against its record and toolchain, fetches and checks the selected archives, resolves again on the frozen inputs, and writes `rack.lock`, `MODULE.bazel` and `BUILD.bazel` together. Refuses hand-edited generated files unless `--regenerate`, which replaces only those two files, keeps the old ones among [the copies that nothing clears](#files), and prints where. The same manifest and catalog give the same lock bytes. | `{toolchain, catalogSequence, cans: [{name, version, sha256}], lockSha256}` |
+| `lock [--regenerate]` | Refreshes the catalog, resolves the graph with Bazel's minimal version selection, checks every selected release against its record and toolchain, fetches and checks the selected archives, asks the compiler [which of Rattle's libraries](#rattles-libraries) each crate needs, resolves again on the frozen inputs, and writes `rack.lock`, `MODULE.bazel` and `BUILD.bazel` together. Refuses hand-edited generated files unless `--regenerate`, which replaces only those two files, keeps the old ones among [the copies that nothing clears](#files), and prints where. What an edited `BUILD.bazel` says and rack does not take over, such as a `processor`, is named by the refusal, each with its line and what to do, and by `--regenerate` as notes: [the same things as with a recipe](registry.md#what-the-authors-buildbazel-says). A `rack.toml` that has no line for [`const-eval`](#the-manifest) gets `const-eval = true`, and rack says so. The same project and catalog give the same lock bytes. | `{toolchain, catalogSequence, cans: [{name, version, sha256}], lockSha256, notTaken: [{file, line, name, why}]}` |
 | `deps` | The locked graph, from the project alone. `label` is `direct` for a can that a `[dependencies]` names, `transitive` for one that those need, `build` for one that is there for [the build scripts](#build-scripts), and `test` for one that only the tests need, named or not. | `{toolchain, cans: [{name, version, sha256, label, dependencies}]}`, and in a workspace `members: [{name, version, folder, dependencies, buildDependencies, testDependencies}]` |
 | `fetch` | Checks the lock, the toolchain and the catalog, [installs the toolchain](#a-missing-toolchain) if it is missing, and caches and checks every locked archive and the proof results published with it, so that a later `--offline` build needs nothing more. | `{toolchain, cans: [{name, version, sha256}], prepared}` |
 | `check [NAME]` | Checks the code quickly while you edit it: syntax, types, contracts, and the goals of every function and test, or only of the functions whose names start with NAME, and of what they use. NAME is as errors print it, such as `clamp`. It is [not a build](#the-quick-check). | `{target, only, toolchain, openGoals, proofsChecked}`; `proofsChecked` is `false` |
@@ -726,8 +726,9 @@ What was ended before it had an answer (exit 10) names what ended it, and has no
 
 A failure of the compiler, a proof's included, has `message`; `file`, `line` and `column` when the compiler gives
 them; [`goals`](#a-goal-under---json), up to 10; `moreGoals`, how many more the log has; `advice`, what the compiler says below the
-goals about how to go on, such as an invariant to give; and, without goals, the rest of the message in
-`text`. A failure of a test has `test`, its name; `reason`, the test runner's, such as `panicked` or `timed out`;
+goals about how to go on, such as an invariant to give; without goals, the rest of the message in
+`text`; and `note`, what rack itself says of it, where [it knows the cause](../how-to/troubleshoot.md#build_failed-proof_failed-test_failed-exit-6). The error's own `message` is then the first of these notes.
+ A failure of a test has `test`, its name; `reason`, the test runner's, such as `panicked` or `timed out`;
 `message`, `file`, `line` and `column`, the panic's, when the test prints them; `output`, the end of what the test
 printed otherwise; `note`, for one that panicked without a message, what that can be; and `declaredFile` and
 `declaredLine`, where the project declares it. A field with nothing to hold is left out. Long lines and long texts are cut, and say so: the log has them whole.
@@ -963,7 +964,7 @@ packets = "1.0.0"
 | `version` | the project's own [version](#versions) |
 | `toolchain` | the toolchain's id |
 | `description`, `homepage`, `license` | one to 256 characters, an HTTPS URL, and an SPDX licence expression, such as `"MIT OR Apache-2.0"`: [the licences that a can may be under](registry.md#licences). Only publishing needs them. rack 0.409 and older refuse a `rack.toml` whose `license` is not Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC or Zlib |
-| `const-eval` | `true` when computing a constant or a static takes [another crate's code or layout](../how-to/everyday-work.md#use-another-crate-in-a-constant); may be left out when it is `false`. It needs rack 0.118 or newer: `rack --version` says which you have. |
+| `const-eval` | `true` lets a constant or a static [use another crate's code and layout](../how-to/everyday-work.md#use-another-crate-in-a-constant), and lets proofs know its value. `rack init` writes it, and `rack lock` adds it where the file has no line for it. For a crate that has no use for it, it changes nothing. `false` turns it off, and stays |
 | `large` | `true` when [proving the crate takes more memory than there is](../how-to/troubleshoot.md#a-limit-that-stops-a-build): its theorem is then proved with 4 threads in place of 12, and no other theorem beside it, and in a workspace the crate has [a build of its own](#large-members). It changes nothing of what is proved; may be left out when it is `false`. It needs rack 0.337 or newer, and so does whoever uses [a published can with it](registry.md#a-can-with-a-key-that-an-older-rack-does-not-know) |
 | `links` | for a crate with a [build script](#build-scripts): [the C library that it alone brings](#one-crate-for-each-c-library), such as `"z"` for libz, of letters, digits, `_` and `-`; may be left out |
 | `dependencies` | each direct dependency's minimum [version](#versions), by name, in any number; may be left out |
@@ -1032,8 +1033,8 @@ and `cargo::rustc-link-arg-bin=NAME=FLAG` to the program NAME alone.
 | `check`, `build`, `test`, `verify`, `doc` | all of the package, or the one that `--bin NAME` names |
 | `run`, `path` | the one that `--bin NAME` names, which may be left out where there is only one |
 
-`rack.lock` and the generated Bazel files are the package's. Its `BUILD.bazel` has `src/main.rt` and the build script alone: rack lays each other program out in a
-folder of its own as it builds. With `large = true` each has [a build of its own](#large-members), one after another, so that they never need their memory at once.
+`rack.lock` and the generated Bazel files are the package's. Its `BUILD.bazel` has the rules of `src/main.rt` and the build script alone, and in the value `PROGRAMS` [the libraries](#rattles-libraries) of each other program,
+which rack lays out in a folder of its own as it builds. With `large = true` each has [a build of its own](#large-members), one after another, so that they never need their memory at once.
 With `--json`, `build`, `test`, `verify` and `check` give a list `members` with each program, as in a workspace.
 
 rack refuses what it would otherwise not build: a file or folder in `src/bin` that is no program, a folder `src/bin/NAME/` without a `main.rt` beside the file `src/bin/NAME.rt`, a program with two roots, two whose crates would have one name, such as `a-b` and `a_b`, and one with the name of its package, of a member or of a can that the package uses. 
@@ -1119,6 +1120,23 @@ links = "z"
 Whether crates say so or not, rack compares the static libraries that the scripts had linked into one program. Two of one name from two crates are an error of the build, which names both
 crates, unless they are the same file.
 
+### Rattle's libraries
+
+Every crate has `std`, and `core`. The toolchain has more: `alloc`, `access`, `arena`, `bump`, `global`, `heap`, `os` and `process`. Write `use alloc::vec::Vec;` and run
+`rack lock`: it asks the compiler which of them the crate needs, and gives it those. `rack.toml` needs no line.
+
+- **What only the tests name is given to them alone.** So a program above the crate has none of it.
+- **What the [build script](#build-scripts) names is given to that.** It always has `process`. A script may also write a part of the crate's source: the next build then asks again, uses the answer, and says
+  that `rack lock` writes it down.
+- **What a proof imports,** as in `from Rattle.arena.specs use block`, is given too where `std` does not bring it: `arena`, `bump` and `process`.
+
+`BUILD.bazel` has the answer, so commit it. A build takes it from there and asks nothing. When your source comes to need another library, the build says so, and `rack lock` puts it right.
+A crate that does not compile yet can be locked: it keeps what it had, and rack says to run `rack lock` again.
+
+In a `.rs` file, `alloc` and `core` are other names of `std` if the crate's root is a `.rs` file too. Elsewhere `alloc` is Rattle's own, which has no `String`, for one: that is `std::string::String`.
+
+A toolchain from before 0.33 cannot be asked. Each crate then keeps what its `BUILD.bazel` gives it.
+
 ### Foreign code
 
 A crate may declare functions of C in an `unsafe extern "C"` block, and call them. rack sees that in `src/`, and `rack lock` writes a `BUILD.bazel` that has the program
@@ -1135,9 +1153,9 @@ The foreign code of a can counts as the program's own. `BUILD.bazel` names each 
 | is built on a Mac, with any foreign code | the same as the row above. One that C can call does not build there |
 
 **Starting programs.** The toolchain's crate `process` has `Command`, as Rust's `std::process` does. Any crate can use it: write `use process::Command;`, and `rack lock`
-gives it to the crate. `rack.toml` needs no line. It starts programs by the C library, so every program above it calls C, and `rack verify`
-lists what the proof assumes of that. `std::process` is another module, with `exit` and `ExitCode`, and is no foreign code. After a `use other::*;`, rack takes a
-path such as `process::Command` alone for something of `other`: the `use` line makes it plain. An older toolchain has no `process`, and `rack lock` says so.
+[gives it to the crate](#rattles-libraries). It starts programs by the C library, so every program above the crate calls C, and `rack verify`
+lists what the proof assumes of that. If only the crate's tests start programs, the programs above it call none. `std::process` is another module, with `exit` and `ExitCode`, and is no foreign
+code. An older toolchain has no `process`, and `rack lock` says so.
 
 On a Mac the foreign code is in a library beside the program, `libNAME_image.dylib`. `rack run` and `rack install` keep the two together. Do so too if you copy
 the program.

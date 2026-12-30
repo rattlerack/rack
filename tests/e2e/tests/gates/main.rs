@@ -29,6 +29,7 @@ mod projects;
 mod proof_files;
 mod proof_results;
 mod publication;
+mod rules;
 mod seeds;
 mod several;
 mod skills;
@@ -48,9 +49,10 @@ fn main() {
             std::process::exit(rack_bazel::init(&args[2..]));
         }
     }
-    let tests: [Test; 34] = [
+    let tests: [Test; 35] = [
         ("embeds_the_fixture_root", consumer::embeds_the_fixture_root),
         ("consumer_over_https", consumer::consumer_over_https),
+        ("a_toolchains_rules_and_libraries_are_those_rack_knows", rules::a_toolchains_rules_and_libraries_are_those_rack_knows),
         ("rack_updates_itself_over_https", updates::rack_updates_itself_over_https),
         ("t01_toolchain_at_two_places", t01::t01_toolchain_at_two_places),
         ("t03_to_t06_projects", projects::t03_to_t06_projects),

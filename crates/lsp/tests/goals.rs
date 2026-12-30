@@ -121,6 +121,19 @@ fn the_panel_follows_each_check() {
     e.save("p/src/lib.rt", &broken);
     let p = e.panel("p/src/lib.rt", 5);
     assert!(p["state"] == "doesNotCompile" && text(&p["message"]).contains("src/lib.rt:16: nothing named `valu`"), "{p}");
+    // Where rack knows the cause, its own words come first: before the compiler's, or before what that advises where there are goals.
+    let noted = |name: &str| {
+        let mut details = details(name);
+        details["failures"][0]["note"] = "run `rack lock`".into();
+        details
+    };
+    e.answers(failed("BUILD_FAILED", noted("does-not-compile")));
+    e.save("p/src/lib.rt", &broken);
+    assert!(text(&e.panel("p/src/lib.rt", 5)["message"]).contains("src/lib.rt:16: run `rack lock`\nnothing named `valu`"));
+    e.answers(failed("PROOF_FAILED", noted("two-goals")));
+    e.save("p/src/lib.rt", TWO);
+    let p = e.panel("p/src/lib.rt", 5);
+    assert!(text(&p["advice"]).starts_with("run `rack lock`") && text(&p["rendered"]).contains("run `rack lock`"), "{p}");
     e.answers(failed("STALE_LOCK", json!({"lock": "rack.lock"})));
     e.save("p/src/lib.rt", &broken);
     let p = e.panel("p/src/lib.rt", 5);

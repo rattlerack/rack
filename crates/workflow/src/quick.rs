@@ -263,7 +263,7 @@ fn prepare(cancel: &Cancel, s: &dyn Confine, st: &Staged, input: &Path, out: &Pa
     let tree = format!("{}/{target}.runfiles", st.built(name));
     let result = format!("{}/{shipped}", st.built(name));
     let (_, built) = build_tree(cancel, s, &st.bazel_workspace(input), &[st.label(name, &target), st.label(name, &shipped)], std::slice::from_ref(&result), &tree, out);
-    built.map_err(|e| st.with_folders(e))?;
+    built.map_err(|e| st.explained(e))?;
     let modules = out.join("trees").join(&tree);
     let read = |script: std::path::PathBuf| fs::read_to_string(&script).map_err(io_err(format!("cannot read {}", script.display())));
     let scripts = [(Of::WithTests, read(modules.join(&own).join(&target))?), (Of::Shipped, read(out.join("results").join(&result))?)];
@@ -372,7 +372,8 @@ impl<'a> Quick<'a> {
         let kept = st.state.join("check");
         // Each member of a workspace has its own.
         let kept = if st.workspace.is_apart() { kept.join(&st.targets[0]) } else { kept };
-        let cache_key = rack_project::sha256(format!("{toolchain_key}\n{}", rack_project::sha256(lock)).as_bytes());
+        // The lock has the digests of the BUILD.bazel files, and not what a build script changed since.
+        let cache_key = rack_project::sha256(format!("{toolchain_key}\n{}\n{:?}", rack_project::sha256(lock), st.workspace.asked).as_bytes());
         Ok(Quick {
             st,
             inventory,

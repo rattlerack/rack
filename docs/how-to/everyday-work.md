@@ -197,31 +197,27 @@ This needs rack 0.320 or newer, and for a library a [toolchain that can leave it
 
 ## Use another crate in a constant
 
-When computing a constant or a static takes another crate's code or the layout of its types, the build fails:
-
-```text
-error: the codegen interfaces don't describe `moves::Move`, so one is out of date, or a constant needs it and the crate's rule lacks `const_eval = True`
- --> src/lib.rt:5:1
-  |
-5 | static TABLE: [Move; 3] = [step(7, 1); 3];
-  | ^
-```
-
-Say so in `rack.toml`, above `[dependencies]`. This needs rack 0.118 or newer, and an older one refuses the key:
-`rack --version` says which you have.
+A constant or a static may use another crate's code, or the layout of its types, if `rack.toml` has this line above `[dependencies]`:
 
 ```toml
 const-eval = true
 ```
 
-Then run `rack lock`, which writes `const_eval = True` into `BUILD.bazel`. These need the setting:
+`rack init` writes it, and `rack lock` adds it to a `rack.toml` that says nothing of it. Leave it there: for a crate without such constants it changes nothing. These need it:
 
 - a call of another crate's `const fn`. Rattle's own library is another crate too, so
   `static NEXT: AtomicUsize = AtomicUsize::new(0);` is one;
 - `size_of` a type of another crate;
 - a `thread_local!`;
-- a constant that holds another crate's type and is not just literals, when a proof needs its value. The crate builds
-  without the setting, and the proof is not given the value.
+- a constant such as `Some(3 + 4)`, which is computed and holds another crate's type, when a proof needs its value.
+
+With `const-eval = false` the build of the first three fails:
+
+```text
+error: a constant of this crate needs another crate's code or layout: write `const-eval = true` in rack.toml, above [dependencies], then run `rack lock`
+```
+
+The last one builds, and only the proof fails, even one of another crate that uses yours. So a library cannot be [published](publish-a-can.md) without a line for it.
 
 The setting is for the crate that has the constant. A project that depends on it declares nothing.
 

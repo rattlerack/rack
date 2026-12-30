@@ -119,7 +119,7 @@ impl Library {
         let record = rack_project::generate_build(&m, rack_project::Shown { given, ..Default::default() })?;
         let mut sources: BTreeMap<String, &[u8]> = own.iter().copied().chain(self.more.iter().map(|(path, text)| (path.as_str(), text.as_str()))).map(|(path, text)| (path.to_string(), text.as_bytes())).collect();
         sources.insert(rack_project::BUILD_FILE.into(), &record);
-        let build = rack_project::Workspace::build_of_package(&m, &sources, |_| {})?;
+        let build = rack_project::Workspace::build_of_package(&m, &sources, &Default::default(), |_| {})?;
         Ok([
             (rack_project::MANIFEST_FILE, Entry::file(m.text())),
             (rack_project::MODULE_FILE, Entry::file(module)),

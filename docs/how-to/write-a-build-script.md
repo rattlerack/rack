@@ -81,7 +81,8 @@ What the script writes is compiled and proved as the rest of the crate is, contr
    }
    ```
 
-   `process` comes with the toolchain and needs no line. [Any other crate](../reference/cli.md#foreign-code) can use it too, such as a can for build scripts.
+   `process` comes with the toolchain and needs no line. [Any other crate](../reference/cli.md#foreign-code) can use it too, such as a can for build scripts. The script gets [Rattle's other libraries](../reference/cli.md#rattles-libraries), such as
+   `alloc`, by `rack lock`.
 
    On a Mac, `cc` is Apple's: that of Xcode if you selected one, and that of the Command Line Tools otherwise. rack links the program by the Command
    Line Tools in either case, so [they have to be installed](install-rack.md#what-a-mac-needs) beside Xcode too: `xcode-select --install`.

@@ -388,7 +388,7 @@ fn compiler_failure(message: &str, body: &[&str]) -> Failure {
     } else {
         String::new()
     };
-    Failure::Compiler { message: clip(message), place, goals, text, advice, more_goals: more }
+    Failure::Compiler { message: clip(message), place, goals, text, advice, more_goals: more, note: String::new() }
 }
 
 /// `err` with what the compiler reports in `output`, or, when it reports nothing there, the start of
@@ -623,8 +623,8 @@ mod tests {
     fn an_error_without_a_goal_keeps_its_source_lines() {
         let output = "error: expected `u8`, found `bool`\n  --> bodies.rt:11:5\n   |\n11 |     true\n   |     ^^^^\n\nerror: there is no crate\n\nfound 2 errors\n";
         let want = [
-            Failure::Compiler { message: "expected `u8`, found `bool`".into(), place: at("bodies.rt", 11, 5), goals: vec![], text: "|\n11 |     true\n|     ^^^^".into(), advice: String::new(), more_goals: 0 },
-            Failure::Compiler { message: "there is no crate".into(), place: None, goals: vec![], text: String::new(), advice: String::new(), more_goals: 0 },
+            Failure::Compiler { message: "expected `u8`, found `bool`".into(), place: at("bodies.rt", 11, 5), goals: vec![], text: "|\n11 |     true\n|     ^^^^".into(), advice: String::new(), more_goals: 0, note: String::new() },
+            Failure::Compiler { message: "there is no crate".into(), place: None, goals: vec![], text: String::new(), advice: String::new(), more_goals: 0, note: String::new() },
         ];
         assert_eq!(compiler_failures(output).failures, want);
     }

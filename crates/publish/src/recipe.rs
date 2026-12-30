@@ -6,14 +6,14 @@ use std::path::{Path, PathBuf};
 
 use rack_failure::{Code, Error, Result};
 use rack_licenses::{File as Licence, Table, fits, is_licence_file, lacking, table};
-use rack_project::{BUILD_FILE, MANIFEST_FILE, MODULE_FILE, SCRIPT_FILE, SOURCE_FOLDERS, sha256};
+use rack_project::{BUILD_FILE, MANIFEST_FILE, MODULE_FILE, NotTaken, SCRIPT_FILE, SOURCE_FOLDERS, sha256};
 use rack_schema::{Expr, MAX_ENTRY_BYTES, MAX_MANIFEST_BYTES, Manifest, ROOT_FOLDER, ToolchainManifest};
 
 use crate::policy::{
     Extent, LICENSE_FILE, NOTICE_FILE, README_FILE, RULE_FILES, RULE_LICENSE, RULE_MANIFEST, RULE_RECIPE, RULE_SOURCE, lacking_text, licence_of, miscased, policy_error, terms_of,
 };
 use crate::prepare::Source;
-use crate::tree::{File, Git, LicenceFile, Tree};
+use crate::tree::{AuthorsBuild, File, Git, LicenceFile, Tree};
 
 /// The end of the name of a recipe's file, after the version, and of the build script's beside it.
 pub(crate) const RECIPE_SUFFIX: &str = ".toml";
@@ -308,18 +308,30 @@ pub struct Packaged {
     /// The author's licence files that are not in the can, in the crate's folder and at the root, by their paths from the
     /// repository's root: known texts of licences that the recipe does not declare, and those named as left out.
     pub licences_left_out: Vec<String>,
+    /// The author's own build file, for whoever packages the crate: the registry has no use for it.
+    build: Option<AuthorsBuild>,
 }
 
 impl Packaged {
-    /// The can's whole tree. `foreign` are the cans below it that call C, which its BUILD.bazel names.
-    pub fn tree(&self, toolchain: &ToolchainManifest, foreign: &[String]) -> Result<Tree> {
+    /// The can's whole tree. `foreign` are the cans below it that call C, which its BUILD.bazel names, and `given` what its crates are given of the
+    /// toolchain's library.
+    pub fn tree(&self, toolchain: &ToolchainManifest, foreign: &[String], given: &std::collections::BTreeMap<String, rack_project::Given>) -> Result<Tree> {
         let module = rack_project::generate_module(&self.manifest, toolchain)?;
-        let build = rack_project::Workspace::build_of_package(&self.manifest, &self.files.held(), |linked| {
+        let build = rack_project::Workspace::build_of_package(&self.manifest, &self.files.held(), given, |linked| {
             for code in [&mut linked.program, &mut linked.tests] {
                 code.crates.extend(foreign.iter().cloned());
             }
         })?;
         Ok(self.files.set(MODULE_FILE, &module).set(BUILD_FILE, &build))
+    }
+
+    /// What the author's own build file says of the crate that this can does not take over.
+    pub fn not_taken(&self) -> Result<Vec<NotTaken>> {
+        match &self.build {
+            None => Ok(vec![]),
+            Some((name, Err(why))) => Ok(vec![rack_project::unreadable(name, why)]),
+            Some((name, Ok(data))) => rack_project::not_taken(&self.manifest, &self.files.held(), (name, data), "the recipe"),
+        }
     }
 }
 
@@ -407,7 +419,7 @@ impl Git {
             let read = self.read_files(entries.iter().filter(|e| e.path == f.name).cloned().collect(), whence)?;
             files.extend(read.into_iter().map(|file| File { path: x.name.clone(), ..file }));
         }
-        Ok(Packaged { manifest, files: Tree::new(files), from_root, left_out: not_in_can, licences_left_out })
+        Ok(Packaged { manifest, files: Tree::new(files), from_root, left_out: not_in_can, licences_left_out, build: None })
     }
 }
 
@@ -420,12 +432,14 @@ pub fn package_head(dir: &Path, recipe: &Recipe, file: &str, left_out: &[String]
         return Err(Error::new(Code::InvalidArgument, format!("{} is in no git repository with a commit: a recipe is for a crate in a clone of its author's repository", dir.display())));
     };
     let folder = git.folder()?;
-    let packaged = git.package(&commit, &folder, recipe, file, left_out)?;
+    let mut packaged = git.package(&commit, &folder, recipe, file, left_out)?;
+    let prefix = if folder == ROOT_FOLDER { String::new() } else { format!("{folder}/") };
+    packaged.build = git.authors_build(&git.entries(&commit, &prefix, false)?);
     let source = match git.origin() {
         None => None,
         Some(repository) => {
             let pushed = git.is_on(&commit, &["refs/remotes/origin", "refs/tags"])?;
-            Some(Source { repository, folder, commit: commit.clone(), pushed, recipe: Some(recipe.digest()), foreign: vec![], left_out: left_out.to_vec() })
+            Some(Source { repository, folder, commit: commit.clone(), pushed, recipe: Some(recipe.digest()), foreign: vec![], libraries: Default::default(), left_out: left_out.to_vec() })
         }
     };
     Ok((packaged, commit, source))

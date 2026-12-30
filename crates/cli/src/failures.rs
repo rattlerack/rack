@@ -62,7 +62,7 @@ fn json(f: &Failure) -> J {
             ("declaredFile", file(declared)),
             ("declaredLine", line(declared)),
         ]),
-        Failure::Compiler { message, place, goals, text, advice, more_goals } => {
+        Failure::Compiler { message, place, goals, text, advice, more_goals, note } => {
             let some = |s: &String| (!s.is_empty()).then(|| J::str(s));
             let goal = |g: &Goal| {
                 members(vec![
@@ -87,6 +87,7 @@ fn json(f: &Failure) -> J {
                 ("moreGoals", (*more_goals > 0).then_some(J::Int(*more_goals as i64))),
                 ("text", some(text)),
                 ("advice", some(advice)),
+                ("note", some(note)),
             ])
         }
     }
@@ -160,9 +161,10 @@ mod tests {
             text: String::new(),
             advice: "mark it `#[partial]`".into(),
             more_goals: 2,
+            note: "write `const-eval = true`".into(),
         }];
         assert_eq!(text(&err.failures, Style::default()), "  error: `f` has goals\n    --> src/frame.rt:19:1\n    not proved when `f` returns at line 28: n ≤ 3\n      goal returns\n      -- it does not follow\n");
-        let want = "{\"exitCode\":1,\"failures\":[{\"message\":\"`f` has goals\",\"file\":\"src/frame.rt\",\"line\":19,\"column\":1,\"goals\":[{\"name\":\"returns\",\"line\":28,\"text\":\"not proved when `f` returns at line 28: n ≤ 3\\n  goal returns\\n  -- it does not follow\",\"statement\":\"n ≤ 3\",\"why\":\"it does not follow\",\"known\":\"args : { n : ℕ; }\",\"cut\":true,\"start\":\"pub f-returns\"}],\"moreGoals\":2,\"advice\":\"mark it `#[partial]`\"}],\"log\":\"/h/reports/build.log\"}\n";
+        let want = "{\"exitCode\":1,\"failures\":[{\"message\":\"`f` has goals\",\"file\":\"src/frame.rt\",\"line\":19,\"column\":1,\"goals\":[{\"name\":\"returns\",\"line\":28,\"text\":\"not proved when `f` returns at line 28: n ≤ 3\\n  goal returns\\n  -- it does not follow\",\"statement\":\"n ≤ 3\",\"why\":\"it does not follow\",\"known\":\"args : { n : ℕ; }\",\"cut\":true,\"start\":\"pub f-returns\"}],\"moreGoals\":2,\"advice\":\"mark it `#[partial]`\",\"note\":\"write `const-eval = true`\"}],\"log\":\"/h/reports/build.log\"}\n";
         assert_eq!(String::from_utf8(details(&err).encode()).unwrap(), want);
     }
 

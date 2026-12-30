@@ -131,7 +131,8 @@ lock; a lock made while it was active still builds, with a warning.
 `rack.toml` (but for the project's own `version`), the generated Bazel files or the toolchain no longer match `rack.lock`. Run `rack lock`, and
 review and commit the new lock. If you edited `MODULE.bazel` or `BUILD.bazel` by hand, `rack lock`
 refuses: undo the edit, or run `rack lock --regenerate`, which replaces only those two files, keeps
-your versions and prints where they are. They are never cleared.
+your versions and prints where they are. They are never cleared. Before you do, read what the refusal lists: what your `BUILD.bazel` says and rack does not take over. Where it names a line for
+`rack.toml`, such as `const-eval = true`, write that first.
 
 ## RESOLUTION (exit 5)
 
@@ -174,9 +175,32 @@ the can's author has to add it, or your function needs `unrestricted`.
 **"the C library ssl is not on this computer, or not where the linker looks"**: a build script asks for a library of the system. Install the package that has it for
 compiling. On Ubuntu and Debian its name ends in `-dev`: that of OpenSSL is `libssl-dev`. If you wrote the script, look at how it spells the library's name.
 
-**"the crate's rule lacks `const_eval = True`"**: a constant takes another crate's code or layout. Leave `BUILD.bazel`
-as it is, and set `const-eval` in `rack.toml`:
-[Use another crate in a constant](everyday-work.md#use-another-crate-in-a-constant).
+**A sentence of rack's own**: where the cause is what the crate is given and not its code, rack says so first, with what to do, and the compiler's words stand below it:
+
+```text
+error: `alloc` is a library of the toolchain that BUILD.bazel does not give this crate yet: run `rack lock`
+  error: nothing named `alloc` is in scope
+    --> src/lib.rt:1:5
+    |
+    1 | use alloc::vec::Vec;
+    |     ^^^^^
+```
+
+| rack says | What to do |
+|---|---|
+| "is a library of the toolchain that BUILD.bazel does not give this crate yet" | Run `rack lock`, which asks the compiler for the libraries that the crate needs and writes them there. Leave the file itself as it is |
+| "toolchain ID does not have" a library | The library came with a later toolchain: select one with `rack toolchain use` |
+| "is a library of the toolchain that this crate is given, and the name of something else in it" | A module of yours has the library's name. Write `self::heap` or `crate::heap` for yours. If you no longer use the library, `rack lock` takes it away |
+| "needs another crate's code or layout" | Set `const-eval` in `rack.toml`: [Use another crate in a constant](everyday-work.md#use-another-crate-in-a-constant) |
+| "the proof does not know the value of" a constant, as a hint | The same, in the crate that declares the constant: [A constant without a value](../reference/rattle-errors.md#an-open-goal-with-a-constant-that-has-no-value) |
+| "rack gives a crate no variables but those of its build script" | `env!` finds only what a `build.rt` sets, and not `CARGO_PKG_VERSION`: [What a build script says](../reference/cli.md#build-scripts) |
+| "rack gives no AnTT library beside Rattle's" | Copy the files that you need of the other library into `proofs/` |
+| "rest on the axiom" | Prove it without the axiom: rack accepts none, that of the excluded middle included |
+| "Rattle's `alloc` has no `string`" | Take it from where the message says. Rattle's library [is not Rust's](../explanation/rattle-for-rust-programmers.md) |
+| "the can NAME is broken" | Nothing in your code is wrong, and no edit of it helps. Use another version of the can, and tell its author what the message says |
+
+**"rack has no features yet"**, a warning of `rack lock`: a `.rs` file has code under `#[cfg(feature = "..")]`. rack sets none of Cargo's features, so that code is left out, and nothing else says so. The
+warning names the first place in each crate. [Move a Rust crate](move-a-rust-crate.md) says how to keep such code.
 
 **A test**: each test that failed is named, with the runner's reason, what the test printed and where the
 project declares it:

@@ -171,6 +171,17 @@ pub fn project_calls_rust(dir: &Path) -> Result<Option<(String, usize)>> {
     Ok(found)
 }
 
+/// The first condition on a feature in the `.rs` files of the project in `dir`, by its file, its line and the feature's name. The compiler takes none in
+/// any other.
+pub fn project_asks_for_feature(dir: &Path) -> Result<Option<(String, usize, String)>> {
+    let mut found = None;
+    walk_sources(dir.into(), &whole(), &mut |file, source| {
+        found = rack_source::written_feature(source).filter(|_| file.ends_with(".rs")).map(|(line, name)| (file.to_string(), line, name));
+        found.is_none()
+    })?;
+    Ok(found)
+}
+
 /// Whether the project in `dir` has a build script. What has its name and is no file is an error, and never a crate without one.
 pub fn project_has_script(dir: &Path) -> Result<bool> {
     let cannot = |why: String| Error::new(Code::Io, format!("{SCRIPT_FILE} {why}")).with("file", SCRIPT_FILE);

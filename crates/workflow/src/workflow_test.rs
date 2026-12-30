@@ -72,8 +72,17 @@ impl Fixture {
         Fixture::issued(Time::now().add(-60), &["--define=reuse=off", rack_bazel::KEEPS_PROOF_FILES])
     }
 
+    /// The fixture with a toolchain 0.1.0 that has these files too, its compiler among them.
+    pub fn with_files(files: &[(String, Entry)]) -> Fixture {
+        Fixture::made(Time::now().add(-60), &[], files)
+    }
+
     /// The fixture with a catalog issued at this time, whose toolchain 0.1.0 has these flags too.
     fn issued(issued: Time, flags: &[&str]) -> Fixture {
+        Fixture::made(issued, flags, &[])
+    }
+
+    fn made(issued: Time, flags: &[&str], files: &[(String, Entry)]) -> Fixture {
         let origin = Origin::new();
         let home = Home::new("workflow");
         let progress = Arc::new(Mutex::new(Vec::new()));
@@ -87,6 +96,8 @@ impl Fixture {
             }
             if id == "0.1.0" {
                 syn.manifest.bazel.build_flags.extend(flags.iter().map(|f| f.to_string()));
+                syn.entries.extend(files.iter().cloned());
+                syn.manifest.compiler_sha256 = rack_registrytest::digest(&syn.entries["bin/rattle"].body);
             }
             let archive = syn.archive();
             let r = record(&syn.manifest, &archive, Status::Active, issued);
@@ -1176,6 +1187,7 @@ fn test_stage_copies_the_managed_files_and_the_registry() {
         scripts: Default::default(),
             code: Default::default(),
             cans: Default::default(),
+        whose: Default::default(),
     };
     let staged = st.stage("").unwrap();
     let mut files = Vec::new();

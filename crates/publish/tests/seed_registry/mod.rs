@@ -160,6 +160,7 @@ pub fn publish_seeds(dir: &Path) -> BTreeMap<String, Vec<u8>> {
             sha256: rack_project::sha256(&archive),
             recipe: None,
             foreign: vec![],
+            libraries: Default::default(),
             packages: vec![],
             left_out: vec![],
             state: Status::Active,

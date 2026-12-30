@@ -373,7 +373,7 @@ fn spare_tests(dir: &Path, mut m: Manifest, toolchain: &rack_schema::ToolchainMa
     let text = fs::read(&at).map_err(|err| Error::wrap(Code::Io, err, format!("cannot read {}", at.display())))?;
     // It names the foreign code below the program as the can's own file does, and the tests have no more any longer.
     let program = rack_project::Linked::named_in(&fs::read(dir.join(rack_project::BUILD_FILE)).map_err(|err| Error::wrap(Code::Io, err, "cannot read the can's BUILD.bazel"))?).program;
-    let build = Workspace::build_of_package(&m, dir, |linked| *linked = rack_project::Linked { tests: program.clone(), program })?;
+    let build = Workspace::build_of_package(&m, dir, &Default::default(), |linked| *linked = rack_project::Linked { tests: program.clone(), program })?;
     let files = [(rack_project::MANIFEST_FILE, rack_project::edit_manifest(&text, &m)?), (rack_project::MODULE_FILE, rack_project::generate_module(&m, toolchain)?), (rack_project::BUILD_FILE, build)];
     for (name, data) in files {
         fs::write(dir.join(name), data).map_err(|err| Error::wrap(Code::Io, err, format!("cannot write {name}")))?;
@@ -405,6 +405,7 @@ fn build_here(e: &Env, cat: &Catalog, record: &CanRecord, m: &Manifest, p: &Proj
     let w = Workspace::alone(m.clone(), text)?.unrolled(&p.dir)?;
     let mut st = e.staged(p, &w, w.crates_of(&m.name), inst, vec![], BTreeMap::new());
     st.without_tests = without_tests;
+    st.whose = crate::explain::Whose::Cans;
     let d = rack_registry::discover(Catalogs { snapshot: &cat.parsed, latest: cat }, &m.toolchain, &st.roots(), Mode::ForProgram)?;
     let cans: Vec<&CanRecord> = d.wanted().iter().map(|(name, version)| &d.releases[&key(name, version)]).collect();
     for c in &cans {

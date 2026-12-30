@@ -327,11 +327,27 @@ fn with_prepared<T>(e: &Env, dir: &Path, pick: &Pick, offline: bool, f: impl FnO
     result
 }
 
+/// Has the crates given what the compiler asks for now that the build scripts have run ([`crate::asking::after_scripts`]).
+fn ask_again(e: &Env, pr: &mut Prepared) -> Result<()> {
+    if pr.scripts.is_empty() {
+        return Ok(());
+    }
+    let given = crate::asking::after_scripts(e, &*(e.sandbox)()?, &frozen_staged(e, pr), pr.inst(), &pr.lock_bytes)?;
+    if !given.is_empty() {
+        e.progress.note(crate::asking::told_anew(&given));
+        pr.w.asked = given;
+        pr.code = pr.w.code(&pr.p.dir, &crate::archive::foreign_code_of(&pr.cans))?;
+        crate::scripts::check_libraries(&pr.code, pr.inst())?;
+    }
+    Ok(())
+}
+
 /// [`with_prepared`], for a command that builds: the build scripts have run that had to, or, with `anew`, all of them.
 fn with_scripts<T>(e: &Env, dir: &Path, pick: &Pick, offline: bool, anew: bool, f: impl FnOnce(&Prepared) -> Result<T>) -> Result<T> {
     let mut pr = prepare(e, dir, pick, offline)?;
     let result = crate::scripts::ready(e, &pr, anew, &|| Ok(())).and_then(|ran| {
         pr.scripts = ran;
+        ask_again(e, &mut pr)?;
         f(&pr)
     });
     crate::clear::tidy(e);
@@ -1101,6 +1117,7 @@ fn check_with_scripts(e: &Env, pr: &mut Prepared, only: Option<&str>) -> Result<
     };
     let ran = crate::scripts::ready(e, pr, false, &|| check(pr))?;
     pr.scripts = ran;
+    ask_again(e, pr)?;
     check_prepared(e, pr, &|| check(pr), only)
 }
 
@@ -1174,7 +1191,7 @@ fn check_one(e: &Env, pr: &Prepared, s: &dyn rack_bazel::Confine, st: &Staged, i
         _ => {}
     }
     let failed = |code: Code, what: &str, report: String| {
-        let err = st.with_folders(rack_bazel::compiler_error(Error::new(code, what), &report));
+        let err = st.explained(rack_bazel::compiler_error(Error::new(code, what), &report));
         let kept = fs::create_dir_all(&reports).and_then(|()| fs::write(&log, &report)).map_err(|e| Error::wrap(Code::Io, e, format!("cannot write {}", log.display())));
         Err(match kept.and_then(|()| pr.p.home().logged("check", Some(&log), true)) {
             Ok(()) => err.with("log", log.to_string_lossy()),
@@ -1481,6 +1498,7 @@ pub fn run(e: &Env, dir: &Path, pick: &Pick, offline: bool, args: &[String], std
     let name = pr.picked[0].clone();
     let ready = (|| {
         pr.scripts = crate::scripts::ready(e, &pr, false, &|| Ok(()))?;
+        ask_again(e, &mut pr)?;
         // The bytes that were compared with what was built, or read after the build: not read again.
         let program = program_to_run(e, &pr, &name)?;
         let s = (e.sandbox)()?;

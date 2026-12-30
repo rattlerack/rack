@@ -107,6 +107,8 @@ pub struct Staged {
     pub code: CrateCode,
     /// What was read of the cans, by name. One whose build script ran stands in `scripts` as a member does.
     pub cans: crate::archive::Cans,
+    /// Whose the crate asked for is: rack says of a can that it is broken, and of the user's own what to do.
+    pub whose: crate::explain::Whose,
 }
 
 /// The registry's place in the project's state folder, and inside the sandbox.
@@ -456,7 +458,7 @@ impl Staged {
     /// Whether rack stages another BUILD.bazel for this member than its own.
     fn written_anew(&self, m: &Member) -> Result<bool> {
         let name = &m.manifest.name;
-        if m.is_bin() || !m.is_built() || self.leaves_tests_of(m) || self.tests_lack_proofs(name) || self.script_of(m).is_some() {
+        if m.is_bin() || !m.is_built() || self.leaves_tests_of(m) || self.tests_lack_proofs(name) || self.script_of(m).is_some() || self.workspace.asked.contains_key(name) {
             return Ok(true);
         }
         // A project has one file for all systems, and it is Linux's.
@@ -467,6 +469,24 @@ impl Staged {
     pub(crate) fn generated_for(&self, m: &Member) -> Result<String> {
         let (shown, linked) = self.code_of(m)?;
         Ok(rack_project::sha256(&rack_project::generate_build_over(&m.manifest, shown, &linked)?))
+    }
+
+    /// The BUILD.bazel that says which libraries a member is given: that of its folder, or the one that rack makes of a program of `src/bin`.
+    pub(crate) fn build_text(&self, m: &Member) -> Option<String> {
+        if m.is_bin() {
+            return String::from_utf8(rack_project::generate_build_staged(&m.manifest, &self.staging(m).ok()?).ok()?).ok();
+        }
+        let file = member_path(&m.folder, BUILD_FILE);
+        match self.overrides.get(&file) {
+            Some(data) => String::from_utf8(data.clone()).ok(),
+            None => fs::read_to_string(self.top.join(file)).ok(),
+        }
+    }
+
+    /// Whether the toolchain's library has this crate. One whose list of files cannot be read is taken to have it.
+    pub(crate) fn toolchain_has(&self, name: &str) -> bool {
+        let inventory = fs::read(self.toolchain_dir.join(rack_schema::TOOLCHAIN_INVENTORY_NAME));
+        inventory.map_or(true, |i| rack_schema::names::ToolchainNames::read(&i, &self.toolchain.bazel).crates.contains(name))
     }
 
     /// How this member stands in the stage.
@@ -589,7 +609,7 @@ impl Staged {
         })();
         let _ = rack_project::remove_tree(&input);
         match made {
-            Ok((run, err)) => (Some(run), err.map_err(|e| self.with_folders(e))),
+            Ok((run, err)) => (Some(run), err.map_err(|e| self.explained(e))),
             Err(e) => (None, Err(e)),
         }
     }
@@ -937,7 +957,7 @@ impl Staged {
             for name in &self.targets {
                 crate::declared::place_tests(&input.join(self.staged_folder(name)), name, &mut e.failures);
             }
-            self.with_folders(e)
+            self.explained(e)
         });
         r.outcome = outcome;
         if r.events_log.as_ref().is_some_and(|p| !p.exists()) {
@@ -1099,6 +1119,11 @@ impl Staged {
         self.workspace.members.iter().flat_map(of).collect()
     }
 
+    /// `e` as its reader needs it: with what rack itself says of a cause that it knows, and each file as its author knows it.
+    pub(crate) fn explained(&self, e: Error) -> Error {
+        self.with_folders(crate::explain::explained(self, e))
+    }
+
     /// `e` with each file of a member named from the workspace's top, as its author knows it.
     pub(crate) fn with_folders(&self, mut e: Error) -> Error {
         if !self.workspace.is_apart() {
@@ -1119,7 +1144,7 @@ impl Staged {
                     fix_place(place);
                     message.iter_mut().chain(output).for_each(fix);
                 }
-                Failure::Compiler { message, place, goals, text, advice, more_goals: _ } => {
+                Failure::Compiler { message, place, goals, text, advice, .. } => {
                     fix_place(place);
                     fix(message);
                     fix(text);

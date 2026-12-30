@@ -1,11 +1,14 @@
 //! A can's entry in the index of cans (specification section 8.4): cans/NAME.toml, which says who
 //! owns the can and, for each version, where its source is and what its archive's digest is.
 
+use std::collections::BTreeMap;
+
 use toml_edit::{Document, Item, Table, Value as Toml};
 
 use crate::Error;
 use crate::documents::{MAX_REASON_CHARACTERS, Status};
 use crate::fields::*;
+use crate::libraries::Libraries;
 use crate::publish::check_repo;
 
 /// The most bytes of an entry.
@@ -15,7 +18,9 @@ pub const MAX_ENTRY_BYTES: usize = 256 << 10;
 pub const ROOT_FOLDER: &str = ".";
 
 const FIELDS: [&str; 5] = ["schema", "owner", "owner-id", "bot", "version"];
-const VERSION_FIELDS: [&str; 11] = ["version", "repository", "folder", "commit", "sha256", "recipe", "foreign", "packages", LEFT_OUT, "yanked", "revoked"];
+const VERSION_FIELDS: [&str; 12] = ["version", "repository", "folder", "commit", "sha256", "recipe", "foreign", GIVEN, "packages", LEFT_OUT, "yanked", "revoked"];
+/// The field that has the libraries of the toolchain that the crates of the package are given.
+const GIVEN: &str = "libraries";
 /// The field that names the licence files of the author's that are not known texts and not in the can.
 const LEFT_OUT: &str = "licences-left-out";
 /// The most files that it names.
@@ -54,6 +59,9 @@ pub struct EntryVersion {
     /// The cans below it that call C, sorted, of a version that a recipe packages: its BUILD.bazel names them, and neither the recipe nor the
     /// author's source tells which they are.
     pub foreign: Vec<String>,
+    /// The libraries of the toolchain that the crates of a version which a recipe packages are given beside std, by the name of the crate, with
+    /// `.tests` for what its tests alone are given and `.build` for its build script: its BUILD.bazel gives them, as the compiler asked for them when it was prepared.
+    pub libraries: BTreeMap<String, Libraries>,
     /// The packages of Ubuntu that a build of it needs beside those that rack does, sorted: what its build script, and those of the cans below it,
     /// look for on the computer. The registry installs them where it builds the version.
     pub packages: Vec<String>,
@@ -124,6 +132,25 @@ impl Fields<'_> {
             })?;
         }
         Ok(names)
+    }
+
+    /// The libraries of each crate, or nothing where there is no such field.
+    fn libraries(&self) -> Result<BTreeMap<String, Libraries>, Error> {
+        let Some(item) = self.table.get(GIVEN) else { return Ok(BTreeMap::new()) };
+        let table = item.as_inline_table().ok_or_else(|| self.error(GIVEN, format!("must be an inline table, not {}", item.type_name())))?;
+        let mut all = BTreeMap::new();
+        for (key, value) in table.iter() {
+            let (name, _) = [".tests", ".build"].iter().find_map(|end| key.strip_suffix(end).map(|name| (name, *end))).unwrap_or((key, ""));
+            check_project_name(name, GIVEN).map_err(|_| self.error(GIVEN, format!("has {key:?}, which is no crate's name, alone or with .tests or .build")))?;
+            let names: Option<Vec<&str>> = value.as_array().and_then(|list| list.iter().map(Toml::as_str).collect());
+            let names = names.filter(|names| !names.is_empty() && names.is_sorted_by(|a, b| a < b)).ok_or_else(|| self.error(GIVEN, format!("of {key} must name at least one library, each once and in the order of the alphabet")))?;
+            let given = names.iter().map(|n| Libraries::named(n).ok_or_else(|| self.error(GIVEN, format!("of {key} has {n:?}, which is no library of the toolchain that this rack knows, or one that every crate has")))).collect::<Result<_, _>>()?;
+            all.insert(key.to_string(), given);
+        }
+        if all.is_empty() {
+            return Err(self.error(GIVEN, "must name at least one crate"));
+        }
+        Ok(all)
     }
 
     pub(crate) fn string(&self, name: &str, check: Check) -> Result<String, Error> {
@@ -219,6 +246,10 @@ impl EntryVersion {
         if recipe.is_none() && !foreign.is_empty() {
             return Err(f.error("foreign", "is for a version that a recipe packages: the author's own BUILD.bazel names these cans"));
         }
+        let libraries = f.libraries()?;
+        if recipe.is_none() && !libraries.is_empty() {
+            return Err(f.error(GIVEN, "is for a version that a recipe packages: the author's own BUILD.bazel gives them"));
+        }
         let left_out = f.each_once(LEFT_OUT, MAX_LEFT_OUT, &check_relative_path)?;
         let reason = bounded_text(1, MAX_REASON_CHARACTERS);
         let (state, reason) = match (f.optional("yanked", &reason)?, f.optional("revoked", &reason)?) {
@@ -227,7 +258,7 @@ impl EntryVersion {
             (None, Some(why)) => (Status::Revoked, Some(why)),
             (Some(_), Some(_)) => return Err(f.error("yanked", "is given with revoked: a revoked version is not yanked too")),
         };
-        Ok(EntryVersion { version, repository, folder, commit, sha256, recipe, foreign, packages, left_out, state, reason })
+        Ok(EntryVersion { version, repository, folder, commit, sha256, recipe, foreign, libraries, packages, left_out, state, reason })
     }
 
     /// The `[[version]]` table as an author adds it to the entry.
@@ -239,6 +270,13 @@ impl EntryVersion {
         }
         if let Some(recipe) = &self.recipe {
             out.push_str(&format!("recipe = {}\n", Toml::from(recipe.as_str())));
+        }
+        if !self.libraries.is_empty() {
+            let of = |(name, given): (&String, &Libraries)| {
+                let name = if name.contains('.') { Toml::from(name.as_str()).to_string() } else { name.clone() };
+                format!("{name} = [{}]", given.iter().map(|l| format!("\"{}\"", l.name)).collect::<Vec<_>>().join(", "))
+            };
+            out.push_str(&format!("{GIVEN} = {{ {} }}\n", self.libraries.iter().map(of).collect::<Vec<_>>().join(", ")));
         }
         for (name, list) in [("foreign", &self.foreign), ("packages", &self.packages)] {
             if !list.is_empty() {

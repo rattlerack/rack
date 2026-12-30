@@ -19,8 +19,8 @@ enum Token<'a> {
     Mark(&'a [u8]),
 }
 
-/// The tokens of `source`, each with its line, from 1. A lifetime and a number are neither.
-fn tokens(source: &[u8]) -> impl Iterator<Item = (usize, Token<'_>)> {
+/// The pieces of `source` but its spaces and comments, each with its line, from 1.
+fn pieces(source: &[u8]) -> impl Iterator<Item = (Lexeme, &[u8], usize)> {
     let (mut i, mut line, mut unclosed) = (0, 1, Unclosed::default());
     std::iter::from_fn(move || {
         while i < source.len() {
@@ -28,13 +28,20 @@ fn tokens(source: &[u8]) -> impl Iterator<Item = (usize, Token<'_>)> {
             let (text, at) = (&source[i..i + len], line);
             i += len;
             line += text.iter().filter(|b| **b == b'\n').count();
-            match kind {
-                Lexeme::Word => return Some((at, Token::Word(text))),
-                Lexeme::Mark => return Some((at, Token::Mark(text))),
-                _ => {}
+            if !matches!(kind, Lexeme::Space | Lexeme::Comment | Lexeme::Doc | Lexeme::InnerDoc) {
+                return Some((kind, text, at));
             }
         }
         None
+    })
+}
+
+/// The tokens of `source`, each with its line, from 1. A lifetime and a number are neither.
+fn tokens(source: &[u8]) -> impl Iterator<Item = (usize, Token<'_>)> {
+    pieces(source).filter_map(|(kind, text, at)| match kind {
+        Lexeme::Word => Some((at, Token::Word(text))),
+        Lexeme::Mark => Some((at, Token::Mark(text))),
+        _ => None,
     })
 }
 
@@ -52,19 +59,8 @@ pub struct ForeignCode {
 /// What `source` has of foreign code, in a macro's rules too. Each starts with `extern`: before `{` it begins a block, before `fn` and a
 /// name a function, and before `fn(` a type. An `extern "Rattle"` block declares Rattle's own functions, and `extern crate` a crate.
 pub fn foreign_code(source: &[u8]) -> ForeignCode {
-    let (mut found, mut i, mut line, mut unclosed) = (ForeignCode::default(), 0, 1, Unclosed::default());
-    let mut next = || {
-        while i < source.len() {
-            let (kind, len) = rattle_token(source, i, &mut unclosed);
-            let (text, at) = (&source[i..i + len], line);
-            i += len;
-            line += text.iter().filter(|b| **b == b'\n').count();
-            if !matches!(kind, Lexeme::Space | Lexeme::Comment | Lexeme::Doc | Lexeme::InnerDoc) {
-                return Some((kind, text, at));
-            }
-        }
-        None
-    };
+    let (mut found, mut all) = (ForeignCode::default(), pieces(source));
+    let mut next = || all.next();
     let mut now = next();
     while let Some((kind, text, at)) = now {
         now = next();
@@ -89,6 +85,37 @@ pub fn foreign_code(source: &[u8]) -> ForeignCode {
         }
     }
     found
+}
+
+/// The first condition on a feature that `source` writes, by its line and the feature's name: `feature = "NAME"` in a `cfg`, a `cfg_attr` or a
+/// `cfg!`, in a macro's rules too.
+pub fn written_feature(source: &[u8]) -> Option<(usize, String)> {
+    let all: Vec<_> = pieces(source).collect();
+    let is = |i: usize, kind: Lexeme, text: &[u8]| all.get(i).is_some_and(|(k, t, _)| *k == kind && *t == text);
+    let conditions = (0..all.len()).filter(|i| is(*i, Lexeme::Word, b"cfg") || is(*i, Lexeme::Word, b"cfg_attr"));
+    conditions.into_iter().find_map(|i| {
+        let open = if is(i + 1, Lexeme::Mark, b"!") { i + 2 } else { i + 1 };
+        if !is(open, Lexeme::Mark, b"(") {
+            return None;
+        }
+        let mut depth = 0;
+        for at in open..all.len() {
+            match all[at] {
+                (Lexeme::Mark, b"(", _) => depth += 1,
+                (Lexeme::Mark, b")", _) => depth -= 1,
+                (Lexeme::Word, b"feature", line) if is(at + 1, Lexeme::Mark, b"=") => {
+                    if let Some((Lexeme::Quoted, name, _)) = all.get(at + 2) {
+                        return Some((line, String::from_utf8_lossy(name).trim_matches('"').to_string()));
+                    }
+                }
+                _ => {}
+            }
+            if depth == 0 {
+                break;
+            }
+        }
+        None
+    })
 }
 
 /// Where `source` stands as it is read: a module, or a block inside one.
@@ -298,6 +325,24 @@ mod tests {
             ("fn external() {} struct r#extern;", NONE),
         ] {
             assert_eq!(foreign_code(source.as_bytes()), want, "{source}");
+        }
+    }
+
+    #[test]
+    fn a_feature_is_read_where_a_condition_names_it() {
+        for (source, want) in [
+            ("//! Fast.\n#[cfg(feature = \"fast\")]\npub fn f() {}", Some((2, "fast"))),
+            ("#![cfg_attr(not(feature = \"std\"), no_std)]", Some((1, "std"))),
+            ("pub fn f() -> bool {\n    cfg!(all(unix, feature = \"simd\"))\n}", Some((2, "simd"))),
+            ("#[cfg(unix)] fn a() {}\n#[cfg(any(\n    feature = \"a\",\n    feature = \"b\",\n))] fn b() {}", Some((3, "a"))),
+            ("macro_rules! m { () => { #[cfg(feature = \"x\")] mod x; }; }", Some((1, "x"))),
+            ("#[cfg(target_feature = \"avx2\")] fn a() {}", None),
+            ("#[cfg(unix)] fn a() { let feature = \"x\"; }", None),
+            ("// #[cfg(feature = \"fast\")]\nconst S: &str = \"cfg(feature = 1)\";", None),
+            ("#[doc(cfg)] fn cfg(feature: u8) {}", None),
+            ("", None),
+        ] {
+            assert_eq!(written_feature(source.as_bytes()), want.map(|(line, name)| (line, name.to_string())), "{source}");
         }
     }
 

@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::Error;
 use crate::canonical::canonical;
-use crate::documents::{CanRecord, MAX_CAN_RELEASES, MAX_PAYLOAD_BYTES, Payload, check_owners};
+use crate::documents::{CanKind, CanRecord, MAX_CAN_RELEASES, MAX_PAYLOAD_BYTES, Payload, check_owners};
 use crate::encode::{m, nullable, string_map};
 use crate::fields::*;
 use crate::json::{MAX_SAFE_INTEGER, Mode, Value, parse};
@@ -28,15 +28,24 @@ pub const THIS_RACK: &str = env!("CARGO_PKG_VERSION");
 /// numbers. A later kind of can has a version of its own, such as [`KINDS_RACK`].
 pub const FIRST_RACK: &str = "0.419.0";
 
-/// The first rack that takes a can of each [`CanKind`](crate::CanKind).
+/// The first rack that takes a can of several programs or with files that are installed.
 pub const KINDS_RACK: &str = "0.429.0";
+
+/// The first rack that takes from a can's BUILD.bazel which libraries of the toolchain it is given ([`CanKind::Libraries`]).
+pub const LIBRARIES_RACK: &str = "0.433.0";
 
 /// The field of a record that says which rack it needs.
 const RACK: &str = "rack";
 
 /// The oldest rack that can use what a release itself has. It never changes for a release that is published.
 pub fn rack_for(r: &CanRecord) -> &'static str {
-    if r.kinds.is_empty() { FIRST_RACK } else { KINDS_RACK }
+    if r.kinds.contains(&CanKind::Libraries) {
+        LIBRARIES_RACK
+    } else if r.kinds.is_empty() {
+        FIRST_RACK
+    } else {
+        KINDS_RACK
+    }
 }
 
 /// What a record says before all else: which release it is, and the oldest rack that can use it.
@@ -208,12 +217,14 @@ mod tests {
         };
         let read = |kinds: &str, own: &str| Cans::read(&list(&[record("gnu", FIRST_RACK, ""), record("several", KINDS_RACK, kinds)].join(","), r#""gnu":"alice","several":"alice""#, ""), &Version::of(own));
         let both = r#""kinds":["installed-files","programs"],"#;
+        let libraries = read(r#""kinds":["libraries"],"#, KINDS_RACK).unwrap();
+        assert_eq!(rack_for(&libraries.cans[1]), LIBRARIES_RACK, "it is listed as one that needs this rack");
         for kinds in [both, r#""kinds":["wings"],"#] {
             let older = read(kinds, "0.419.12296").unwrap();
             assert_eq!((older.cans.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), older.later().map(Need::told).collect::<Vec<_>>()), (vec!["gnu"], vec![format!("several 1.0.0 needs rack {KINDS_RACK} or newer: update rack")]));
         }
         let l = read(both, KINDS_RACK).unwrap();
-        assert_eq!(l.cans[1].kinds.iter().copied().collect::<Vec<_>>(), CanKind::ALL);
+        assert_eq!(l.cans[1].kinds.iter().copied().collect::<Vec<_>>(), [CanKind::InstalledFiles, CanKind::Programs]);
         assert_eq!((rack_for(&l.cans[0]), rack_for(&l.cans[1])), (FIRST_RACK, KINDS_RACK));
         assert!(!format!("{:?}", l.cans[0].value()).contains("kinds"), "a record of no kind is as it ever was");
         for (kinds, why) in [(r#""kinds":["wings"],"#, "cans[1].kinds[0]"), (r#""kinds":[],"#, "cans[1].kinds: must name each kind once"), (r#""kinds":["programs","programs"],"#, "must name each kind once")] {
@@ -226,6 +237,7 @@ mod tests {
     #[test]
     fn the_first_rack_is_no_later_than_this_one() {
         assert!(Version::of(FIRST_RACK) <= Version::of(THIS_RACK) && Version::of(FIRST_RACK) > Version::of("0.409.11952"));
-        assert!(Version::of(KINDS_RACK) <= Version::of(THIS_RACK) && Version::of(KINDS_RACK) > Version::of(FIRST_RACK));
+        assert!(Version::of(KINDS_RACK) > Version::of(FIRST_RACK) && Version::of(LIBRARIES_RACK) > Version::of(KINDS_RACK));
+        assert!(Version::of(LIBRARIES_RACK) <= Version::of(THIS_RACK));
     }
 }

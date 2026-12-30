@@ -31,6 +31,37 @@ impl Given {
         Libraries::named(PROCESS).expect("process is a library")
     }
 
+    /// What each crate of a package is given, as the version's table in the index of cans has it: by the crate's name, with `.tests` for what its tests alone
+    /// are given and `.build` for its build script beside what every script has.
+    pub fn table(given: &BTreeMap<String, Given>) -> BTreeMap<String, Libraries> {
+        let lists = given.iter().flat_map(|(name, g)| [(name.clone(), g.own), (format!("{name}.tests"), g.tests), (format!("{name}.build"), g.script.without(Given::every_scripts()))]);
+        lists.filter(|(_, libraries)| !libraries.is_empty()).collect()
+    }
+
+    /// The same, read from such a table.
+    pub fn of_table(table: &BTreeMap<String, Libraries>) -> BTreeMap<String, Given> {
+        let mut all: BTreeMap<String, Given> = BTreeMap::new();
+        for (key, libraries) in table {
+            let (name, part) = key.split_once('.').unwrap_or((key, ""));
+            let given = all.entry(name.to_string()).or_default();
+            match part {
+                "tests" => given.tests = *libraries,
+                "build" => given.script = libraries.and(Given::every_scripts()),
+                _ => given.own = *libraries,
+            }
+        }
+        all
+    }
+
+    /// Whether two BUILD.bazel files that rack wrote have the same on record.
+    pub fn same_record(one: &[u8], other: &[u8]) -> bool {
+        let programs = |build: &[u8]| {
+            let text = String::from_utf8_lossy(build);
+            text.split_once(&format!("\n{PROGRAMS}\n")).and_then(|(_, all)| all.split_once("\n}\n")).map(|(all, _)| all.to_string())
+        };
+        Given::on_record(one) == Given::on_record(other) && programs(one) == programs(other)
+    }
+
     /// Those that a crate's files of specifications and proofs import, and the proofs in its sources, of the libraries that no proof can import
     /// unless its crate is given them. `files` are the crate's, by their paths in it. The full name that an import has is told from the text.
     pub fn imported(files: &BTreeMap<String, Vec<u8>>) -> Given {
