@@ -217,7 +217,8 @@ a project that depends on the crate declares nothing.
 
 The can archive is a gzip-compressed tar of `NAME-VERSION/` and everything
 below it, in lexical order of path, folders 0755 and files 0644, uid and gid 0
-with no names, every time 0, and a gzip header with no time or name.
+with no names, every time 0, and a gzip header with no time or name. rack downloads it from
+`cans.rattlerack.com`, as it does the catalog.
 
 ### A can with a key that an older rack does not know
 
