@@ -12,16 +12,17 @@ use std::path::Path;
 
 use rack_failure::{Code, Error, Result};
 use rack_schema::names::module_name;
-use rack_schema::{CanRecord, ToolchainManifest, Value, m};
+use rack_schema::version::bare;
+use rack_schema::{CanRecord, ToolchainManifest, Value, Version, compare_versions, m};
 
 mod discover;
 mod graph;
 mod search;
 mod words;
 
-pub use discover::{Catalogs, Discovery, MAX_DISCOVERED, Mode, ROOT_REQUESTER, Request, RootMember, Roots, discover, walk, wanted_of};
+pub use discover::{Catalogs, Discovery, MAX_DISCOVERED, Mode, ROOT_REQUESTER, Request, RootMember, Roots, discover, unmet_of, walk, wanted_of};
 pub use graph::{Graph, ROOT_KEY, Upstream, bundled_upstream, check_graph, parse_graph};
-pub use search::{Hit, InfoArchive, InfoResult, InfoVersion, MAX_QUERY_BYTES, MAX_SEARCH_RESULTS, NOT_REVIEWED, ProofReport, SearchResult, check_query, info, search};
+pub use search::{Hit, InfoArchive, InfoResult, InfoVersion, MAX_QUERY_BYTES, MAX_SEARCH_RESULTS, NOT_REVIEWED, ProofReport, SearchResult, check_query, info, latest_active, search};
 
 /// A can release the registry exposes, with the state Bazel is told it has: a yanked
 /// release is listed among metadata.json's yanked_versions.
@@ -36,23 +37,10 @@ pub fn key(name: &str, version: &str) -> String {
     format!("{name}@{version}")
 }
 
-fn parts(version: &str) -> [u64; 3] {
-    let mut out = [0; 3];
-    for (o, p) in out.iter_mut().zip(version.split('.')) {
-        *o = p.parse().unwrap_or_else(|_| panic!("{version:?} is not a canonical version"));
-    }
-    out
-}
-
-/// A canonical version's major number, which is its module's compatibility_level: Bazel
+/// A version's major number, which is its module's compatibility_level: Bazel
 /// refuses a graph that asks for two of them.
 pub fn major(version: &str) -> u64 {
-    parts(version)[0]
-}
-
-/// Orders canonical versions numerically.
-pub fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
-    parts(a).cmp(&parts(b))
+    Version::of(version).major
 }
 
 /// Go's %q of a name or version the schema has bounded to printable ASCII; anything else is a
@@ -129,9 +117,9 @@ fn unpacked_file(path: &str) -> Result<Vec<u8>> {
 /// their reasons.
 fn metadata_file(homepage: &str, releases: &mut [&Release]) -> Result<Vec<u8>> {
     releases.sort_by(|a, b| compare_versions(&a.record.version, &b.record.version));
-    let versions = releases.iter().map(|r| Value::str(&r.record.version)).collect();
+    let versions = releases.iter().map(|r| Value::str(bare(&r.record.version))).collect();
     let yanked: BTreeMap<String, String> =
-        releases.iter().filter(|r| r.yanked).map(|r| (r.record.version.clone(), r.record.reason.clone().unwrap_or_else(|| "yanked".into()))).collect();
+        releases.iter().filter(|r| r.yanked).map(|r| (bare(&r.record.version).to_string(), r.record.reason.clone().unwrap_or_else(|| "yanked".into()))).collect();
     let v = Value::obj(vec![
         m("homepage", Value::str(homepage)),
         m("maintainers", Value::arr(vec![])),
@@ -141,8 +129,9 @@ fn metadata_file(homepage: &str, releases: &mut [&Release]) -> Result<Vec<u8>> {
     rack_schema::canonical(&v).map_err(|e| Error::wrap(Code::Internal, e, "cannot encode metadata.json"))
 }
 
+/// Where Bazel looks for a file of a module. It leaves a version's build metadata out, in what it asks for and in what it answers.
 fn module_path(name: &str, version: &str, file: &str) -> String {
-    format!("modules/{}/{version}/{file}", module_name(name))
+    format!("modules/{}/{}/{file}", module_name(name), bare(version))
 }
 
 /// Where Bazel reads the releases of a registry: each from its archive in the content-addressed cache, or, of those that are unpacked, by

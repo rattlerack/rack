@@ -4,7 +4,8 @@
 use std::collections::BTreeMap;
 
 use rack_failure::{Code, Error, Result};
-use rack_schema::{CanRecord, Payload, Status};
+use rack_schema::version::{names_release, newest};
+use rack_schema::{CanRecord, Payload, Status, compare_versions};
 
 use crate::words::Query;
 
@@ -32,19 +33,16 @@ pub struct SearchResult {
     pub truncated: bool,
 }
 
-/// Each can's newest active release, by numeric version, keyed by name.
-fn latest_active(p: &Payload) -> BTreeMap<&str, &CanRecord> {
-    let mut latest: BTreeMap<&str, &CanRecord> = BTreeMap::new();
-    for r in &p.cans {
-        if r.state != Status::Active {
-            continue;
-        }
-        match latest.get(r.name.as_str()) {
-            Some(l) if !rack_schema::version_less(&l.version, &r.version) => {}
-            _ => {
-                latest.insert(&r.name, r);
-            }
-        }
+/// Each can's newest active release by name: the greatest one that is no pre-release, or the greatest pre-release where there is no other.
+pub fn latest_active(p: &Payload) -> BTreeMap<&str, &CanRecord> {
+    let mut active: BTreeMap<&str, Vec<&CanRecord>> = BTreeMap::new();
+    for r in p.cans.iter().filter(|r| r.state == Status::Active) {
+        active.entry(&r.name).or_default().push(r);
+    }
+    let mut latest = BTreeMap::new();
+    for (name, all) in active {
+        let version = newest(all.iter().map(|r| r.version.as_str())).expect("a can with an active release");
+        latest.extend(all.iter().find(|r| r.version == version).map(|r| (name, *r)));
     }
     latest
 }
@@ -138,23 +136,15 @@ pub struct InfoResult {
 pub fn info(p: &Payload, name: &str, version: Option<&str>) -> Result<InfoResult> {
     rack_schema::check_can_name_string(name).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{name:?} is not a can's name")))?;
     if let Some(v) = version {
-        rack_schema::check_version_string(v).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{v:?} is not a version")))?;
+        rack_schema::check_can_version_string(v).map_err(|e| Error::new(Code::InvalidArgument, e.to_string()))?;
     }
     let mut releases: Vec<&CanRecord> = p.cans.iter().filter(|r| r.name == name).collect();
     if releases.is_empty() {
         return Err(Error::new(Code::Resolution, format!("the catalog lists no can {name}")).with("can", name));
     }
-    releases.sort_by(|a, b| {
-        if rack_schema::version_less(&a.version, &b.version) {
-            std::cmp::Ordering::Less
-        } else if rack_schema::version_less(&b.version, &a.version) {
-            std::cmp::Ordering::Greater
-        } else {
-            std::cmp::Ordering::Equal
-        }
-    });
+    releases.sort_by(|a, b| compare_versions(&a.version, &b.version));
     let chosen = match version {
-        Some(v) => match releases.iter().rev().find(|r| r.version == v) {
+        Some(v) => match releases.iter().rev().find(|r| names_release(v, &r.version)) {
             Some(r) => *r,
             None => return Err(Error::new(Code::Resolution, format!("the catalog lists no release {name}@{v}")).with("can", format!("{name}@{v}"))),
         },

@@ -131,7 +131,7 @@ fn make_cans(s: &State, sequence: i64, catalog: &Facts, owners: &BTreeMap<String
 /// Checks a list of cans as a client would that trusts `prior` and has just taken the catalog and the platform list, but for
 /// its signature and its registry's id, which the caller compares. It returns the list.
 fn check_cans(list: &[u8], review: ReviewPolicy, (catalog, owners): (&Facts, &BTreeMap<String, String>), files: &PlatformListing, prior: Option<&CansListing>) -> Result<Cans> {
-    let p = Cans::parse(list).map_err(|e| Error::wrap(Code::InvalidArgument, e, "the list of cans is invalid"))?;
+    let p = Cans::parse(list).and_then(Cans::whole).map_err(|e| Error::wrap(Code::InvalidArgument, e, "the list of cans is invalid"))?;
     let listing = cans_listing_of(&p, list).map_err(|e| Error::wrap(Code::Internal, e, "cannot compute the facts of the list of cans"))?;
     let c = CansCandidate { key_matches: true, signature_valid: true, registry_matches: true, review_optional: review == ReviewPolicy::Optional, listing };
     match decide_cans(prior, catalog, owners, &files.files, &c) {

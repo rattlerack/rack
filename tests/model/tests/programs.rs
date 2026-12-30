@@ -6,19 +6,17 @@ use std::collections::BTreeMap;
 use lungo::{List, Nat};
 use rack_model::catalog::Status as ModelStatus;
 use rack_model::programs as formal;
-use rack_model::project::Version as ModelVersion;
 use rack_programs::{Act, Asked, At, Choice, Folder, Release, Standing, Toolchain, Why, act, goes, pick, revoked, tell};
-use rack_release::{INTERVAL, Version};
+use rack_release::INTERVAL;
+use rack_schema::Version;
 use rack_trust::Status;
 
 mod go_rand;
+mod versions;
 use go_rand::Pcg;
+use versions::{model_plain, model_version};
 
 const STATES: [Status; 3] = [Status::Active, Status::Yanked, Status::Revoked];
-
-fn model_version(v: Version) -> ModelVersion {
-    ModelVersion { major: Nat::from(v.major), minor: Nat::from(v.minor), patch: Nat::from(v.patch) }
-}
 
 fn model_state(s: Status) -> ModelStatus {
     match s {
@@ -29,55 +27,68 @@ fn model_state(s: Status) -> ModelStatus {
 }
 
 fn model_release(r: &Release) -> formal::Release {
-    let toolchains = r.toolchains.iter().map(|t| formal::Toolchain { id: model_version(t.id), state: model_state(t.state), here: t.here }).collect();
-    formal::Release { version: model_version(r.version), state: model_state(r.state), toolchains }
+    let toolchains = r.toolchains.iter().map(|t| formal::Toolchain { id: model_plain(t.id), state: model_state(t.state), here: t.here }).collect();
+    formal::Release { version: model_version(&r.version), state: model_state(r.state), toolchains }
 }
 
 /// Every version asked for, and none, of random lists of releases and their toolchains.
 #[test]
 fn programs_model_agrees_on_what_is_taken() {
     let mut r = Pcg::new(27, 12);
-    let version = |r: &mut Pcg| Version { major: r.int_n(2) as u64, minor: r.int_n(2) as u64, patch: r.int_n(3) as u64 };
+    let id = |r: &mut Pcg| rack_release::Version { major: r.int_n(2) as u64, minor: r.int_n(2) as u64, patch: r.int_n(3) as u64 };
+    let version = |r: &mut Pcg| Version::of(&format!("{}{}", id(r), r.pick(&["", "", "-rc.2", "-rc.10", "+a"])));
     let mut outcomes = BTreeMap::new();
     for _ in 0..10_000 {
         let releases: Vec<Release> = (0..r.int_n(5))
             .map(|_| Release {
                 version: version(&mut r),
                 state: r.pick(&STATES),
-                toolchains: (0..r.int_n(4)).map(|_| Toolchain { id: version(&mut r), state: r.pick(&STATES), here: r.int_n(4) != 0 }).collect(),
+                toolchains: (0..r.int_n(4)).map(|_| Toolchain { id: id(&mut r), state: r.pick(&STATES), here: r.int_n(4) != 0 }).collect(),
             })
             .collect();
         let asked = (r.int_n(2) == 0).then(|| version(&mut r));
-        let want = match formal::pick(asked.map(model_version), releases.iter().map(model_release).collect()) {
+        let mut alone = None;
+        let want = match formal::pick(asked.as_ref().map(model_version), releases.iter().map(model_release).collect()) {
             formal::Choice::Take { version, toolchain } => Ok((version, toolchain)),
             formal::Choice::Refuse { why } => Err(match why {
-                formal::Why::Unlisted => Why::Unlisted,
-                formal::Why::Yanked => Why::Yanked,
-                formal::Why::Revoked => Why::Revoked,
-                formal::Why::NoneActive => Why::NoneActive,
-                formal::Why::NoToolchain => Why::NoToolchain,
+                formal::Why::Unlisted => "unlisted",
+                formal::Why::Yanked => "yanked",
+                formal::Why::Revoked => "revoked",
+                formal::Why::NoneActive => "none active",
+                formal::Why::PreReleasesAlone { newest } => { alone = Some(newest); "pre-releases alone" }
+                formal::Why::NoToolchain => "no toolchain",
             }),
         };
-        let got = match pick(asked, &releases) {
-            Choice::Take { version, toolchain } => Ok((model_version(version), model_version(toolchain))),
-            Choice::Refuse(why) => Err(why),
+        let got = match pick(asked.clone(), &releases) {
+            Choice::Take { version, toolchain } => Ok((model_version(&version), model_plain(toolchain))),
+            Choice::Refuse(why) => Err(match why {
+                Why::Unlisted => "unlisted",
+                Why::Yanked => "yanked",
+                Why::Revoked => "revoked",
+                Why::NoneActive => "none active",
+                Why::PreReleasesAlone(newest) => {
+                    assert_eq!(alone.take(), Some(model_version(&newest)), "{releases:?}");
+                    "pre-releases alone"
+                }
+                Why::NoToolchain => "no toolchain",
+            }),
         };
         assert_eq!(got, want, "{asked:?} of {releases:?}");
         *outcomes.entry(format!("{:?}", got.err())).or_insert(0) += 1;
     }
-    assert!(outcomes.len() == 6 && outcomes.values().all(|n| *n > 50), "every outcome is drawn: {outcomes:?}");
+    assert!(outcomes.len() == 7 && outcomes.values().all(|n| *n > 50), "every outcome is drawn: {outcomes:?}");
 }
 
 /// Every combination of what is there and what is asked for.
 #[test]
 fn programs_model_agrees_on_what_is_done() {
-    let version = |patch| Version { major: 1, minor: 0, patch };
+    let version = |patch: u64| Version::of(&format!("1.0.{patch}"));
     for bits in 0..1u32 << 8 {
         let on = |n: u32| bits & (1 << n) != 0;
         let a = Asked { version: version(1), project: on(0), prove: on(1), anew: on(2) };
         let s = Standing { version: version(u64::from(on(3))), published: on(4), whole: on(5), proved: on(6), revoked: on(7) };
-        let asked = || formal::Asked { version: model_version(a.version), project: a.project, prove: a.prove, anew: a.anew };
-        let standing = formal::Standing { version: model_version(s.version), published: s.published, whole: s.whole, proved: s.proved, revoked: s.revoked };
+        let asked = || formal::Asked { version: model_version(&a.version), project: a.project, prove: a.prove, anew: a.anew };
+        let standing = formal::Standing { version: model_version(&s.version), published: s.published, whole: s.whole, proved: s.proved, revoked: s.revoked };
         for (place, model_place) in [(At::Nothing, formal::At::Nothing), (At::Ours, formal::At::Ours), (At::Other, formal::At::Other)] {
             for (there, model_there) in [(None, None), (Some(&s), Some(standing.clone()))] {
                 let want = match formal::act(model_there, model_place.clone(), asked()) {
@@ -85,7 +96,7 @@ fn programs_model_agrees_on_what_is_done() {
                     formal::Act::Keep => Act::Keep,
                     formal::Act::Build => Act::Build,
                 };
-                assert_eq!(act(there, place, a), want, "{there:?} {place:?} {a:?}");
+                assert_eq!(act(there, place, &a), want, "{there:?} {place:?} {a:?}");
             }
         }
     }

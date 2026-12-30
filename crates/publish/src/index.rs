@@ -9,6 +9,7 @@ use std::fs;
 use std::path::Path;
 
 use rack_failure::{Code, Error, Result};
+use rack_schema::version::slot;
 use rack_schema::{CanRecord, Entry, EntryVersion, LedgerEvent, MAX_ENTRY_BYTES, MAX_MANIFEST_BYTES, Status, Time};
 
 use crate::ledger::{Ledger, Owner};
@@ -159,7 +160,7 @@ fn recipe_problem(recipes: &[RecipeFile], index: &[Release]) -> Option<Refusal> 
 /// Why the index cannot be followed, if it cannot.
 fn problem(recipes: &[RecipeFile], index: &Listing, registry: &Listing) -> Option<Refusal> {
     let id = |p: &Release| (p.name.clone(), p.version.clone());
-    if let Some((_, p)) = index.releases.iter().enumerate().find(|(i, p)| find(&index.releases[i + 1..], &p.name, &p.version).is_some()) {
+    if let Some((_, p)) = index.releases.iter().enumerate().find(|(i, p)| index.releases[i + 1..].iter().any(|q| q.name == p.name && slot(&q.version) == slot(&p.version))) {
         let (name, version) = id(p);
         return Some(Refusal::Repeated { name, version });
     }

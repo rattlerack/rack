@@ -125,3 +125,22 @@ fn test_a_new_version_keeps_the_build_script_of_the_last() {
     let b = news(&i, &seen(&[("v1.0.0", 'a'), ("v1.1.0", 'b')], &[], &[])).brought.unwrap();
     assert_eq!((b.recipe.script.clone(), Manifest::parse(&b.recipe.manifest).unwrap().version.as_str()), (last.script, "1.1.0"));
 }
+
+// A can whose newest version is a pre-release gets the next one, and its release once that is tagged. One that has had a later release gets
+// no more pre-releases by itself.
+#[test]
+fn test_a_pre_release_is_followed_by_the_next_and_by_its_release() {
+    let i = index("wire", "", &[("0.1.0-preview.9", 'a', true)]);
+    let of = |i: &Index, tags: &[(&str, char)], pre: &[&str]| news(i, &seen(tags, pre, &[])).brought.map(|b| (b.version, b.tag, Manifest::parse(&b.recipe.manifest).unwrap().version));
+    let brings = |version: &str| Some((version.to_string(), format!("v{version}"), version.to_string()));
+    let tags = [("v0.1.0-preview.9", 'a'), ("v0.1.0-preview.23", 'b'), ("v0.1.0-preview.10", 'c'), ("v0.1.0-nightly", 'd'), ("v0.1.0-preview.024", 'e')];
+    // Its own release on GitHub is marked as a pre-release, as it is.
+    assert_eq!(of(&i, &tags, &["v0.1.0-preview.23"]), brings("0.1.0-preview.23"));
+    let with = |more: &[(&'static str, char)]| tags.iter().chain(more).copied().collect::<Vec<_>>();
+    assert_eq!(of(&i, &with(&[("v0.1.0", 'f'), ("v0.2.0-preview.1", 'e')]), &[]), brings("0.1.0"));
+    assert_eq!(of(&i, &with(&[("v0.1.0", 'f')]), &["v0.1.0"]), brings("0.1.0-preview.23"), "a release that its author marks as a pre-release");
+    let released = index("wire", "", &[("0.1.0-preview.9", 'a', true), ("0.1.0", 'f', true)]);
+    assert_eq!(of(&released, &with(&[("v0.1.0", 'f'), ("v0.2.0-preview.1", 'e')]), &[]), None);
+    // A tag may say what the version is built from, and what follows the plus sign is kept.
+    assert_eq!(of(&index("wire", "", &[("2.0.8+zstd.1.5.4", 'a', true)]), &[("v2.0.8+zstd.1.5.4", 'a'), ("v2.0.9+zstd.1.5.5", 'b')], &[]), brings("2.0.9+zstd.1.5.5"));
+}

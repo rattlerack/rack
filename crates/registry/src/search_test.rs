@@ -143,3 +143,28 @@ fn info_shows_a_release() {
     }
     assert_eq!(info(&p, "tincan", Some("1.0.0")).unwrap().state, "revoked", "a revoked release's record");
 }
+
+// Each is what `cargo add` of cargo 1.100.1 takes with these versions in the registry.
+#[test]
+fn the_newest_is_no_pre_release_where_there_is_another() {
+    for (versions, newest) in [
+        (&["1.0.0", "1.1.0-rc.1"][..], "1.0.0"),
+        (&["0.1.0-preview.9", "0.1.0-preview.23"], "0.1.0-preview.23"),
+        (&["0.1.0", "0.1.0-preview.23"], "0.1.0"),
+        (&["2.0.9+zstd.1.5.5", "2.0.8"], "2.0.9+zstd.1.5.5"),
+    ] {
+        let p = payload(versions.iter().map(|v| release("wire", v, "Frames", Status::Active)).collect());
+        assert_eq!(search(&p, "").unwrap().cans[0].latest, newest, "{versions:?}");
+        assert_eq!(info(&p, "wire", None).unwrap().version, newest, "{versions:?}");
+    }
+    // Once the release is yanked, the pre-release is what there is.
+    let p = payload(vec![release("wire", "1.0.0", "Frames", Status::Yanked), release("wire", "1.1.0-rc.1", "Frames", Status::Active)]);
+    assert_eq!(search(&p, "").unwrap().cans[0].latest, "1.1.0-rc.1");
+    let p = payload(vec![release("wire", "0.1.0-preview.9", "Frames", Status::Active), release("wire", "0.1.0", "Frames", Status::Active), release("wire", "0.1.0-preview.23", "Frames", Status::Active)]);
+    let shown = info(&p, "wire", Some("0.1.0-preview.9")).unwrap();
+    assert_eq!(shown.versions.iter().map(|v| v.version.as_str()).collect::<Vec<_>>(), ["0.1.0", "0.1.0-preview.23", "0.1.0-preview.9"]);
+    let p = payload(vec![release("wire", "2.0.9+zstd.1.5.5", "Frames", Status::Active)]);
+    assert_eq!(info(&p, "wire", Some("2.0.9")).unwrap().version, "2.0.9+zstd.1.5.5");
+    let e = info(&p, "wire", Some("2.0")).unwrap_err();
+    assert!(e.code == Code::InvalidArgument && e.to_string().contains("\"2.0\" is not a version: its patch version is missing"), "{e}");
+}

@@ -14,6 +14,7 @@ use crate::fields::*;
 use crate::host::{HOST, HostNeeds};
 use crate::json::Value;
 use crate::publish::{AuthorMetadata, MAX_DESCRIPTION};
+use crate::version::compare_versions;
 use crate::Error;
 
 const DEPENDENCIES: &str = "dependencies";
@@ -106,7 +107,7 @@ impl Manifest {
         let tests = with_tests(place).then_some(&self.test_dependencies);
         for (name, version) in [Some(&self.build_dependencies), tests].into_iter().flatten().flatten() {
             let greatest = asked.entry(name.clone()).or_insert_with(|| version.clone());
-            if version_parts(greatest) < version_parts(version) {
+            if compare_versions(greatest, version).is_lt() {
                 *greatest = version.clone();
             }
         }
@@ -136,7 +137,7 @@ impl Manifest {
     pub fn check(&self) -> Result<(), Error> {
         check_project_name(&self.name, "name")?;
         one_of(&["bin", "lib"])(&self.kind, "kind")?;
-        check_version(&self.version, "version")?;
+        check_can_version(&self.version, "version")?;
         check_version(&self.toolchain, "toolchain")?;
         if let Some(s) = &self.description {
             bounded_text(1, MAX_DESCRIPTION)(s, "description")?;
@@ -163,7 +164,7 @@ impl Manifest {
             for (name, version) in cans {
                 let path = join(table, name);
                 check_can_name(name, &path)?;
-                check_version(version, &path)?;
+                check_can_version(version, &path)?;
             }
         }
         if let Some(name) = self.test_dependencies.keys().find(|name| self.dependencies.contains_key(*name)) {
@@ -292,11 +293,6 @@ impl Manifest {
 /// How a name is spelled in a variable that a build script finds, as Cargo has it: `git-2` is GIT_2. Two spellings that give one there are one library.
 pub fn in_variable(name: &str) -> String {
     name.to_ascii_uppercase().replace('-', "_")
-}
-
-/// The numbers of a version that is checked, or none of one that is not.
-fn version_parts(version: &str) -> Vec<u64> {
-    version.split('.').map_while(|part| part.parse().ok()).collect()
 }
 
 /// `s` as a TOML string.

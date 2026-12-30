@@ -217,13 +217,22 @@ fn requirements(s: &Session, what: &str, none: &str, names: impl FnOnce(&Near) -
     }
     let near = Near::read(s)?;
     let toolchain = &near.here.manifest.toolchain;
+    // An update starts from the version that is asked for now.
+    let current = if s.line.command.name == "update" { near.here.manifest.asks(rack_schema::ReadFrom::Folder) } else { Default::default() };
     for r in given.iter_mut().filter(|r| !r.contains('@')) {
         if let Some(m) = near.others.get(r.as_str()) {
             *r = format!("{r}@{}", m.manifest.version);
             s.answered("cans", r);
             continue;
         }
-        let all = s.catalog().map(|c| versions(&c.parsed, r, toolchain).into_iter().map(|v| Choice { value: format!("{r}@{}", v.value), ..v }).collect());
+        let all = s.catalog().and_then(|c| {
+            let all: Vec<Choice> = versions(&c.parsed, r, toolchain, current.get(r.as_str()).map(String::as_str)).into_iter().map(|v| Choice { value: format!("{r}@{}", v.value), ..v }).collect();
+            // A can may have none but those of a later kind than this rack knows.
+            match c.needs_later_rack(r, None).filter(|_| all.is_empty()) {
+                Some(e) => Err(e),
+                None => Ok(all),
+            }
+        });
         *r = s.chosen("cans", &format!("the least version of {r}"), true, &format!("no active release of {r} was checked with toolchain {toolchain}"), all)?;
     }
     Ok(given)

@@ -413,7 +413,7 @@ fn reference(ctx: &Context, opts: &Opts) -> Result<Answer> {
     let mut payload = rack_schema::Payload::parse(&opts.read("payload")?).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{} is not a catalog's payload", opts.shown("payload"))))?;
     let out = opts.path("out");
     if opts.paths.contains_key("cans") {
-        payload.join(&rack_schema::Cans::parse(&opts.read("cans")?).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{} is not the payload of a list of cans", opts.shown("cans"))))?);
+        payload.join(&rack_schema::Cans::parse(&opts.read("cans")?).and_then(rack_schema::Cans::whole).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{} is not the payload of a list of cans", opts.shown("cans"))))?);
     }
     let n = rack_workflow::registry_reference(&payload, opts.path("archives"), out, &scratch(ctx))?;
     let result = J::sorted(vec![("releases".into(), J::Int(n as i64)), ("out".into(), J::str(shown(out)))]);
@@ -486,7 +486,7 @@ fn sign(session: &Session, opts: &Opts, now: Time) -> Result<Answer> {
     let envelope = if opts.paths.contains_key("catalog") {
         let catalog = opts.read("catalog")?;
         if opts.paths.contains_key("platforms") {
-            let list = rack_schema::Cans::parse(&payload).map_err(|e| Error::wrap(Code::InvalidArgument, e, "the list of cans is invalid"))?;
+            let list = rack_schema::Cans::parse(&payload).and_then(rack_schema::Cans::whole).map_err(|e| Error::wrap(Code::InvalidArgument, e, "the list of cans is invalid"))?;
             let review = signing_policy(session, &list.registry_id, &list.cans, &key.verifying_key().to_bytes())?;
             rack_publish::sign_cans(&payload, &key, (&catalog, &opts.read("platforms")?), previous.as_deref(), review)?
         } else {

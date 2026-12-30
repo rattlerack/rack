@@ -300,6 +300,19 @@ fn config_and_trust_state() {
 }
 
 #[test]
+fn parse_release_url_of_a_version_with_a_suffix() {
+    let at = |version: &str, file: &str| format!("https://releases.example.test/wire/release/{version}/{file}");
+    for (version, file) in [("0.1.0-preview.23", "can-wire-0.1.0-preview.23.tar.gz"), ("2.0.9%2Bzstd.1.5.5", "can-wire-2.0.9%2Bzstd.1.5.5.tar.gz")] {
+        parse_release_url(&at(version, file)).unwrap_or_else(|e| panic!("{version}: {e}"));
+    }
+    assert_eq!(address_part("2.0.9+zstd.1.5.5"), "2.0.9%2Bzstd.1.5.5");
+    // A server may take a plus sign that stands for itself for a space.
+    for (version, file) in [("2.0.9+a", "x.tar.gz"), ("2.0.9", "x-2.0.9+a.tar.gz"), ("2.0.9%2ba", "x.tar.gz"), ("2.0.9-", "x.tar.gz"), ("2.0.9%2B", "x.tar.gz"), ("%2B2.0.9", "x.tar.gz")] {
+        assert!(parse_release_url(&at(version, file)).is_err(), "{version}/{file}");
+    }
+}
+
+#[test]
 fn parse_release_url_cases() {
     for good in [
         "https://releases.example.org/rack/release/1.0.0/rack-1.0.0.tar.gz".to_string(),

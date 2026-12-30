@@ -11,8 +11,7 @@ use rack_failure::{Code, Error, Result};
 use rack_programs::{Act, Asked, At, Choice, File, Installed, Program, Programs, Record, RecordedCan, Release, Standing, Toolchain, Why, act, pick, revoked};
 use rack_project::{Project, Purpose, Wait, Workspace};
 use rack_registry::{Catalogs, Mode, key};
-use rack_release::Version;
-use rack_schema::{CanRecord, Lock, LockedCan, Manifest, Time};
+use rack_schema::{CanRecord, Lock, LockedCan, Manifest, Time, Version, compare_versions};
 use rack_transport::Cas;
 use rack_trust::{Catalog, Status, Use, locked_state};
 
@@ -112,9 +111,12 @@ pub struct ListedProgram {
 /// Reads NAME or NAME@VERSION.
 pub fn parse_release(s: &str) -> Result<(String, Option<String>)> {
     let (name, version) = s.split_once('@').map_or((s, None), |(name, version)| (name, Some(version)));
-    let good = rack_schema::names::is_name(name) && version.is_none_or(|v| rack_schema::check_version_string(v).is_ok());
-    if !good {
-        return Err(Error::new(Code::InvalidArgument, format!("{} is not NAME or NAME@VERSION, a program's name and a version such as 1.2.3", rack_publish::go_quote(s))));
+    let bad = |why: String| Error::new(Code::InvalidArgument, format!("{} is not NAME or NAME@VERSION, a program's name and a version such as 1.2.3{why}", rack_publish::go_quote(s)));
+    if !rack_schema::names::is_name(name) {
+        return Err(bad(String::new()));
+    }
+    if let Some(v) = version {
+        rack_schema::check_can_version_string(v).map_err(|e| bad(format!(": {e}")))?;
     }
     Ok((name.into(), version.map(str::to_string)))
 }
@@ -130,7 +132,7 @@ fn releases(e: &Env, cat: &Catalog, name: &str) -> Result<Vec<Release>> {
         let state = toolchain_record_of(cat, id).map(|r| locked_state(r.status))?;
         // A list that is not there says nothing of the file: installing the toolchain then asks for it.
         let here = cat.platforms.is_none() || cat.toolchain_file(id, &platform).is_ok_and(|f| f.status == rack_schema::Status::Active);
-        Some(version(id).map(|id| Toolchain { id, state, here }))
+        Some(rack_release::Version::parse(id).map(|id| Toolchain { id, state, here }).map_err(|why| Error::new(Code::Internal, format!("a checked toolchain id does not read: {why}"))))
     };
     let of = |r: &CanRecord| Ok(Release { version: version(&r.version)?, state: locked_state(r.state), toolchains: r.supported_toolchains.iter().filter_map(toolchain).collect::<Result<_>>()? });
     cat.parsed.cans.iter().filter(|r| r.name == name).map(of).collect()
@@ -144,15 +146,18 @@ fn choose(e: &Env, cat: &Catalog, name: &str, asked: Option<&str>) -> Result<(St
     };
     let shown = asked.map_or(name.to_string(), |v| key(name, v));
     Err(match why {
-        Why::Unlisted => Error::new(Code::Resolution, format!("the catalog lists no {shown}")).with("can", shown).hint("`rack search WORD` finds what there is"),
+        Why::Unlisted => cat
+            .needs_later_rack(name, asked)
+            .unwrap_or_else(|| Error::new(Code::Resolution, format!("the catalog lists no {shown}")).with("can", shown).hint("`rack search WORD` finds what there is")),
         Why::Yanked | Why::Revoked => match cat.use_can(name, asked.unwrap_or_default(), Use::Fresh) {
             Err(e) => e,
             Ok(_) => Error::new(Code::Internal, format!("{shown} is withdrawn and may be used")),
         },
         Why::NoneActive => {
-            let newest = cat.parsed.cans.iter().filter(|r| r.name == name).max_by(|a, b| rack_registry::compare_versions(&a.version, &b.version)).expect("a can with a release");
+            let newest = cat.parsed.cans.iter().filter(|r| r.name == name).max_by(|a, b| compare_versions(&a.version, &b.version)).expect("a can with a release");
             Error::new(Code::Resolution, format!("every version of {name} is withdrawn; {}: {}", newest.version, newest.reason.as_deref().unwrap_or_default())).with("can", name)
         }
+        Why::PreReleasesAlone(newest) => Error::new(Code::Resolution, format!("{name} has pre-releases alone, and one is installed only by its version")).with("can", name).hint(format!("`rack install {name}@{newest}` installs the newest")),
         Why::NoToolchain => Error::new(Code::ToolchainMissing, format!("no toolchain that {shown} was checked with can be used on this computer")).with("can", shown),
     })
 }
@@ -239,7 +244,7 @@ impl<'a> Held<'a> {
     /// What is to be done about what is asked for: nothing to build, or a refusal, or a build.
     fn builds(&self, cat: Option<&Catalog>, asked: Asked) -> Result<bool> {
         let standing = self.before.installed.as_ref().and_then(|i| standing(&self.programs, &self.before.name, cat, i));
-        match act(standing.as_ref(), self.before.at, asked) {
+        match act(standing.as_ref(), self.before.at, &asked) {
             Act::Refuse => Err(rack_programs::in_the_way(&self.programs.command(&self.before.name))),
             Act::Keep => Ok(false),
             Act::Build => Ok(true),
@@ -500,7 +505,7 @@ pub fn programs_list(e: &Env, cat: Option<&Catalog>) -> Result<Vec<ListedProgram
             Some(i) if programs.whole(&p.name, i) => State::Whole,
             Some(_) => State::Damaged,
         };
-        let newer = |r: &Record| newest.filter(|n| rack_registry::compare_versions(n, &r.version).is_gt());
+        let newer = |r: &Record| newest.filter(|n| compare_versions(n, &r.version).is_gt());
         ListedProgram {
             command: programs.command(&p.name),
             state,

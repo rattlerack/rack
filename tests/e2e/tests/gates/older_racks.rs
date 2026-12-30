@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use rack_e2e::{Ran, Site, a_minute_ago, deploy, manifest_of, on_supported_host, public_origin, publish_toolchain, text};
+use rack_e2e::{Ran, Site, a_minute_ago, deploy, manifest_of, on_supported_host, public_origin, publish_toolchain, rack_under_test, text};
 use rack_registrytest::{Catalog, Library, Outcome, SyntheticToolchain, fixtures, publish};
 use rack_schema::{CanRecord, Lock, LockedCan, LockedMember, Manifest};
 
@@ -17,7 +17,8 @@ fn older_racks() -> Result<Vec<PathBuf>, String> {
 }
 
 /// The fixture cans, and those of the list beside the catalog: `gnu`, under the GPL; `on_gnu`, under a licence that older
-/// racks know, which needs it; and `split`, whose 1.1.0 needs it and whose 1.0.0 does not.
+/// racks know, which needs it; `split`, whose 1.1.0 needs it and whose 1.0.0 does not; and
+/// `preview`, a pre-release, whose version alone would make an older rack refuse the whole catalog.
 fn cans(toolchain: &str, origin: &rack_registrytest::Origin) -> Vec<CanRecord> {
     let mut libraries = fixtures(toolchain, toolchain);
     let base = libraries[0].clone();
@@ -27,7 +28,7 @@ fn cans(toolchain: &str, origin: &rack_registrytest::Origin) -> Vec<CanRecord> {
         deps: deps.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect(),
         ..base.clone()
     };
-    libraries.extend([of("gnu", "1.0.0", &[]), of("on_gnu", "1.0.0", &[("gnu", "1.0.0")]), of("split", "1.0.0", &[("base", "1.0.0")]), of("split", "1.1.0", &[("gnu", "1.0.0")])]);
+    libraries.extend([of("gnu", "1.0.0", &[]), of("on_gnu", "1.0.0", &[("gnu", "1.0.0")]), of("split", "1.0.0", &[("base", "1.0.0")]), of("split", "1.1.0", &[("gnu", "1.0.0")]), of("preview", "0.1.0-preview.23", &[])]);
     let mut records = publish(Some(origin), &libraries, a_minute_ago()).unwrap();
     records.iter_mut().filter(|r| r.name == "gnu").for_each(|r| r.license = "GPL-3.0-or-later".into());
     records
@@ -90,7 +91,7 @@ pub fn older_racks_read_the_catalog_alone() -> Outcome {
         // It takes the catalog, with all that it had before, and does not know the others.
         let found = place.rack(rack, 0, &["search", ""]);
         let names: Vec<&str> = found["cans"].as_array().unwrap().iter().map(|c| text(&c["name"])).collect();
-        assert!(names.contains(&"base") && names.contains(&"left") && !names.contains(&"gnu") && !names.contains(&"on_gnu"), "{version}: {names:?}");
+        assert!(names.contains(&"base") && names.contains(&"left") && !names.contains(&"gnu") && !names.contains(&"on_gnu") && !names.contains(&"preview"), "{version}: {names:?}");
         // Of a can with a later version that it could not use, it finds the last one that it can.
         assert_eq!(place.rack(rack, 0, &["info", "split"])["version"], "1.0.0", "{version}");
         let gone = place.rack(rack, 5, &["info", "gnu"]);
@@ -104,6 +105,10 @@ pub fn older_racks_read_the_catalog_alone() -> Outcome {
         let refused = run(&app, &["add", "gnu@1.0.0"]);
         println!("rack add gnu@1.0.0: exit {}: {}", refused.code, refused.stderr.trim());
         assert!(refused.code == 5 && refused.stderr.contains("the catalog lists no release gnu@1.0.0"), "{version}: {refused:?}");
+
+        let refused = run(&app, &["add", "preview@0.1.0-preview.23"]);
+        println!("rack add preview@0.1.0-preview.23: exit {}: {}", refused.code, refused.stderr.trim());
+        assert!(refused.code == 2 && refused.stderr.contains("is not NAME@MINIMUM, a can's name and a canonical version"), "{version}: {refused:?}");
 
         // A project that somebody with a newer rack locked.
         for (name, deps, missing) in [("shared", ("gnu", "1.0.0"), "gnu@1.0.0"), ("through", ("on_gnu", "1.0.0"), "on_gnu@1.0.0")] {
@@ -125,6 +130,34 @@ pub fn older_racks_read_the_catalog_alone() -> Outcome {
     Ok(())
 }
 
+/// A registry that has a can of a later kind, whose record nobody knows the form of: the rack under test names the rack that it needs, and
+/// every other can is found, added and fetched as before.
+pub fn a_can_of_a_later_rack_stops_nothing() -> Outcome {
+    let rack = rack_under_test()?;
+    let origin = public_origin()?;
+    let toolchain = SyntheticToolchain::new("0.1.0");
+    let record = publish_toolchain(&origin, &toolchain.manifest, &toolchain.archive(), a_minute_ago());
+    let file = rack_registrytest::platform_record(&toolchain.manifest, &toolchain.archive(), rack_schema::LINUX_X86_64, a_minute_ago());
+    let catalog = Catalog { sequence: 1, issued: a_minute_ago(), previous: None, toolchains: vec![record], cans: cans("0.1.0", &origin), files: vec![file], before: None, before_cans: None };
+    rack_registrytest::serve_envelopes(&origin, 1, catalog.envelope(), catalog.platforms_envelope(), catalog.cans_envelope_with(&[(rack_registrytest::LATER_RECORD, "somebody of a later kind")], &[rack_registrytest::LATER_PROOF]));
+    let site = Site::new("e2e-later-rack", &origin);
+    let place = site.place("a");
+    let found = place.rack(&rack, 0, &["search", ""]);
+    let names: Vec<&str> = found["cans"].as_array().unwrap().iter().map(|c| text(&c["name"])).collect();
+    assert!(["base", "left", "gnu", "on_gnu", "preview"].iter().all(|n| names.contains(n)) && !names.contains(&"tools"), "{names:?}");
+    let told = "tools 3.0.0 needs rack 999.0.0 or newer: update rack";
+    assert_eq!(text(&place.rack(&rack, 5, &["info", "tools"])["message"]), told);
+    let app = place.work().join("app");
+    locked_project(&app, &toolchain.manifest, &catalog, &[("left", "1.0.0")]);
+    for can in ["gnu@1.0.0", "preview@0.1.0-preview.23"] {
+        let ran: Ran = place.command(&rack, &app, &["add", can]).output().unwrap().into();
+        assert_eq!(ran.code, 0, "{can}: {ran:?}");
+    }
+    let refused: Ran = place.command(&rack, &app, &["add", "tools@3.0.0"]).output().unwrap().into();
+    assert!(refused.code == 5 && refused.stderr.contains(told), "{refused:?}");
+    Ok(())
+}
+
 /// A program that uses left, which needs base.
 const USER: &str = "//! Exits with left's level.\n\n#[total]\nfn main() -> u8 {\n    left::left()\n}\n";
 
@@ -142,7 +175,7 @@ pub fn older_racks_build_as_before() -> Outcome {
     let toolchain = publish_toolchain(&origin, &manifest, &archive, a_minute_ago());
     drop(archive);
     let all = cans(&manifest.id, &origin);
-    let plain: Vec<CanRecord> = all.iter().filter(|r| !matches!(r.name.as_str(), "gnu" | "on_gnu" | "split")).cloned().collect();
+    let plain: Vec<CanRecord> = all.iter().filter(|r| !matches!(r.name.as_str(), "gnu" | "on_gnu" | "split" | "preview")).cloned().collect();
     let before = Catalog { sequence: 1, issued: a_minute_ago(), previous: None, toolchains: vec![toolchain], cans: plain, files: vec![], before: None, before_cans: None };
     let after = Catalog { cans: all, before_cans: None, ..before.next() };
     let site = Site::new("e2e-older-builds", &origin);

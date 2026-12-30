@@ -1,8 +1,9 @@
 //! rack search and rack info, on the verified catalog, and what there is to choose of it.
 
-use rack_failure::Result;
-use rack_registry::{InfoResult, SearchResult, compare_versions};
-use rack_schema::{Payload, Status};
+use rack_failure::{Code, Error, Result};
+use rack_registry::{InfoResult, SearchResult};
+use rack_schema::version::{newest, update};
+use rack_schema::{Need, Payload, Status, Version, compare_versions};
 use rack_terminal::{Choice, Paint, Style};
 use rack_trust::Catalog;
 
@@ -11,22 +12,27 @@ use crate::speak::{Answer, Session};
 
 /// The cans with an active release, by name, each with what its newest one is.
 pub(crate) fn cans(p: &Payload) -> Vec<Choice> {
-    let mut newest: std::collections::BTreeMap<&str, &rack_schema::CanRecord> = Default::default();
-    for r in p.cans.iter().filter(|r| r.state == Status::Active) {
-        let n = newest.entry(&r.name).or_insert(r);
-        if compare_versions(&r.version, &n.version).is_gt() {
-            *n = r;
-        }
-    }
-    newest.into_iter().map(|(name, r)| Choice { value: name.into(), what: format!("{}, {}", r.description, r.version) }).collect()
+    rack_registry::latest_active(p).into_iter().map(|(name, r)| Choice { value: name.into(), what: format!("{}, {}", r.description, r.version) }).collect()
 }
 
-/// The active releases of a can that were checked with a toolchain, the newest first.
-pub(crate) fn versions(p: &Payload, name: &str, toolchain: &str) -> Vec<Choice> {
-    let mut all: Vec<_> = p.cans.iter().filter(|r| r.name == name && r.state == Status::Active && r.supported_toolchains.iter().any(|s| s == toolchain)).collect();
-    all.sort_by(|a, b| compare_versions(&b.version, &a.version));
-    let what = |i: usize| if i == 0 { "the newest".to_string() } else { String::new() };
-    all.iter().enumerate().map(|(i, r)| Choice { value: r.version.clone(), what: what(i) }).collect()
+/// The active releases of a can that were checked with a toolchain. The first is what Cargo would take: the newest that is no pre-release,
+/// or where there is no other the newest pre-release; and for a dependency that is at `current`, the newest that an update takes. The others
+/// follow, releases before pre-releases, and the newer before the older.
+pub(crate) fn versions(p: &Payload, name: &str, toolchain: &str, current: Option<&str>) -> Vec<Choice> {
+    let mut all: Vec<&str> = p.cans.iter().filter(|r| r.name == name && r.state == Status::Active && r.supported_toolchains.iter().any(|s| s == toolchain)).map(|r| r.version.as_str()).collect();
+    let release = |v: &str| Version::of(v).is_release();
+    all.sort_by(|a, b| release(b).cmp(&release(a)).then_with(|| compare_versions(b, a)));
+    let first = current.and_then(|c| update(c, all.iter().copied())).or_else(|| newest(all.iter().copied()));
+    if let Some(at) = first.and_then(|first| all.iter().position(|v| *v == first)) {
+        all[..=at].rotate_right(1);
+    }
+    let what = |i: usize, v: &str| match (i, release(v)) {
+        (0, true) => "the newest",
+        (0, false) => "the newest, a pre-release",
+        (_, true) => "",
+        (_, false) => "a pre-release",
+    };
+    all.iter().enumerate().map(|(i, v)| Choice { value: v.to_string(), what: what(i, v).into() }).collect()
 }
 
 /// The catalog a command shows, telling what one that is offline cannot know.
@@ -50,7 +56,10 @@ pub(crate) fn info(s: &Session) -> Result<Answer> {
     }
     let cat = catalog(s)?;
     let name = s.choose("name", "a can", false, "the catalog lists no can", || Ok(cans(&cat.parsed)))?;
-    let mut res = rack_registry::info(&cat.parsed, &name, s.line.one("version").filter(|v| !v.is_empty()))?;
+    let version = s.line.one("version").filter(|v| !v.is_empty());
+    let lacks = |e: Error| if e.code == Code::Resolution { cat.needs_later_rack(&name, version).unwrap_or(e) } else { e };
+    let mut res = rack_registry::info(&cat.parsed, &name, version).map_err(lacks)?;
+    let later: Vec<&Need> = cat.later.iter().filter(|n| n.name == name).collect();
     // Where rack fetches them, which a record made before the registry moved does not say.
     let root = &s.manager()?.root;
     for url in res.proof_reports.iter_mut().map(|p| &mut p.url).chain([&mut res.archive.url]) {
@@ -62,7 +71,7 @@ pub(crate) fn info(s: &Session) -> Result<Answer> {
         s.progress.note(format!("whether it is a library or a program is not known here, since only its source says so: {why}"));
     }
     let kind = kind.ok();
-    Ok(Answer::shows(info_json(&res, &kind), info_text(&res, kind.as_deref(), s.styles.out, s.verbose())))
+    Ok(Answer::shows(info_json(&res, &kind, &later), info_text(&res, kind.as_deref(), &later, s.styles.out, s.verbose())))
 }
 
 fn search_json(res: &SearchResult) -> J {
@@ -89,7 +98,7 @@ fn search_text(res: &SearchResult, style: Style) -> String {
     b
 }
 
-fn info_json(r: &InfoResult, kind: &Option<String>) -> J {
+fn info_json(r: &InfoResult, kind: &Option<String>, later: &[&Need]) -> J {
     let asks = rack_licenses::Asks::of(&r.license);
     J::obj([
         ("catalogSequence", J::Int(r.catalog_sequence)),
@@ -115,11 +124,12 @@ fn info_json(r: &InfoResult, kind: &Option<String>) -> J {
         ("reason", J::opt(&r.reason)),
         ("publishedAt", J::str(&r.published_at)),
         ("versions", J::Arr(r.versions.iter().map(|v| J::obj([("version", J::str(&v.version)), ("state", J::str(&v.state)), ("reason", J::opt(&v.reason))])).collect())),
+        ("needLaterRack", J::Arr(later.iter().map(|n| J::obj([("version", J::str(&n.version)), ("rack", J::str(&n.rack))])).collect())),
         ("proofScope", J::str(&r.proof_scope)),
     ])
 }
 
-fn info_text(r: &InfoResult, kind: Option<&str>, style: Style, verbose: bool) -> String {
+fn info_text(r: &InfoResult, kind: Option<&str>, later: &[&Need], style: Style, verbose: bool) -> String {
     let mut b = format!("{} {} ({})\n", style.paint(Paint::Name, &r.name), r.version, r.state);
     if let Some(reason) = &r.reason {
         b.push_str(&format!("  reason:       {reason}\n"));
@@ -159,6 +169,9 @@ fn info_text(r: &InfoResult, kind: Option<&str>, style: Style, verbose: bool) ->
     }
     let versions: Vec<String> = r.versions.iter().map(|v| format!("{} ({})", v.version, v.state)).collect();
     b.push_str(&format!("  versions:     {}\n", versions.join(", ")));
+    for n in later {
+        b.push_str(&format!("                {}\n", n.told()));
+    }
     b.push_str(&format!("\n{}\n", r.proof_scope));
     b
 }

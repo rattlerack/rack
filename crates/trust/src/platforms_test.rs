@@ -206,7 +206,7 @@ fn a_release_is_proved_on_the_platforms_that_have_its_report() {
         owners: Default::default(),
         previous_payload_sha256: None,
     };
-    let c = Catalog { envelope: vec![], payload: vec![], parsed, platforms: Some(l) };
+    let c = Catalog { envelope: vec![], payload: vec![], parsed, platforms: Some(l), later: vec![] };
     let (linux, mac) = (PublishedReport { sha256: &digest('1'), url: "https://registry.example/linux.json" }, PublishedReport { sha256: &digest('e'), url: "https://registry.example/left/release/1.0.0/report.json" });
     for (version, toolchain, platform, here, platforms) in [
         ("1.0.0", "0.1.0", "linux-x86_64", Some(linux), vec!["linux-x86_64", "macos-arm64"]),

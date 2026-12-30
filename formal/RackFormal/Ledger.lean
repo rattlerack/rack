@@ -85,6 +85,15 @@ def findToolchain (l : Ledger) (id : String) : Option ToolchainRec :=
 def findRelease (l : Ledger) (name version : String) : Option CanRec :=
   l.cans.find? (fun p => p.name == name && p.version == version)
 
+/-- Whether a can has a release in the place that a version takes. -/
+def taken (l : Ledger) (name version : String) : Bool :=
+  l.cans.any (fun p => p.name == name && slot p.version == slot version)
+
+/-- The release that a request names: the one of its version, whatever the build
+metadata of either. -/
+def findAsked (l : Ledger) (name version : String) : Option CanRec :=
+  l.cans.find? (fun p => p.name == name && bare p.version == bare version)
+
 /-- A can's owner. -/
 def ownerOf (l : Ledger) (name : String) : Option String :=
   (l.owners.find? (fun o => o.1 == name)).map (·.2)
@@ -105,7 +114,7 @@ def toolchainUsable (l : Ledger) (id : String) : Bool :=
 /-- Whether a dependency's minimum version is a listed, active release checked
 against the toolchain. -/
 def depUsable (l : Ledger) (toolchain : String) (d : String × String) : Bool :=
-  match findRelease l d.1 d.2 with
+  match findAsked l d.1 d.2 with
   | some r => r.state == .active && r.supported.contains toolchain
   | none => false
 
@@ -138,7 +147,7 @@ def apply (l : Ledger) : Event → Outcome
       | some r => .refused r
       | none => .ok { l with toolchains := l.toolchains.map (fun x => if x.id == id then { x with status := st } else x) }
   | .publish name version immutable reviewed toolchain report submitter deps =>
-    if (findRelease l name version).isSome then .refused .duplicateVersion
+    if taken l name version then .refused .duplicateVersion
     else if !(l.reviewOptional || reviewed) then .refused .unreviewed
     else if ownedByOther l name submitter then .refused .unauthorized
     else if !toolchainUsable l toolchain then .refused .toolchainUnusable

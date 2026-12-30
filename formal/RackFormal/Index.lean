@@ -62,7 +62,7 @@ inductive Step where
 
 /-- Why the index cannot be followed. -/
 inductive Refusal where
-  /-- The index lists a version twice. -/
+  /-- The index lists a version twice, or two that differ in build metadata or in case alone. -/
   | repeated (name version : String)
   /-- The index lists a version of a can that it gives no owner. -/
   | ownerless (name : String)
@@ -97,10 +97,10 @@ def find (l : List Release) (name version : String) : Option Release :=
 def ownerOf (owners : List (String × String)) (name : String) : Option String :=
   (owners.find? (fun o => o.1 == name)).map (·.2)
 
-/-- The first version listed twice. -/
+/-- The first version listed twice, or beside one that differs from it in build metadata or in case alone. -/
 def firstRepeated : List Release → Option Refusal
   | [] => none
-  | p :: rest => if (find rest p.name p.version).isSome then some (.repeated p.name p.version) else firstRepeated rest
+  | p :: rest => if rest.any (fun q => q.name == p.name && Catalog.slot q.version == Catalog.slot p.version) then some (.repeated p.name p.version) else firstRepeated rest
 
 /-- What the index may not say of a published release. -/
 def releaseProblem (index : List Release) (p : Release) : Option Refusal :=

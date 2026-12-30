@@ -103,7 +103,7 @@ impl Review {
 
     pub(crate) fn read(o: &mut Object) -> Result<Review, Error> {
         let name = o.string("name", &check_can_name)?;
-        let version = o.string("version", &check_version)?;
+        let version = o.string("version", &check_can_version)?;
         let submitter = o.string("submitter", &check_login)?;
         let index_commit = o.string("indexCommit", &check_commit)?;
         let reviewer = o.nullable_string("reviewer", &check_login)?;
@@ -297,7 +297,7 @@ impl ProofReport {
         let mut o = as_object(&v, "")?;
         o.schema_version()?;
         let name = o.string("name", &check_can_name)?;
-        let version = o.string("version", &check_version)?;
+        let version = o.string("version", &check_can_version)?;
         let archive_sha256 = o.string("archiveSha256", &check_digest)?;
         let source_repo = o.string("sourceRepo", &check_repo)?;
         let source_commit = o.string("sourceCommit", &check_commit)?;
@@ -373,10 +373,15 @@ impl ProofReport {
 
 // --- Checks for other cans ----------------------------------------------------------
 
-/// Validates a canonical MAJOR.MINOR.PATCH version, such as a toolchain id given on the command
+/// Validates the version of a toolchain or of rack, three numbers, such as a toolchain id given on the command
 /// line.
 pub fn check_version_string(s: &str) -> Result<(), Error> {
     check_version(s, "")
+}
+
+/// Validates the version of a can, as Cargo's are.
+pub fn check_can_version_string(s: &str) -> Result<(), Error> {
+    check_can_version(s, "")
 }
 
 /// Validates the address of a GitHub repository, `https://github.com/OWNER/REPO`.
@@ -413,16 +418,4 @@ pub fn check_release_url_string(s: &str) -> Result<(), Error> {
 /// Validates a reviewed relative path, such as a release's sourcePath.
 pub fn check_relative_path_string(s: &str) -> Result<(), Error> {
     check_relative_path(s, "")
-}
-
-/// Orders canonical versions numerically. Both must be canonical versions.
-pub fn version_less(a: &str, b: &str) -> bool {
-    let parts = |v: &str| -> [u64; 3] {
-        let mut out = [0; 3];
-        for (o, p) in out.iter_mut().zip(v.split('.')) {
-            *o = p.parse().expect("a canonical version");
-        }
-        out
-    };
-    parts(a) < parts(b)
 }

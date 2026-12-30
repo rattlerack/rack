@@ -208,7 +208,7 @@ impl Entry {
 impl EntryVersion {
     fn read(f: &Fields) -> Result<EntryVersion, Error> {
         f.known(&VERSION_FIELDS)?;
-        let version = f.string("version", &check_version)?;
+        let version = f.string("version", &check_can_version)?;
         let repository = f.string("repository", &check_repo)?;
         let folder = f.string("folder", &check_source_folder)?;
         let commit = f.string("commit", &check_commit)?;

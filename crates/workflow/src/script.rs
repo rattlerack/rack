@@ -89,8 +89,9 @@ impl Place<'_> {
             MACOS_ARM64 => ("aarch64", "macos", "apple", "", "aarch64-apple-darwin"),
             _ => ("x86_64", "linux", "unknown", "gnu", "x86_64-unknown-linux-gnu"),
         };
-        let mut parts = m.version.split('.');
-        let mut part = || parts.next().unwrap_or_default().to_string();
+        let version = rack_schema::Version::of(&m.version);
+        // Cargo has the numbers apart, and what makes a version a pre-release.
+        let pre = rack_schema::version::bare(&m.version).split_once('-').map_or("", |(_, pre)| pre);
         let folder = self.folder.to_string_lossy();
         let fixed = [
             ("CARGO_CFG_PANIC", "abort"),
@@ -105,14 +106,14 @@ impl Place<'_> {
             ("CARGO_MANIFEST_DIR", &folder),
             ("CARGO_PKG_NAME", &m.name),
             ("CARGO_PKG_VERSION", &m.version),
-            ("CARGO_PKG_VERSION_PRE", ""),
+            ("CARGO_PKG_VERSION_PRE", pre),
             ("DEBUG", "false"),
             ("HOST", triple),
             ("OPT_LEVEL", "3"),
             ("PROFILE", "release"),
             ("TARGET", triple),
         ];
-        let numbers = [("CARGO_PKG_VERSION_MAJOR", part()), ("CARGO_PKG_VERSION_MINOR", part()), ("CARGO_PKG_VERSION_PATCH", part())];
+        let numbers = [("CARGO_PKG_VERSION_MAJOR", version.major), ("CARGO_PKG_VERSION_MINOR", version.minor), ("CARGO_PKG_VERSION_PATCH", version.patch)].map(|(name, n)| (name, n.to_string()));
         let links = m.links.iter().map(|library| ("CARGO_MANIFEST_LINKS".to_string(), library.clone()));
         fixed.map(|(n, v)| (n.to_string(), v.to_string())).into_iter().chain(numbers.map(|(n, v)| (n.to_string(), v))).chain(links).chain(self.told.clone()).collect()
     }

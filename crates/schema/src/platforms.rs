@@ -137,7 +137,7 @@ impl PlatformProof {
     pub(crate) fn read(v: &Value, path: &str) -> Result<PlatformProof, Error> {
         let mut o = as_object(v, path)?;
         let name = o.string("name", &check_can_name)?;
-        let version = o.string("version", &check_version)?;
+        let version = o.string("version", &check_can_version)?;
         let toolchain = o.string("toolchain", &check_version)?;
         let platform = o.string("platform", &check_platform)?;
         let report_sha256 = o.string("reportSha256", &check_digest)?;
@@ -169,11 +169,16 @@ impl PlatformProof {
     }
 }
 
-/// Reads a list's proofs, each said once.
-pub(crate) fn read_proofs(values: &[Value], path: &str) -> Result<Vec<PlatformProof>, Error> {
+/// Reads a list's proofs, each said once, but for those of the releases that `passed` names, of which nothing more is read.
+pub(crate) fn read_proofs(values: &[Value], path: &str, passed: &dyn Fn(&str, &str) -> bool) -> Result<Vec<PlatformProof>, Error> {
     let mut proofs: Vec<PlatformProof> = Vec::new();
     let mut seen = BTreeSet::new();
+    let text = bounded_text(1, 256);
     for (i, v) in values.iter().enumerate() {
+        let mut of = as_object(v, &index(path, i))?;
+        if passed(&of.string("name", &text)?, &of.string("version", &text)?) {
+            continue;
+        }
         let p = PlatformProof::read(v, &index(path, i))?;
         let (name, version, toolchain, platform) = p.key();
         if !seen.insert([name, version, toolchain, platform].map(str::to_string)) {
@@ -219,7 +224,7 @@ impl Platforms {
             files.push(f);
         }
         let (values, path) = o.array("proofs", MAX_PROOFS)?;
-        let proofs = read_proofs(values, &path)?;
+        let proofs = read_proofs(values, &path, &|_, _| false)?;
         let previous_payload_sha256 = o.nullable_string("previousPayloadSha256", &check_digest)?;
         o.done()?;
         Ok(Platforms { registry_id, sequence, catalog_payload_sha256, files, proofs, previous_payload_sha256 })

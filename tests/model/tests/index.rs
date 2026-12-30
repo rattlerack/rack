@@ -106,7 +106,7 @@ fn changed(r: &mut Pcg, l: &Listing) -> Listing {
         let (i, at) = (r.int_n(7), r.int_n(l.releases.len().max(1)));
         match i {
             0 => {
-                let (name, version) = (r.pick(&NAMES), r.pick(&VERSIONS));
+                let (name, version) = (r.pick(&NAMES), r.pick(&["1.0.0", "1.1.0", "1.1.0+a", "1.1.0-RC.1", "1.1.0-rc.1"]));
                 l.releases.push(random_release(r, name, version));
             }
             1 if !l.releases.is_empty() => drop(l.releases.remove(at)),

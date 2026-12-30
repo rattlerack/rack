@@ -5,10 +5,11 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 
 use rack_failure::{Code, Error, Result};
-use rack_schema::{CanRecord, Payload, Status};
+use rack_schema::version::bare;
+use rack_schema::{CanRecord, Payload, Status, Version, compare_versions};
 use rack_trust::{Catalog, Use, locked_state};
 
-use crate::{Release, compare_versions, key, major};
+use crate::{Release, key, major};
 
 /// Names the project's own manifest as a requester.
 pub const ROOT_REQUESTER: &str = "rack.toml";
@@ -105,25 +106,35 @@ pub struct Catalogs<'a> {
 /// another major version of a can than another request does; with YANKED or REVOKED when
 /// its state does not allow the use.
 pub fn discover(c: Catalogs, toolchain_id: &str, roots: &Roots, mode: Mode) -> Result<Discovery> {
-    walk(&c.snapshot.cans, roots, Some(&|r: &CanRecord, by: &str| check_use(c, r, toolchain_id, mode, by)))
+    walk_or(&c.snapshot.cans, roots, Some(&|r: &CanRecord, by: &str| check_use(c, r, toolchain_id, mode, by)), &|req| c.latest.needs_later_rack(&req.name, Some(&req.version)))
 }
 
 /// A requested release's check.
 pub type Check<'a> = &'a dyn Fn(&CanRecord, &str) -> Result<()>;
 
 /// Walks the requests from the roots' direct minimums over the releases given, as [`discover`] does,
-/// applying `check` to each requested release; a release the list lacks, or two majors of a
-/// can, fail with RESOLUTION. A caller with releases from elsewhere than a catalog, such as
+/// applying `check` to each requested release; a release the list lacks, two majors of a
+/// can, or a pre-release that the graph has to take and that one of those who ask for the can does not,
+/// fail with RESOLUTION. A request is noted in the version of the release that it names, build metadata and all. A caller with releases from elsewhere than a catalog, such as
 /// a maintainer's reviewed records, applies its own policy in `check`.
 pub fn walk(releases: &[CanRecord], roots: &Roots, check: Option<Check>) -> Result<Discovery> {
-    let index: BTreeMap<String, &CanRecord> = releases.iter().map(|r| (key(&r.name, &r.version), r)).collect();
+    walk_or(releases, roots, check, &|_| None)
+}
+
+/// The same, where `lacking` says more of a release that is not among those given.
+fn walk_or(releases: &[CanRecord], roots: &Roots, check: Option<Check>, lacking: &dyn Fn(&Request) -> Option<Error>) -> Result<Discovery> {
+    let index: BTreeMap<String, &CanRecord> = releases.iter().map(|r| (key(&r.name, bare(&r.version)), r)).collect();
     let mut d = Discovery::default();
     let mut queue = roots.requests();
     let mut majors: BTreeMap<String, Request> = BTreeMap::new();
-    while let Some(req) = queue.pop_front() {
+    while let Some(mut req) = queue.pop_front() {
+        let named = index.get(&key(&req.name, bare(&req.version)));
+        if let Some(r) = named.filter(|_| roots.member(&req.name).is_none()) {
+            req.version = r.version.clone();
+        }
         let k = key(&req.name, &req.version);
         if let Some(m) = roots.member(&req.name) {
-            if major(&m.version) != major(&req.version) || compare_versions(&req.version, &m.version).is_gt() {
+            if !Version::of(&m.version).gives(&Version::of(&req.version)) {
                 return Err(Error::new(Code::Resolution, format!("{} asks for {k}, and {} is {}: a graph has one {}, the workspace's", req.by, m.file, m.version, req.name)).with("can", &k));
             }
             continue;
@@ -150,8 +161,11 @@ pub fn walk(releases: &[CanRecord], roots: &Roots, check: Option<Check>) -> Resu
         if d.releases.contains_key(&k) {
             continue;
         }
-        let Some(r) = index.get(&k) else {
-            return Err(Error::new(Code::Resolution, format!("{} asks for {k}, which the catalog does not list", req.by)).with("can", &k));
+        let Some(r) = named else {
+            return Err(match lacking(&req) {
+                Some(e) => Error::new(e.code, format!("{} asks for {k}, and {e}", req.by)).with("can", &k),
+                None => Error::new(Code::Resolution, format!("{} asks for {k}, which the catalog does not list", req.by)).with("can", &k),
+            });
         };
         if let Some(check) = check {
             check(r, &req.by)?;
@@ -162,6 +176,21 @@ pub fn walk(releases: &[CanRecord], roots: &Roots, check: Option<Check>) -> Resu
         d.releases.insert(k.clone(), (*r).clone());
         for (name, version) in &r.dependencies {
             queue.push_back(Request { name: name.clone(), version: version.clone(), by: k.clone() });
+        }
+    }
+    for name in majors.keys() {
+        if let Some((by, not)) = unmet_of(&d.requests, name) {
+            return Err(Error::new(
+                Code::Resolution,
+                format!(
+                    "{} asks for {}, a pre-release, and {} asks for {}, which takes a release: a graph holds one version of a can, and a pre-release is taken only for a request that names one of the same three numbers",
+                    by.by,
+                    key(name, &by.version),
+                    not.by,
+                    key(name, &not.version)
+                ),
+            )
+            .with("can", name));
         }
     }
     d.requests.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| compare_versions(&a.version, &b.version)).then_with(|| a.by.cmp(&b.by)));
@@ -206,6 +235,15 @@ impl Discovery {
     pub fn wanted(&self) -> BTreeMap<String, String> {
         wanted_of(&self.requests)
     }
+}
+
+/// The Lean model's unmet (formal/RackFormal/Project.lean) for a can: the first request that the version selected for it does not
+/// give, after a request for the version that is selected.
+pub fn unmet_of<'a>(requests: &'a [Request], name: &str) -> Option<(&'a Request, &'a Request)> {
+    let of_can = || requests.iter().filter(|r| r.name == name);
+    let greatest = of_can().max_by(|a, b| compare_versions(&a.version, &b.version))?;
+    let selected = Version::of(&greatest.version);
+    of_can().find(|r| !selected.gives(&Version::of(&r.version))).map(|r| (greatest, r))
 }
 
 /// The Lean model's wanted (formal/RackFormal/Project.lean) for every can requested: the

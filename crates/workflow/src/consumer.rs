@@ -113,7 +113,7 @@ fn reached(cat: &Catalog, from: impl IntoIterator<Item = (String, String)>) -> s
     let (mut met, mut next) = (std::collections::BTreeMap::new(), from.into_iter().collect::<Vec<_>>());
     while let Some((name, version)) = next.pop() {
         let Some(r) = record_of(cat, &name, &version) else { continue };
-        if met.insert((name, version), r.license.clone()).is_none() {
+        if met.insert((name, r.version.clone()), r.license.clone()).is_none() {
             next.extend(r.dependencies.clone());
         }
     }
@@ -139,13 +139,14 @@ pub struct UseResult {
 
 /// Reads NAME@MINIMUM.
 pub fn parse_requirement(s: &str) -> Result<(String, String)> {
-    let bad = || Error::new(Code::InvalidArgument, format!("{} is not NAME@MINIMUM, a can's name and a canonical version", rack_publish::go_quote(s)));
+    let bad = |why: String| Error::new(Code::InvalidArgument, format!("{} is not NAME@MINIMUM, a can's name and a version{why}", rack_publish::go_quote(s)));
     let Some((name, minimum)) = s.split_once('@') else {
-        return Err(bad());
+        return Err(bad(String::new()));
     };
+    rack_schema::check_can_version_string(minimum).map_err(|e| bad(format!(": {e}")))?;
     let mut m = Manifest::new("x", "bin", "0.0.0", "0.0.0");
     m.dependencies.insert(name.to_string(), minimum.to_string());
-    m.check().map_err(|_| bad())?;
+    m.check().map_err(|_| bad(String::new()))?;
     Ok((name.to_string(), minimum.to_string()))
 }
 
@@ -601,7 +602,7 @@ pub(crate) fn toolchain_record_of<'a>(cat: &'a Catalog, id: &str) -> Option<&'a 
 }
 
 pub(crate) fn record_of<'a>(cat: &'a Catalog, name: &str, version: &str) -> Option<&'a CanRecord> {
-    cat.parsed.cans.iter().find(|r| r.name == name && r.version == version)
+    cat.parsed.cans.iter().find(|r| r.name == name && rack_schema::version::names_release(version, &r.version))
 }
 
 /// A frozen discovery's releases, none marked yanked: a release yanked since the lock stays

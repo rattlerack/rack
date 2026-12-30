@@ -40,7 +40,7 @@ def Real (ms : List Member) : Refusal → Prop
   | .insideSources f outer => ∃ a ∈ ms, a.folder = f ∧ a.inside = some outer
   | .toolchainDiffers x y => ∃ a ∈ ms, ∃ b ∈ ms, a.name = x ∧ b.name = y ∧ a.toolchain ≠ b.toolchain
   | .onProgram x y => ∃ a ∈ ms, ∃ b ∈ ms, a.name = x ∧ b.name = y ∧ b.isProgram = true ∧ ∃ r ∈ a.dependencies, r.name = y
-  | .notGiven x y => ∃ a ∈ ms, ∃ b ∈ ms, a.name = x ∧ b.name = y ∧ ∃ r ∈ a.dependencies, r.name = y ∧ gives b.version r.version = false
+  | .notGiven x y => ∃ a ∈ ms, ∃ b ∈ ms, a.name = x ∧ b.name = y ∧ ∃ r ∈ a.dependencies, r.name = y ∧ b.version.gives r.version = false
   | .cycle p => IsCycle ms p
 
 /-! ## Lemmas about lists -/
@@ -420,7 +420,7 @@ library, of a version that gives what is asked. -/
 @[lungo_spec "lungo.state"]
 def RequestsAreMet (d : WorkspaceDecision) : Prop :=
   ∀ ms o, d ms = .accepted o → ∀ a ∈ ms, ∀ r ∈ a.dependencies, ∀ b ∈ ms, b.name = r.name →
-    b.isProgram = false ∧ gives b.version r.version = true
+    b.isProgram = false ∧ b.version.gives r.version = true
 
 /-- What a refusal says is so: the members it names are the ones at fault,
 and a cycle it gives is one. -/

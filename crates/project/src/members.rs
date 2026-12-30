@@ -5,6 +5,8 @@
 
 use std::collections::BTreeMap;
 
+use rack_schema::Version;
+
 /// One member as the decision reads it: its folder, as the list gives it, what its rack.toml
 /// says, and the folder of the member, if any, whose sources hold this one's folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,25 +32,11 @@ pub enum Refusal {
     InsideSources { folder: String, outer: String },
     ToolchainDiffers { first: String, second: String },
     OnProgram { member: String, dependency: String },
-    /// A member asks for a later version of another than its folder has, or another major one.
+    /// A member asks for a later version of another than its folder has, another major one, or a release where the folder has a
+    /// pre-release of other numbers.
     NotGiven { member: String, dependency: String },
     /// Each of these depends on the next, and the last on the first.
     Cycle(Vec<String>),
-}
-
-/// The three numbers of a canonical version.
-fn parts(version: &str) -> [u64; 3] {
-    let mut out = [0; 3];
-    for (o, p) in out.iter_mut().zip(version.split('.')) {
-        *o = p.parse().unwrap_or_else(|_| panic!("{version:?} is not a canonical version"));
-    }
-    out
-}
-
-/// Whether a member's own version gives what a request asks: the same major version, no earlier.
-fn gives(own: &str, asked: &str) -> bool {
-    let (own, asked) = (parts(own), parts(asked));
-    own[0] == asked[0] && asked <= own
 }
 
 fn find<'a>(ms: &'a [MemberInfo], name: &str) -> Option<&'a MemberInfo> {
@@ -90,7 +78,7 @@ pub fn decide_workspace(ms: &[MemberInfo]) -> Result<Vec<String>, Refusal> {
             if o.is_program {
                 return Err(Refusal::OnProgram { member: m.name.clone(), dependency: o.name.clone() });
             }
-            if !gives(&o.version, asked) {
+            if !Version::of(&o.version).gives(&Version::of(asked)) {
                 return Err(Refusal::NotGiven { member: m.name.clone(), dependency: o.name.clone() });
             }
         }

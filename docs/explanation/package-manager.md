@@ -51,7 +51,7 @@ rights as one of a Cargo crate does, and no proof covers what it does.
 Three things work otherwise:
 
 - **Versions.** Cargo takes the newest version that fits. rack takes the lowest that satisfies every crate in the project, so a new
-  release changes nothing until you ask for it.
+  release changes nothing until you ask for it. Both take a [pre-release](../reference/cli.md#versions) only where a crate names one.
 - **One version of each crate.** Where two crates need different major versions of a third, rack says so and stops.
 - **The sandbox.** Every build, test and run is [confined](trust-and-proofs.md#why-builds-are-confined): no network, and none of your files. Only a [build script](../how-to/write-a-build-script.md), a project's own or a can's, is not.
 

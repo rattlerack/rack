@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use rack_failure::{Code, Error, Result};
 use rack_project::{Lock, TEMP_PREFIX, Wait};
-use rack_release::Version;
+use rack_schema::Version;
 use rack_toolchain::Dirs;
 use serde::{Deserialize, Serialize};
 

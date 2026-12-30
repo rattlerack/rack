@@ -3,7 +3,7 @@
 //! definition; a defect is fixed there first.
 
 use rack_failure::{Code, Error, Result};
-use rack_schema::{EntryVersion, Manifest, Seen, SeenCan, check_version_string, version_less};
+use rack_schema::{EntryVersion, Manifest, Seen, SeenCan, Version, check_can_version_string, compare_versions};
 
 use crate::index::{Index, Indexed};
 use crate::recipe::{Recipe, read_recipe};
@@ -20,13 +20,13 @@ pub struct Listed {
     pub recipe: bool,
 }
 
-/// A tag X.Y.Z or vX.Y.Z of the author's repository.
+/// A tag of the author's repository that is a version, with or without a v before it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Tag {
     pub version: String,
     /// The commit that it points to, through the tag's own object if it has one.
     pub commit: String,
-    /// Its release on GitHub is marked as a pre-release.
+    /// Its release on GitHub is marked as a pre-release, which says nothing more of a version that is one.
     pub pre: bool,
 }
 
@@ -74,7 +74,26 @@ pub enum Next {
 }
 
 fn le(a: &str, b: &str) -> bool {
-    !version_less(b, a)
+    compare_versions(a, b).is_le()
+}
+
+fn same(a: &str, b: &str) -> bool {
+    compare_versions(a, b).is_eq()
+}
+
+fn is_release(version: &str) -> bool {
+    Version::of(version).is_release()
+}
+
+/// The model's isNew: whether a tag's version is one to bring where `l` is the newest that is listed.
+fn is_new(l: &Listed, t: &Tag) -> bool {
+    !le(&t.version, &l.version) && if is_release(&t.version) { !t.pre } else { !is_release(&l.version) }
+}
+
+/// The model's first: the greatest release of some tags, or their greatest pre-release where there is none.
+fn first<'a>(news: &[&'a Tag]) -> Option<&'a Tag> {
+    let releases: Vec<&Tag> = news.iter().copied().filter(|t| is_release(&t.version)).collect();
+    greatest(&releases, |t| &t.version).or_else(|| greatest(news, |t| &t.version)).copied()
 }
 
 /// The last of those with the greatest number, counted from the end.
@@ -95,8 +114,8 @@ pub fn next(c: &Can) -> Next {
     let Some(l) = newest(&c.listed) else {
         return Next::Unlisted;
     };
-    let own: Vec<&Tag> = c.tags.iter().filter(|t| t.version == l.version).collect();
-    let news: Vec<&Tag> = c.tags.iter().filter(|t| !t.pre && !le(&t.version, &l.version)).collect();
+    let own: Vec<&Tag> = c.tags.iter().filter(|t| same(&t.version, &l.version)).collect();
+    let news: Vec<&Tag> = c.tags.iter().filter(|t| is_new(l, t)).collect();
     if !l.recipe {
         return Next::ByAuthor;
     }
@@ -106,13 +125,13 @@ pub fn next(c: &Can) -> Next {
     if !own.iter().any(|t| t.commit == l.commit) {
         return Next::Moved { version: l.version.clone() };
     }
-    let Some(t) = greatest(&news, |t| &t.version) else {
+    let Some(t) = first(&news) else {
         return Next::Current;
     };
     let version = t.version.clone();
-    if c.pulls.contains(&version) {
+    if c.pulls.iter().any(|p| same(p, &version)) {
         Next::Asked { version }
-    } else if news.iter().all(|u| u.version != t.version || u.commit == t.commit) {
+    } else if news.iter().all(|u| !same(&u.version, &t.version) || u.commit == t.commit) {
         Next::Bring { version, commit: t.commit.clone() }
     } else {
         Next::Unclear { version }
@@ -156,10 +175,10 @@ fn listed(i: &Indexed) -> Vec<Listed> {
     i.entry.versions.iter().map(|v| Listed { version: v.version.clone(), commit: v.commit.clone(), recipe: v.recipe.is_some() }).collect()
 }
 
-/// The version that a tag's name gives, X.Y.Z or vX.Y.Z.
+/// The version that a tag's name gives, with or without a v before it.
 fn version_of(tag: &str) -> Option<&str> {
     let version = tag.strip_prefix('v').unwrap_or(tag);
-    check_version_string(version).is_ok().then_some(version)
+    check_can_version_string(version).is_ok().then_some(version)
 }
 
 /// The cans whose newest version a recipe packages.
@@ -197,7 +216,7 @@ impl Followed<'_> {
         let next = next(&can);
         // The tags of a version and their commits, in words.
         let at = |version: &str, stable: bool| {
-            tags.iter().filter(|(_, t)| t.version == version && !(stable && t.pre)).map(|(name, t)| format!("the tag {name} is at commit {}", t.commit)).collect::<Vec<_>>().join(", and ")
+            tags.iter().filter(|(_, t)| same(&t.version, version) && !(stable && t.pre && is_release(version))).map(|(name, t)| format!("the tag {name} is at commit {}", t.commit)).collect::<Vec<_>>().join(", and ")
         };
         let (name, l) = (self.name, self.newest);
         let why = match &next {
@@ -220,7 +239,7 @@ impl Followed<'_> {
         };
         let brought = match &next {
             Next::Bring { version, commit } => {
-                let (tag, _) = tags.iter().find(|(_, t)| &t.version == version && !t.pre).expect("the tag of the version");
+                let (tag, _) = tags.iter().find(|(_, t)| &t.version == version && &t.commit == commit && !(t.pre && is_release(version))).expect("the tag of the version");
                 Some(Brought { version: version.clone(), commit: commit.clone(), tag: tag.to_string(), recipe: self.recipe_for(version)? })
             }
             _ => None,

@@ -7,7 +7,7 @@ use rack_failure::{Code, Error, Result};
 use rack_project::MANIFEST_FILE;
 use rack_registry::{Catalogs, Mode, Release, Roots};
 use rack_schema::names::ToolchainNames;
-use rack_schema::{Archive, CanRecord, Change, Manifest, ReadFrom, Review, ToolchainManifest, Status, Time};
+use rack_schema::{Archive, CanRecord, Change, Manifest, ReadFrom, Review, ToolchainManifest, Status, Time, address_part};
 use rack_trust::Catalog;
 
 use crate::archive::{archive_name, pack};
@@ -35,7 +35,7 @@ pub fn results_name(name: &str, version: &str, toolchain: &str, digest: &str) ->
 
 /// The URL a release registry publishes a file of a product's version at.
 pub fn asset_url(registry: &str, product: &str, version: &str, file: &str) -> String {
-    format!("{registry}/{product}/{CHANNEL}/{version}/{file}")
+    format!("{registry}/{product}/{CHANNEL}/{}/{}", address_part(version), address_part(file))
 }
 
 /// Gives the toolchain.json of an installed toolchain.
@@ -138,7 +138,7 @@ impl State {
     /// The releases that the check of a can reads, for its tests too, from the ledger as it is.
     pub(crate) fn discover(&self, m: &Manifest, toolchain: &str, now: Time) -> Result<Vec<Release>> {
         let payload = self.ledger.whole(&self.config.registry_id, 1, now);
-        let cat = Catalog { envelope: vec![], payload: vec![], parsed: payload, platforms: None };
+        let cat = Catalog { envelope: vec![], payload: vec![], parsed: payload, platforms: None, later: vec![] };
         let found = rack_registry::discover(Catalogs { snapshot: &cat.parsed, latest: &cat }, toolchain, &Roots::Project(m.asks(ReadFrom::Folder)), Mode::ForNewLock)
             .map_err(|e| Error::wrap(Code::Policy, e, format!("the dependencies of {}@{} cannot be resolved from the ledger", m.name, m.version)).with("rule", RULE_DEPENDENCY))?;
         Ok(found.exposed(&cat))

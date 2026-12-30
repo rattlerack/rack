@@ -2,23 +2,20 @@
 //! (`formal/RackFormal/SelfUpdate.lean`), run through the Rust package lungo generates from it.
 
 use lungo::Nat;
-use rack_model::project::Version as ModelVersion;
 use rack_model::self_update as formal;
 use rack_release::{CheckState, INTERVAL, Setting, UpdateVerdict, Version};
 
 mod go_rand;
+mod versions;
 use go_rand::Pcg;
-
-fn model_version(v: Version) -> ModelVersion {
-    ModelVersion { major: Nat::from(v.major), minor: Nat::from(v.minor), patch: Nat::from(v.patch) }
-}
+use versions::model_plain;
 
 fn model_setting(s: Setting) -> formal::Setting {
     formal::Setting { released: s.released, ci: s.ci, off: s.off, looks: s.looks }
 }
 
 fn model_state(s: CheckState) -> formal::State {
-    formal::State { checked_at: Nat::from(s.checked_at), notified_at: Nat::from(s.notified_at), latest: s.latest.map(model_version) }
+    formal::State { checked_at: Nat::from(s.checked_at), notified_at: Nat::from(s.notified_at), latest: s.latest.map(model_plain) }
 }
 
 /// Commands at times around the day's edges, from random states, under every setting: whether each
@@ -42,8 +39,8 @@ fn self_update_model_agrees() {
             let (starts, next) = rack_release::start(s, st, now);
             assert_eq!((starts, model_state(next)), formal::start(model_setting(s), model_state(st), Nat::from(now)), "{at}: start");
             let (tells, next) = rack_release::tell(s, st, current, now);
-            assert_eq!((tells.map(model_version), model_state(next)), formal::tell(model_setting(s), model_state(st), model_version(current), Nat::from(now)), "{at}: tell");
-            let verdict = match formal::decide_update(model_version(current), model_version(published)) {
+            assert_eq!((tells.map(model_plain), model_state(next)), formal::tell(model_setting(s), model_state(st), model_plain(current), Nat::from(now)), "{at}: tell");
+            let verdict = match formal::decide_update(model_plain(current), model_plain(published)) {
                 formal::UpdateVerdict::Install => UpdateVerdict::Install,
                 formal::UpdateVerdict::Keep => UpdateVerdict::Keep,
             };

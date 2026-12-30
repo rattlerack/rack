@@ -5,15 +5,15 @@
 
 use std::collections::BTreeMap;
 
-use lungo::Nat;
-use rack_model::project::Version as ModelVersion;
 use rack_model::recipe as formal;
 use rack_publish::{CanFile, KnownCan, ListedVersion, Next, Origin, RecipeRefusal, Tag, next, packed, take};
 use rack_licenses::File;
 use rack_schema::Expr;
 
 mod go_rand;
+mod versions;
 use go_rand::Pcg;
+use versions::model_of;
 mod licence;
 use licence::{model_expr, model_file, model_table, table};
 
@@ -115,17 +115,11 @@ fn recipe_licence_files_agree_with_model() {
     assert_eq!(seen.len(), 5, "not every answer was met: {seen:?}");
 }
 
-fn model_version(v: &str) -> ModelVersion {
-    let mut parts = v.split('.').map(|p| Nat::from(p.parse::<u64>().unwrap()));
-    let mut part = || parts.next().unwrap();
-    ModelVersion { major: part(), minor: part(), patch: part() }
-}
-
 fn model_can(c: &KnownCan) -> formal::Can {
     formal::Can {
-        listed: c.listed.iter().map(|l| formal::Listed { version: model_version(&l.version), commit: l.commit.clone(), recipe: l.recipe }).collect(),
-        tags: c.tags.iter().map(|t| formal::Tag { version: model_version(&t.version), commit: t.commit.clone(), pre: t.pre }).collect(),
-        pulls: c.pulls.iter().map(|v| model_version(v)).collect(),
+        listed: c.listed.iter().map(|l| formal::Listed { version: model_of(&l.version), commit: l.commit.clone(), recipe: l.recipe }).collect(),
+        tags: c.tags.iter().map(|t| formal::Tag { version: model_of(&t.version), commit: t.commit.clone(), pre: t.pre }).collect(),
+        pulls: c.pulls.iter().map(|v| model_of(v)).collect(),
         stopped: c.stopped,
     }
 }
@@ -133,27 +127,27 @@ fn model_can(c: &KnownCan) -> formal::Can {
 /// The model's answer, and what it is called here.
 fn model_next(n: &Next) -> (formal::Next, &'static str) {
     match n {
-        Next::Bring { version, commit } => (formal::Next::Bring { version: model_version(version), commit: commit.clone() }, "bring"),
+        Next::Bring { version, commit } => (formal::Next::Bring { version: model_of(version), commit: commit.clone() }, "bring"),
         Next::Current => (formal::Next::Current, "current"),
-        Next::Asked { version } => (formal::Next::Asked { version: model_version(version) }, "asked"),
-        Next::Unclear { version } => (formal::Next::Unclear { version: model_version(version) }, "unclear"),
+        Next::Asked { version } => (formal::Next::Asked { version: model_of(version) }, "asked"),
+        Next::Unclear { version } => (formal::Next::Unclear { version: model_of(version) }, "unclear"),
         Next::Stopped => (formal::Next::Stopped, "stopped"),
         Next::Unlisted => (formal::Next::Unlisted, "unlisted"),
         Next::ByAuthor => (formal::Next::ByAuthor, "by author"),
-        Next::Untagged { version } => (formal::Next::Untagged { version: model_version(version) }, "untagged"),
-        Next::Moved { version } => (formal::Next::Moved { version: model_version(version) }, "moved"),
+        Next::Untagged { version } => (formal::Next::Untagged { version: model_of(version) }, "untagged"),
+        Next::Moved { version } => (formal::Next::Moved { version: model_of(version) }, "moved"),
     }
 }
 
 #[test]
 fn recipe_next_agrees_with_model() {
-    // Numbers whose order as text is another, and few commits, so that tags meet and part.
-    const VERSIONS: [&str; 6] = ["0.9.0", "0.10.0", "1.0.0", "1.0.2", "1.0.10", "2.0.0"];
+    // Versions whose order as text is another, and few commits, so that tags meet and part.
+    const VERSIONS: [&str; 9] = ["0.9.0", "0.10.0", "1.0.0-rc.2", "1.0.0-rc.10", "1.0.0", "1.0.2", "1.0.10", "2.0.0-rc.1", "2.0.0"];
     const COMMITS: [&str; 3] = ["a", "b", "c"];
     let mut r = Pcg::new(17, 3);
     let mut seen: BTreeMap<&str, u32> = BTreeMap::new();
-    for _ in 0..50_000 {
-        let listed: Vec<ListedVersion> = (0..r.int_n(4)).map(|_| ListedVersion { version: r.pick(&VERSIONS[..5]).into(), commit: r.pick(&COMMITS).into(), recipe: r.int_n(5) != 0 }).collect();
+    for _ in 0..90_000 {
+        let listed: Vec<ListedVersion> = (0..r.int_n(4)).map(|_| ListedVersion { version: r.pick(&VERSIONS[..8]).into(), commit: r.pick(&COMMITS).into(), recipe: r.int_n(5) != 0 }).collect();
         let mut tags: Vec<Tag> = (0..r.int_n(5)).map(|_| Tag { version: r.pick(&VERSIONS).into(), commit: r.pick(&COMMITS).into(), pre: r.int_n(4) == 0 }).collect();
         // The author tags the versions that are listed, most often.
         if r.int_n(3) != 0 {

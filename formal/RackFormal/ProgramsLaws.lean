@@ -12,49 +12,7 @@ import RackFormal.ProjectLaws
 namespace Rack.Programs
 
 open Rack.Catalog (Status)
-open Rack.Project (Version)
-
-theorem newest_mem {vs : List Version} {v : Version} (h : newest vs = some v) : v ∈ vs := by
-  induction vs generalizing v with
-  | nil => cases h
-  | cons a rest ih =>
-    simp only [newest] at h
-    split at h
-    · cases h; simp
-    · rename_i w hw
-      injection h with h
-      unfold Version.max at h
-      split at h
-      · subst h; exact List.mem_cons_of_mem _ (ih hw)
-      · subst h; simp
-
-theorem newest_largest {vs : List Version} {v : Version} (h : newest vs = some v) :
-    ∀ w ∈ vs, w.le v = true := by
-  induction vs generalizing v with
-  | nil => cases h
-  | cons a rest ih =>
-    simp only [newest] at h
-    split at h
-    · rename_i hn
-      cases h
-      intro w hw
-      rcases List.mem_cons.mp hw with rfl | hw
-      · exact Version.le_refl _
-      · cases rest with
-        | nil => cases hw
-        | cons b more => simp only [newest] at hn; split at hn <;> cases hn
-    · rename_i x hx
-      injection h with h
-      subst h
-      intro w hw
-      rcases List.mem_cons.mp hw with rfl | hw
-      · exact Version.le_max_left _ _
-      · exact Version.le_trans (ih hx w hw) (Version.le_max_right _ _)
-
-theorem newest_none {vs : List Version} (h : newest vs = none) : vs = [] := by
-  cases vs with
-  | nil => rfl
-  | cons a rest => simp only [newest] at h; split at h <;> cases h
+open Rack.Project (Version largest largest_mem largest_none largest_largest)
 
 theorem exists_mem_cons {α : Type} {p : α → Prop} {a : α} {l : List α} :
     (∃ x, x ∈ a :: l ∧ p x) ↔ p a ∨ ∃ x, x ∈ l ∧ p x := by
@@ -131,10 +89,10 @@ def TakesOnlyWhatStands (d : Picking) : Prop :=
 def TakesWhatIsAsked (d : Picking) : Prop :=
   ∀ v rs w t, d (some v) rs = .take w t → w = v
 
-/-- Where none is asked for, no active version is newer. -/
+/-- Where none is asked for, it is a release, and no active release is newer. -/
 @[lungo_spec "lungo.state"]
 def TakesTheNewest (d : Picking) : Prop :=
-  ∀ rs v t, d none rs = .take v t → ∀ r ∈ rs, r.state = .active → r.version.le v = true
+  ∀ rs v t, d none rs = .take v t → v.isRelease = true ∧ ∀ r ∈ rs, r.state = .active → r.version.isRelease = true → r.version.le v = true
 
 /-- No toolchain that could have built that release here is newer. -/
 @[lungo_spec "lungo.state"]
@@ -151,6 +109,8 @@ def Why.holds (asked : Option Version) (rs : List Release) : Why → Prop
   | .yanked => ∃ r ∈ rs, asked = some r.version ∧ r.state = .yanked
   | .revoked => ∃ r ∈ rs, asked = some r.version ∧ r.state = .revoked
   | .noneActive => asked = none ∧ rs ≠ [] ∧ ∀ r ∈ rs, r.state ≠ .active
+  | .preReleasesAlone v => asked = none ∧ (∃ r ∈ rs, r.version = v ∧ r.state = .active) ∧
+      ∀ r ∈ rs, r.state = .active → r.version.isRelease = false ∧ r.version.le v = true
   | .noToolchain => ∃ r ∈ rs, r.state = .active ∧ (∀ v, asked = some v → r.version = v) ∧
       ∀ tc ∈ r.toolchains, ¬ (tc.state = .active ∧ tc.here = true)
 
@@ -165,8 +125,8 @@ def SaysWhy (d : Picking) : Prop :=
 
 /-- What a choice to take a version rests on. -/
 theorem pick_take {asked rs v t} (h : pick asked rs = .take v t) :
-    (asked = some v ∨ (asked = none ∧ newest (activeVersions rs) = some v)) ∧
-    ∃ r, releaseOf rs v = some r ∧ r.state = .active ∧ newest (usableToolchains r.toolchains) = some t := by
+    (asked = some v ∨ (asked = none ∧ largest ((activeVersions rs).filter (·.isRelease)) = some v)) ∧
+    ∃ r, releaseOf rs v = some r ∧ r.state = .active ∧ largest (usableToolchains r.toolchains) = some t := by
   unfold pick at h
   split at h
   · cases h
@@ -193,7 +153,7 @@ theorem pick_takes_only_what_stands : TakesOnlyWhatStands pick := by
   intro asked rs v t h
   obtain ⟨_, r, hr, active, ht⟩ := pick_take h
   obtain ⟨mem, version⟩ := releaseOf_some hr
-  exact ⟨r, mem, version, active, mem_usableToolchains.mp (newest_mem ht)⟩
+  exact ⟨r, mem, version, active, mem_usableToolchains.mp (largest_mem ht)⟩
 
 @[lungo_claim "lungo.law" subject pick spec TakesWhatIsAsked]
 theorem pick_takes_what_is_asked : TakesWhatIsAsked pick := by
@@ -204,10 +164,11 @@ theorem pick_takes_what_is_asked : TakesWhatIsAsked pick := by
 
 @[lungo_claim "lungo.law" subject pick spec TakesTheNewest]
 theorem pick_takes_the_newest : TakesTheNewest pick := by
-  intro rs v t h r hr active
+  intro rs v t h
   rcases (pick_take h).1 with e | ⟨_, e⟩
   · cases e
-  · exact newest_largest e _ (mem_activeVersions.mpr ⟨r, hr, rfl, active⟩)
+  · exact ⟨(List.mem_filter.mp (largest_mem e)).2, fun r hr active release =>
+      largest_largest e _ (List.mem_filter.mpr ⟨mem_activeVersions.mpr ⟨r, hr, rfl, active⟩, release⟩)⟩
 
 @[lungo_claim "lungo.law" subject pick spec TakesTheNewestToolchain]
 theorem pick_takes_the_newest_toolchain : TakesTheNewestToolchain pick := by
@@ -215,7 +176,7 @@ theorem pick_takes_the_newest_toolchain : TakesTheNewestToolchain pick := by
   obtain ⟨_, r, hr, _, ht⟩ := pick_take h
   obtain ⟨mem, version⟩ := releaseOf_some hr
   exact ⟨r, mem, version, fun tc htc active here =>
-    newest_largest ht _ (mem_usableToolchains.mpr ⟨tc, htc, rfl, active, here⟩)⟩
+    largest_largest ht _ (mem_usableToolchains.mpr ⟨tc, htc, rfl, active, here⟩)⟩
 
 @[lungo_claim "lungo.law" subject pick spec SaysWhy]
 theorem pick_says_why : SaysWhy pick := by
@@ -226,20 +187,34 @@ theorem pick_says_why : SaysWhy pick := by
     cases asked with
     | some v => cases hn
     | none =>
-      have none_active := newest_none hn
+      have no_release := largest_none hn
       injection h with h
-      subst h
-      cases rs with
-      | nil => simp [Why.holds]
-      | cons a rest =>
-        refine ⟨rfl, by simp, fun r hr active => ?_⟩
-        have : r.version ∈ activeVersions (a :: rest) := mem_activeVersions.mpr ⟨r, hr, rfl, active⟩
-        rw [none_active] at this
+      split at h
+      · subst h; rename_i e; simpa [Why.holds] using e
+      rename_i some_there
+      have some_there : rs ≠ [] := by simpa using some_there
+      split at h
+      · rename_i e
+        subst h
+        refine ⟨rfl, some_there, fun r hr active => ?_⟩
+        have : r.version ∈ activeVersions rs := mem_activeVersions.mpr ⟨r, hr, rfl, active⟩
+        rw [largest_none e] at this
         cases this
+      · rename_i v e
+        subst h
+        refine ⟨rfl, mem_activeVersions.mp (largest_mem e), fun r hr active => ?_⟩
+        have mem : r.version ∈ activeVersions rs := mem_activeVersions.mpr ⟨r, hr, rfl, active⟩
+        refine ⟨?_, largest_largest e _ mem⟩
+        cases p : r.version.isRelease with
+        | false => rfl
+        | true =>
+          have : r.version ∈ (activeVersions rs).filter (·.isRelease) := List.mem_filter.mpr ⟨mem, p⟩
+          rw [no_release] at this
+          cases this
   rename_i v hv
   -- Where none was asked for, the version is one of an active release.
   have active_if_none : asked = none → ∃ r ∈ rs, r.version = v ∧ r.state = .active := by
-    intro e; subst e; exact mem_activeVersions.mp (newest_mem hv)
+    intro e; subst e; exact mem_activeVersions.mp (List.mem_filter.mp (largest_mem hv)).1
   have asked_is : ∀ x, asked = some x → x = v := by
     intro x e; subst e; injection hv
   split at h
@@ -274,7 +249,7 @@ theorem pick_says_why : SaysWhy pick := by
     injection h with h; subst h
     refine ⟨r, mem, state, fun x e => (asked_is x e) ▸ version, fun tc htc usable => ?_⟩
     have : tc.id ∈ usableToolchains r.toolchains := mem_usableToolchains.mpr ⟨tc, htc, rfl, usable⟩
-    rw [newest_none hn] at this
+    rw [largest_none hn] at this
     cases this
   · cases h
 

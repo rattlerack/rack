@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use rack_failure::{Code, Error, Result};
-use rack_schema::{self as schema, Cans, Envelope, CanRecord, Payload, PlatformFile, Platforms, ReviewPolicy, ToolchainRecord, Time, TrustState, Value};
+use rack_schema::version::names_release;
+use rack_schema::{self as schema, Cans, Envelope, CanRecord, Need, Payload, PlatformFile, Platforms, ReviewPolicy, ToolchainRecord, Time, TrustState, Value};
 use sha2::{Digest, Sha256};
 
 use crate::decide::*;
@@ -145,6 +146,8 @@ pub struct Catalog {
     pub parsed: Payload,
     /// The platform list, and in it the proofs of the list of cans.
     pub platforms: Option<Platforms>,
+    /// The releases of the list of cans that need a later rack than this one, which knows nothing more of them.
+    pub later: Vec<Need>,
 }
 
 /// A proof report that the registry signed for: its digest, and its address as it was recorded.
@@ -186,7 +189,7 @@ pub fn examine(root: &Root, envelope: &[u8]) -> Result<(Candidate, Option<Catalo
         issued_at: p.issued_at.unix(),
         snapshot,
     };
-    Ok((c, Some(Catalog { envelope: envelope.to_vec(), payload: env.payload, parsed: p, platforms: None })))
+    Ok((c, Some(Catalog { envelope: envelope.to_vec(), payload: env.payload, parsed: p, platforms: None, later: vec![] })))
 }
 
 /// The failure code of a refusal (section 8.1): authenticity failures are SIGNATURE, and the rest
@@ -202,6 +205,7 @@ impl Catalog {
     /// Reads the list of cans beside this catalog as one with it.
     fn join(&mut self, list: Cans) {
         self.parsed.join(&list);
+        self.later.extend(list.later().cloned());
         if let Some(p) = &mut self.platforms {
             p.proofs.extend(list.proofs);
         }
@@ -209,7 +213,14 @@ impl Catalog {
 
     /// Whether the catalog, with the list of cans if it was read, has a release.
     pub fn lists(&self, name: &str, version: &str) -> bool {
-        self.parsed.cans.iter().any(|r| r.name == name && r.version == version)
+        self.parsed.cans.iter().any(|r| r.name == name && names_release(version, &r.version))
+    }
+
+    /// What to tell of a release that a request names, or of any release of the can where it names none, when that needs a later rack.
+    pub fn needs_later_rack(&self, name: &str, version: Option<&str>) -> Option<Error> {
+        let named = |n: &&Need| n.name == name && version.is_none_or(|v| names_release(v, &n.version));
+        let n = self.later.iter().rev().find(named)?;
+        Some(Error::new(Code::Resolution, n.told()).with("can", format!("{}@{}", n.name, n.version)).with("rack", n.rack.as_str()))
     }
 
     /// What a user is told of a catalog that is old at `now` ([`old`]): its age, and what rack
@@ -314,15 +325,15 @@ impl Catalog {
     /// Applies the use policy to a release of the catalog, as [`Catalog::use_toolchain`] does; an
     /// unknown release fails resolution.
     pub fn use_can(&self, name: &str, version: &str, use_: Use) -> Result<Option<String>> {
-        let found = self.parsed.cans.iter().rev().find(|r| r.name == name && r.version == version);
+        let found = self.parsed.cans.iter().rev().find(|r| r.name == name && names_release(version, &r.version));
         let reason = found.and_then(|r| r.reason.as_deref()).unwrap_or("");
-        let release = format!("{name}@{version}");
+        let release = format!("{name}@{}", found.map_or(version, |r| &r.version));
         match usable(found.map(|r| status_of(r.state)), use_) {
             UseVerdict::Allow => Ok(None),
             UseVerdict::AllowWithWarning => Ok(Some(format!("{release} is yanked: {reason}"))),
             UseVerdict::RejectRevoked => Err(Error::new(Code::Revoked, format!("{release} is revoked: {reason}")).with("can", release)),
             UseVerdict::RejectYanked => Err(Error::new(Code::Yanked, format!("{release} is yanked: {reason}")).with("can", release)),
-            UseVerdict::RejectUnknown => Err(Error::new(Code::Resolution, format!("the catalog lists no release {release}")).with("can", release)),
+            UseVerdict::RejectUnknown => Err(self.needs_later_rack(name, Some(version)).unwrap_or_else(|| Error::new(Code::Resolution, format!("the catalog lists no release {release}")).with("can", release))),
         }
     }
 }

@@ -71,7 +71,7 @@ theorem find_self : ∀ {l : List Release}, firstRepeated l = none → ∀ w ∈
       split
       next hk =>
         simp only [Bool.and_eq_true, beq_iff_eq] at hk
-        exact absurd (find_isSome.mpr ⟨w, hr, hk.1.symm, hk.2.symm⟩) hp
+        exact absurd (List.any_eq_true.mpr ⟨w, hr, by simp [hk.1, hk.2]⟩) hp
       next => exact find_self h w hr
 
 theorem ownerOf_mem {l : List (String × String)} {n o : String} (h : ownerOf l n = some o) : (n, o) ∈ l := by

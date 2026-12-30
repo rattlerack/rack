@@ -41,6 +41,15 @@ structure CanRec where
   reports : List (String × String)
   deriving DecidableEq, Repr
 
+/-- A version without its build metadata, which begins at the first plus sign and
+has no part in what a request takes. -/
+def bare (version : String) : String := String.ofList (version.toList.takeWhile (· != '+'))
+
+/-- The place that a version takes among a can's: no two may differ in build
+metadata alone, which nobody could ask for apart, nor in the case of letters alone,
+which name one folder on some computers. -/
+def slot (version : String) : String := (bare version).toLower
+
 /-- The parts of a payload the decision reads. -/
 structure Snapshot where
   sequence : Nat

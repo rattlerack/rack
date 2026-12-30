@@ -125,7 +125,8 @@ fn agree_step(name: &str, f: &Facts, e: &Event) -> Result<Facts, Refusal> {
 
 const TOOLCHAINS: [&str; 3] = ["0.1.0", "0.2.0", "0.3.0"];
 const NAMES: [&str; 3] = ["a", "b", "c"];
-const VERSIONS: [&str; 2] = ["1.0.0", "1.1.0"];
+/// The last two take the places of the two before them.
+const VERSIONS: [&str; 5] = ["1.0.0", "1.1.0", "1.1.0-rc.1", "1.1.0+a", "1.1.0-RC.1+b"];
 const LOGINS: [&str; 2] = ["alice", "bob"];
 const STATUSES: [Status; 3] = [Status::Active, Status::Yanked, Status::Revoked];
 

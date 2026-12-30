@@ -1260,3 +1260,53 @@ fn test_a_licence_that_asks_something_is_said() {
     let tests = say(&app, &["add", "--test", "left@1.0.0"]);
     assert!(!tests.contains("asks something"), "a program has nothing of what its tests alone use: {tests}");
 }
+
+// What rack add and rack update offer first is what `cargo add` and `cargo update` of cargo 1.100.1 take with these versions in the registry.
+#[test]
+fn the_versions_to_choose_from_begin_with_the_one_that_cargo_takes() {
+    let f = Fixture::new("cli-versions");
+    let mut cat = f.serve(&[("0.1.0", Status::Active)]);
+    let base = rack_registrytest::fixtures("0.1.0", "0.1.0").remove(0);
+    let offered = |cat: &mut Catalog, versions: &[&str], current: Option<&str>| {
+        let libraries: Vec<_> = versions.iter().map(|v| rack_registrytest::Library { name: "wire".into(), version: v.to_string(), ..base.clone() }).collect();
+        cat.cans = rack_registrytest::publish(None, &libraries, cat.issued).unwrap();
+        let mut payload = rack_schema::Payload::parse(&Catalog { cans: vec![], ..cat.clone() }.payload()).unwrap();
+        payload.cans = cat.cans.clone();
+        crate::discover::versions(&payload, "wire", "0.1.0", current).into_iter().map(|c| format!("{} {}", c.value, c.what).trim().to_string()).collect::<Vec<_>>()
+    };
+    let all = ["1.0.0", "1.1.0-rc.1", "1.1.0-rc.2", "0.9.0"];
+    assert_eq!(offered(&mut cat, &all, None), ["1.0.0 the newest", "0.9.0", "1.1.0-rc.2 a pre-release", "1.1.0-rc.1 a pre-release"]);
+    assert_eq!(offered(&mut cat, &all, Some("0.9.0")), ["0.9.0 the newest", "1.0.0", "1.1.0-rc.2 a pre-release", "1.1.0-rc.1 a pre-release"]);
+    assert_eq!(offered(&mut cat, &all, Some("1.1.0-rc.1")), ["1.1.0-rc.2 the newest, a pre-release", "1.0.0", "0.9.0", "1.1.0-rc.1 a pre-release"]);
+    assert_eq!(offered(&mut cat, &["0.1.0-preview.9", "0.1.0-preview.23"], None), ["0.1.0-preview.23 the newest, a pre-release", "0.1.0-preview.9 a pre-release"]);
+}
+
+// A can of a later kind is told of by the rack that it needs, by whichever command meets it, and nothing is made or changed for it.
+#[test]
+fn a_can_that_needs_a_later_rack_says_so() {
+    let f = Fixture::new("cli-later-cans");
+    let mut cat = f.serve(&[("0.1.0", Status::Active)]);
+    cat.cans = rack_registrytest::publish(Some(&f.origin), &rack_registrytest::fixtures("0.1.0", "0.1.0"), cat.issued).unwrap();
+    let base = r#"{"name":"base","version":"9.0.0","rack":"999.1.0","kinds":3}"#;
+    let records = [(rack_registrytest::LATER_RECORD, "somebody"), (base, rack_registrytest::OWNER)];
+    rack_registrytest::serve_envelopes(&f.origin, 1, cat.envelope(), cat.platforms_envelope(), cat.cans_envelope_with(&records, &[rack_registrytest::LATER_PROOF]));
+    f.cli(0, &["toolchain", "install", "0.1.0"]);
+    f.cli(0, &["init", "app", "--kind", "bin", "--toolchain", "0.1.0"]);
+    let app = f.home.path().join("app");
+    let told = "tools 3.0.0 needs rack 999.0.0 or newer: update rack";
+    for args in [&["info", "tools"][..], &["info", "tools", "--version", "3.0.0"], &["install", "tools"], &["install", "tools@3.0.0"], &["add", "tools@3.0.0"]] {
+        let out = f.cli_in(&app, 5, args);
+        assert!(out.contains("\"code\":\"RESOLUTION\"") && out.contains(told), "{args:?}: {out}");
+    }
+    // One that asks for it already, as a project that somebody with a later rack made.
+    let manifest = std::fs::read_to_string(app.join("rack.toml")).unwrap();
+    std::fs::write(app.join("rack.toml"), manifest.replace("[dependencies]\n", "[dependencies]\ntools = \"3.0.0\"\n")).unwrap();
+    let out = f.cli_in(&app, 5, &["lock"]);
+    assert!(out.contains(&format!("rack.toml asks for tools@3.0.0, and {told}")), "{out}");
+    std::fs::write(app.join("rack.toml"), manifest).unwrap();
+    // The others are as they were, and a can with a later release too says what that needs.
+    f.cli_in(&app, 0, &["add", "left@1.0.0"]);
+    let out = f.cli(0, &["info", "base"]);
+    assert!(out.contains("\"version\":\"2.0.0\"") && out.contains("\"needLaterRack\":[{\"version\":\"9.0.0\",\"rack\":\"999.1.0\"}]"), "{out}");
+    assert!(!f.cli(0, &["search", ""]).contains("tools"));
+}

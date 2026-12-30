@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use rack_failure::{Code, code_of};
 use rack_registrytest::Origin;
-use rack_schema::{Envelope, CanRecord, Manifest, ProofReport, ProofReportToolchain, ProofReportStep, Review, ReviewPolicy, Status, Time};
+use rack_schema::{Envelope, CanRecord, Manifest, Payload, ProofReport, ProofReportToolchain, ProofReportStep, Review, ReviewPolicy, Status, Time};
 use rack_transport::Cancel;
 use rack_trust::{Store, Use};
 
@@ -222,6 +222,51 @@ fn test_candidate_to_active() {
     assert_eq!(listed.archive, rec.archive);
     let downloaded = rack_transport::fetch_bytes(&f.cancel, &f.server.policies().1, &listed.archive.url, listed.archive.size_bytes as u64).unwrap();
     assert_eq!(rack_project::sha256(&downloaded), listed.archive.sha256, "the downloaded archive is not the catalogued one");
+}
+
+// The first can that waited for it. An older rack refuses a whole catalog in which a version is not three numbers, so the pre-release and what
+// asks for it stand in the list beside it. Its files are served at an address that has no plus sign in it.
+#[test]
+fn test_a_pre_release_is_published_beside_the_catalog() {
+    let mut f = Fixture::new();
+    let s = f.submit_tree("hexbite", "0.1.0-preview.23", &[], "alice");
+    f.publish(&s);
+    let s = f.submit_tree("buzztail", "2.0.9+zstd.1.5.5", &[("hexbite", "0.1.0-preview.23")], "alice");
+    let rec = f.publish(&s);
+    f.publish(&f.submit_tree("plain", "1.0.0", &[], "alice"));
+    f.publish(&f.submit_tree("uses", "1.0.0", &[("buzztail", "2.0.9")], "alice"));
+    f.reopen();
+    assert!(rec.archive.url.contains("/buzztail/release/2.0.9%2Bzstd.1.5.5/can-buzztail-2.0.9%2Bzstd.1.5.5-") && rec.proof_report_url_by_toolchain.values().all(|url| !url.contains('+')), "{rec:?}");
+
+    let envelope = f.snapshot();
+    let catalog = Payload::parse(&Envelope::parse(&envelope).unwrap().payload).unwrap();
+    assert_eq!(catalog.cans.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["plain"]);
+    // Each record of the list says which rack it needs.
+    let list = f.state.ledger.cans("", 1, String::new(), None);
+    assert_eq!(list.needs.iter().map(|n| (n.name.as_str(), n.version.as_str(), n.rack.as_str())).collect::<Vec<_>>(), [("buzztail", "2.0.9+zstd.1.5.5"), ("hexbite", "0.1.0-preview.23"), ("uses", "1.0.0")].map(|(n, v)| (n, v, rack_schema::FIRST_RACK)));
+    let cat = f.taken(&f.client(), &envelope).unwrap();
+    for (name, version) in [("hexbite", "0.1.0-preview.23"), ("buzztail", "2.0.9+zstd.1.5.5"), ("buzztail", "2.0.9"), ("uses", "1.0.0")] {
+        cat.use_can(name, version, Use::Fresh).unwrap_or_else(|e| panic!("{name}@{version}: {e}"));
+    }
+    let listed = cat.parsed.cans.iter().find(|p| p.name == "buzztail").unwrap();
+    let downloaded = rack_transport::fetch_bytes(&f.cancel, &f.server.policies().1, &listed.archive.url, listed.archive.size_bytes as u64).unwrap();
+    assert_eq!(rack_project::sha256(&downloaded), listed.archive.sha256);
+}
+
+// Whoever asks for a version could not say which of two is meant that differ after the plus sign alone, as crates.io has it too, and a file system
+// may take two that differ in case for one.
+#[test]
+fn test_a_version_takes_the_place_of_those_like_it() {
+    let mut f = Fixture::new();
+    let s = f.submit_tree("hexbite", "1.0.0-rc.1+a", &[], "alice");
+    f.publish(&s);
+    for version in ["1.0.0-rc.1+b", "1.0.0-rc.1", "1.0.0-RC.1"] {
+        let s = f.submit_tree("hexbite", version, &[], "alice");
+        let e = f.state.ledger.plan(&f.index()).unwrap_err();
+        assert!(rule_of(&e) == RULE_INDEX && e.to_string().contains("hexbite@"), "{version}: {e}");
+        want_rule(f.review(&s, ""), RULE_DUPLICATE);
+        f.edit_entry("hexbite", &format!("version = \"{version}\""), &format!("version = \"9.0.{}\"", version.len()));
+    }
 }
 
 // A program is reviewed, built, published and signed as a library is, and the catalog that lists it has no field that a

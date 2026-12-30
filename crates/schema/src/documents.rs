@@ -8,9 +8,10 @@ use crate::encode::{m, nullable, string_map, strings};
 use crate::entry::check_source_folder;
 use crate::fields::*;
 use crate::licence::FIRST_LICENCES;
-use crate::json::{MAX_SAFE_INTEGER, Mode, Value, parse};
+use crate::json::{MAX_SAFE_INTEGER, Member, Mode, Value, parse};
 use crate::publish::check_repo;
 use crate::time::{Time, format_time};
+use crate::version::slot;
 use crate::Error;
 use crate::workspace::{MAX_MEMBERS, check_folder};
 
@@ -219,14 +220,22 @@ pub struct CanRecord {
 impl CanRecord {
     /// Reads a record, whose licence `check_license` takes.
     pub(crate) fn read(v: &Value, path: &str, check_license: Check) -> Result<CanRecord, Error> {
+        CanRecord::read_with(v, path, check_license, &[])
+    }
+
+    /// Reads a record that has these fields too, which the caller has read.
+    pub(crate) fn read_with(v: &Value, path: &str, check_license: Check, more: &[&str]) -> Result<CanRecord, Error> {
         let mut o = as_object(v, path)?;
+        for name in more {
+            o.field(name)?;
+        }
         let name = o.string("name", &check_can_name)?;
-        let version = o.string("version", &check_version)?;
+        let version = o.string("version", &check_can_version)?;
         let owner = o.string("owner", &check_login)?;
         let description = o.string("description", &bounded_text(1, 256))?;
         let homepage = o.string("homepage", &check_https_url)?;
         let license = o.string("license", check_license)?;
-        let dependencies = o.string_map("dependencies", None, &check_can_name, &check_version)?;
+        let dependencies = o.string_map("dependencies", None, &check_can_name, &check_can_version)?;
         if dependencies.contains_key(&name) {
             return Err(field_error(&join(path, "dependencies"), "names the can itself"));
         }
@@ -304,6 +313,11 @@ impl CanRecord {
 
     /// The record as a JSON value.
     pub fn value(&self) -> Value {
+        self.value_with(vec![])
+    }
+
+    /// The same with these members too.
+    pub(crate) fn value_with(&self, more: Vec<Member>) -> Value {
         let mut members = vec![
             m("name", Value::str(&self.name)),
             m("version", Value::str(&self.version)),
@@ -326,6 +340,7 @@ impl CanRecord {
         if !self.reviewed {
             members.push(m("reviewed", Value::Bool(false)));
         }
+        members.extend(more);
         Value::obj(members)
     }
 }
@@ -391,8 +406,8 @@ pub(crate) fn decode_base64(s: &str, path: &str, max_bytes: usize) -> Result<Vec
 }
 
 /// Checks that a list gives an owner of every can that it has a release of, and of no other.
-pub(crate) fn check_owners(cans: &[CanRecord], owners: &BTreeMap<String, String>) -> Result<(), Error> {
-    let names: BTreeSet<&String> = cans.iter().map(|r| &r.name).collect();
+pub(crate) fn check_owners<'a>(cans: impl Iterator<Item = &'a String>, owners: &BTreeMap<String, String>) -> Result<(), Error> {
+    let names: BTreeSet<&String> = cans.collect();
     if let Some(name) = names.iter().find(|name| !owners.contains_key(**name)) {
         return Err(field_error(&join("owners", name), format!("is required: the catalog lists releases of {name}")));
     }
@@ -444,9 +459,8 @@ impl Payload {
         let mut cans = Vec::new();
         for (i, s) in can_values.iter().enumerate() {
             let r = CanRecord::read(s, &index(&cans_path, i), &one_of(FIRST_LICENCES))?;
-            let key = format!("{}@{}", r.name, r.version);
-            if !seen_release.insert(key.clone()) {
-                return Err(field_error(&index(&cans_path, i), format!("repeats release {key}")));
+            if !seen_release.insert((r.name.clone(), slot(&r.version))) {
+                return Err(field_error(&index(&cans_path, i), format!("repeats release {}@{}, or one that differs from it only after a + or in the case of letters", r.name, r.version)));
             }
             for id in &r.supported_toolchains {
                 if !seen_toolchain.contains(id) {
@@ -456,7 +470,7 @@ impl Payload {
             cans.push(r);
         }
         let owners = o.string_map("owners", Some(MAX_CAN_RELEASES), &check_can_name, &check_login)?;
-        check_owners(&cans, &owners)?;
+        check_owners(cans.iter().map(|r| &r.name), &owners)?;
         let previous_payload_sha256 = o.nullable_string("previousPayloadSha256", &check_digest)?;
         match (sequence, &previous_payload_sha256) {
             (1, Some(_)) => return Err(field_error("previousPayloadSha256", "must be null at sequence 1")),
@@ -501,9 +515,9 @@ impl LockedCan {
             let path = index(list_path, i);
             let mut po = as_object(v, &path)?;
             let name = po.string("name", &check_can_name)?;
-            let version = po.string("version", &check_version)?;
+            let version = po.string("version", &check_can_version)?;
             let archive_sha256 = po.string("archiveSha256", &check_digest)?;
-            let dependencies = po.string_map("dependencies", None, &check_can_name, &check_version)?;
+            let dependencies = po.string_map("dependencies", None, &check_can_name, &check_can_version)?;
             po.done()?;
             if let Some(prev) = out.last()
                 && prev.name >= name

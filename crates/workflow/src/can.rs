@@ -168,7 +168,7 @@ fn registry_staged(e: &Env, inst: &Installed, shared: Option<&Path>, req: &Check
     for r in req.releases.iter().map(|r| &r.record) {
         let can = LockedCan { name: r.name.clone(), version: r.version.clone(), archive_sha256: r.archive.sha256.clone(), dependencies: r.dependencies.clone() };
         match graph.iter_mut().find(|c| c.name == r.name) {
-            Some(c) if rack_registry::compare_versions(&c.version, &r.version).is_lt() => *c = can,
+            Some(c) if rack_schema::compare_versions(&c.version, &r.version).is_lt() => *c = can,
             Some(_) => {}
             None => graph.push(can),
         }

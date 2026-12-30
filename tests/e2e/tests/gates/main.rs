@@ -7,6 +7,7 @@
 //! - `embeds_the_fixture_root` runs anywhere, with `RACK_E2E_RACK`;
 //! - `consumer_over_https` and `rack_updates_itself_over_https` need the fixture origin's names on the loopback too, and its port 443;
 //! - `older_racks_read_the_catalog_alone` needs those names and that port, and older racks in `RACK_E2E_OLDER_RACKS`;
+//! - `a_can_of_a_later_rack_stops_nothing` needs those names, that port and `RACK_E2E_RACK`;
 //! - `older_racks_build_as_before` needs all that, and a supported host with the real toolchain;
 //! - `published_cans_take_another_toolchain` needs a second real toolchain too, in `RACK_E2E_ARCHIVE_BEFORE`;
 //! - `verify_keeps_the_proof_files` needs a host with 20 GiB of memory, and is skipped on a smaller one;
@@ -21,6 +22,7 @@ mod failures;
 mod measures;
 mod old_catalog;
 mod older_racks;
+mod pre_releases;
 mod programs;
 mod projects;
 mod proof_files;
@@ -44,7 +46,7 @@ fn main() {
             std::process::exit(rack_bazel::init(&args[2..]));
         }
     }
-    let tests: [Test; 28] = [
+    let tests: [Test; 30] = [
         ("embeds_the_fixture_root", consumer::embeds_the_fixture_root),
         ("consumer_over_https", consumer::consumer_over_https),
         ("rack_updates_itself_over_https", updates::rack_updates_itself_over_https),
@@ -57,6 +59,7 @@ fn main() {
         ("a_can_with_c_and_a_build_script_is_used", build_scripts::a_can_with_c_and_a_build_script_is_used),
         ("a_can_starts_programs_for_a_script_and_for_a_program", build_scripts::a_can_starts_programs_for_a_script_and_for_a_program),
         ("a_library_has_one_owner_who_tells_of_it", build_scripts::a_library_has_one_owner_who_tells_of_it),
+        ("a_pre_release_is_added_locked_and_built", pre_releases::a_pre_release_is_added_locked_and_built),
         ("proof_results_are_reused", proof_results::proof_results_are_reused),
         ("verify_keeps_the_proof_files", proof_files::verify_keeps_the_proof_files),
         ("several_builds_keep_the_proof_files", proof_files::several_builds_keep_the_proof_files),
@@ -67,6 +70,7 @@ fn main() {
         ("a_real_build_is_seen_told_and_cancelled", terminal::a_real_build_is_seen_told_and_cancelled),
         ("a_year_old_catalog_stops_nothing", old_catalog::a_year_old_catalog_stops_nothing),
         ("older_racks_read_the_catalog_alone", older_racks::older_racks_read_the_catalog_alone),
+        ("a_can_of_a_later_rack_stops_nothing", older_racks::a_can_of_a_later_rack_stops_nothing),
         ("older_racks_build_as_before", older_racks::older_racks_build_as_before),
         ("t07_publication", publication::t07_publication),
         ("a_program_is_published_and_installed", programs::a_program_is_published_and_installed),

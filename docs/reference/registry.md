@@ -10,8 +10,8 @@ How to search [the registry of Rattle crates](https://rattlerack.com/cans), how 
 
 | Command | `result` with `--json` |
 |---|---|
-| `rack search [QUERY]` | `{catalogSequence, cans: [{name, description, latest, supportedToolchains}], truncated}`: each can by its newest active release, whose name or description has [every word of QUERY](#how-a-search-reads-words); every can when QUERY is absent, by name; at most 100. A can with no active release is not listed. |
-| `rack info NAME [--version V]` | The release V, whatever its state, or without `--version` the newest active one: `{catalogSequence, name, version, kind, owner, publisher, description, homepage, license, licenseAsks, licenseUnknown, dependencies, supportedToolchains, proofReports: [{toolchain, sha256, url}], archive: {url, sha256, sizeBytes}, sourceRepo, sourceCommit, sourcePath, state, reason, publishedAt, versions: [{version, state, reason}], proofScope}`. `licenseAsks` are the licences of `license` that [ask something](#what-a-licence-asks), and `licenseUnknown` those that this rack does not know. `kind` is `lib` for a library and `bin` for a program. Only the source says which, so rack fetches it into its cache; it is null where that cannot be had. |
+| `rack search [QUERY]` | `{catalogSequence, cans: [{name, description, latest, supportedToolchains}], truncated}`: each can by its [newest](cli.md#versions) active release, whose name or description has [every word of QUERY](#how-a-search-reads-words); every can when QUERY is absent, by name; at most 100. A can with no active release is not listed. |
+| `rack info NAME [--version V]` | The release V, whatever its state, or without `--version` the newest active one: `{catalogSequence, name, version, kind, owner, publisher, description, homepage, license, licenseAsks, licenseUnknown, dependencies, supportedToolchains, proofReports: [{toolchain, sha256, url}], archive: {url, sha256, sizeBytes}, sourceRepo, sourceCommit, sourcePath, state, reason, publishedAt, versions: [{version, state, reason}], needLaterRack, proofScope}`. `needLaterRack` has the versions that [a newer rack is needed for](#a-can-that-an-older-rack-does-not-list). `licenseAsks` are the licences of `license` that [ask something](#what-a-licence-asks), and `licenseUnknown` those that this rack does not know. `kind` is `lib` for a library and `bin` for a program. Only the source says which, so rack fetches it into its cache; it is null where that cannot be had. |
 
 Both refresh the catalog first. With `--offline` they read the cached
 catalog, and say that later yanks and revocations are unknown. An unknown can or version, or a can with no
@@ -170,7 +170,7 @@ TOML 1.1, at most 256 KiB:
 
 | Field of a version | |
 |---|---|
-| `version` | `MAJOR.MINOR.PATCH` |
+| `version` | [the version](cli.md#versions), such as `1.2.0` or `0.1.0-preview.23` |
 | `repository` | `https://github.com/OWNER/REPO`, with no `.git` |
 | `folder` | the can's folder from the repository's root, or `.` for the root |
 | `commit` | the full commit, 40 hexadecimal digits, which must be on a branch or tag of that repository |
@@ -184,7 +184,7 @@ TOML 1.1, at most 256 KiB:
 A commit on no branch or tag is refused because GitHub serves the commits of a repository's forks, and of pull requests
 nobody merged, as the repository's own.
 
-A pull request may not list a version twice, take a published version away, give one another repository, folder, commit, digest or recipe, or
+A pull request may not list a version twice, nor [one that takes its place](cli.md#versions), take a published version away, give one another repository, folder, commit, digest or recipe, or
 take back a revocation. Each recipe is named by its version, and each version that names one has it there. A version withdrawn before it was published never is.
 
 ### New versions by a recipe
@@ -193,9 +193,10 @@ When a recipe packages a can's newest version, RattleRack brings a new one from 
 version, with every proof checked and its tests run, and opens a pull request with it and its recipe, which is the last
 one with the new version in it, and the last one's build script. Like any other, the pull request is read before it is merged. A version is new when all of this holds:
 
-- Its tag is `X.Y.Z` or `vX.Y.Z`, the newest such tag, and newer than every version listed, withdrawn ones too. A tag with a suffix such as
-  `-rc.1` does not count, nor one whose release on GitHub is marked as a pre-release.
-- The newest version listed is at the tag of its own number. Without that, the tags may be those of another library in the repository.
+- Its tag is the version, or `v` and the version, and is newer than every version listed, withdrawn ones too. The newest such release is brought. A tag
+  `X.Y.Z` whose release on GitHub is marked as a pre-release does not count.
+- A [pre-release](cli.md#versions) is brought only while the newest version listed is one too, and no newer release is tagged.
+- The newest version listed is at the tag of its own. Without that, the tags may be those of another library in the repository.
 - No open pull request brings it, whoever opened that, and none of RattleRack's own was closed unmerged: closing that refuses the version
   alone.
 
@@ -271,17 +272,29 @@ Where it selects another, each rack says so before it fetches anything.
 
 ### A can that an older rack does not list
 
-rack 0.409 and older know six licences: Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC and Zlib. A can under another one, or under an
-expression such as `MIT OR Apache-2.0`, stands in a list beside the catalog, and so does each can that needs such a can. An older rack never reads that list. It uses every
-other can as before, and of a can whose newest version it cannot use it takes the newest that it can. Of the others it says, with `RESOLUTION` (exit 5):
+Some cans are of a kind that a rack from before it does not know. They stand in a list beside the catalog, and so does each can that needs such a can. They are:
+
+- a can under another licence than Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC and Zlib, or under an expression such as `MIT OR Apache-2.0`;
+- a can whose version has more than three numbers of nine digits, such as `0.1.0-preview.23` or `2.0.9+zstd.1.5.5`.
+
+rack 0.409 and older never read that list. They use every other can as before, and of a can whose newest version they cannot use they take the newest that they can. Of the others they say:
 
 | Command | What rack 0.409 and older say |
 |---|---|
 | `rack info gnu` | `the catalog lists no can gnu` |
 | `rack add gnu@1.0.0` | `the catalog lists no release gnu@1.0.0` |
-| any that uses the lock, in a project that a newer rack locked | `rack.toml asks for gnu@1.0.0, which the catalog does not list` |
+| `rack add prism@0.1.0-preview.23` | `"prism@0.1.0-preview.23" is not NAME@MINIMUM, a can's name and a canonical version` |
+| any that uses the lock, in a project that a newer rack locked | `rack.toml asks for gnu@1.0.0, which the catalog does not list`; where a version has more than three numbers, that `rack.toml` is not valid |
 
-The can is there: [update rack](../how-to/install-rack.md#update-and-remove), and it is found. The lock stays as it is.
+A newer rack reads the list, and each record in it says which rack is the oldest that can use the can. Where yours is older, it uses every other can, and `info`, `add`, `install` and `lock` say of that one:
+
+```text
+error: tools 3.0.0 needs rack 0.500.0 or newer: update rack
+```
+
+`rack info NAME --json` has such versions of a can that has others too in `needLaterRack`: `[{version, rack}]`.
+
+In each case the can is there: [update rack](../how-to/install-rack.md#update-and-remove), and it is found. The lock stays as it is.
 
 ### A registry without that list
 

@@ -70,7 +70,7 @@ impl SeenCan {
             t.done()?;
         }
         can.pre_releases = strings(o, "preReleases", &tag_name)?;
-        can.pulls = strings(o, "pulls", &check_version)?;
+        can.pulls = strings(o, "pulls", &check_can_version)?;
         Ok(can)
     }
 }

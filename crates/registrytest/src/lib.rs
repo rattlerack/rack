@@ -47,6 +47,10 @@ pub fn digest(b: &[u8]) -> String {
     rack_transport::sha256_hex(b)
 }
 
+/// A record that a later registry may write, of which this rack knows no more than the first three fields, and a proof of it.
+pub const LATER_RECORD: &str = r#"{"name":"tools","version":"3.0.0","rack":"999.0.0","programs":["saw","drill"],"license":{"of":"a kind"},"owner":7}"#;
+pub const LATER_PROOF: &str = r#"{"name":"tools","version":"3.0.0","platform":"moon","seal":[1,2]}"#;
+
 /// A catalog payload under construction.
 #[derive(Clone, Debug)]
 pub struct Catalog {
@@ -55,7 +59,7 @@ pub struct Catalog {
     pub previous: Option<String>,
     pub toolchains: Vec<ToolchainRecord>,
     /// The can releases; each can's owner is its releases' owner. The list of cans beside the catalog has those under a
-    /// licence that older racks do not know, and those that ask for one of them; the catalog has the others.
+    /// licence that older racks do not know or with a version that they do not read, and those that ask for one of them; the catalog has the others.
     pub cans: Vec<rack_schema::CanRecord>,
     /// The files that the platform list beside it has, besides Linux's of each toolchain ([`linux_file`]) or in
     /// its place.
@@ -74,7 +78,7 @@ impl Catalog {
             let more: Vec<_> = self
                 .cans
                 .iter()
-                .filter(|r| !rack_schema::FIRST_LICENCES.contains(&r.license.as_str()) || r.dependencies.iter().any(|(n, v)| late.contains(&(n.as_str(), v.as_str()))))
+                .filter(|r| !rack_schema::FIRST_LICENCES.contains(&r.license.as_str()) || !r.dependencies.values().chain([&r.version]).all(|v| rack_schema::check_version_string(v).is_ok()) || r.dependencies.iter().any(|(n, v)| late.contains(&(n.as_str(), v.as_str()))))
                 .map(|r| (r.name.as_str(), r.version.as_str()))
                 .collect();
             if more.len() == late.len() {
@@ -93,10 +97,37 @@ impl Catalog {
             sequence: self.sequence,
             catalog_payload_sha256: digest(&self.payload()),
             owners: cans.iter().map(|r| (r.name.clone(), r.owner.clone())).collect(),
+            needs: cans.iter().map(|r| rack_schema::Need { name: r.name.clone(), version: r.version.clone(), rack: rack_schema::rack_for(r).into() }).collect(),
             cans,
             proofs: vec![],
             previous_payload_sha256: self.before_cans.clone(),
         }
+    }
+
+    /// The signed list of cans with these records too, each a JSON object and its can's owner, and these proofs: what a later registry
+    /// may write.
+    pub fn cans_envelope_with(&self, records: &[(&str, &str)], proofs: &[&str]) -> Vec<u8> {
+        let list = String::from_utf8(self.cans_payload()).expect("a list is text");
+        let (mut v, more) = (rack_schema::parse(list.as_bytes(), rack_schema::Mode::Strict, 1 << 24).expect("a list"), |s: &str| rack_schema::parse(s.as_bytes(), rack_schema::Mode::Strict, 1 << 16).expect("a record"));
+        let rack_schema::Value::Object(members) = &mut v else { panic!("a list is an object") };
+        for m in members {
+            match (m.name.as_str(), &mut m.value) {
+                ("cans", rack_schema::Value::Array(all)) => all.extend(records.iter().map(|(r, _)| more(r))),
+                ("proofs", rack_schema::Value::Array(all)) => all.extend(proofs.iter().map(|p| more(p))),
+                ("owners", rack_schema::Value::Object(owners)) => {
+                    for (r, owner) in records {
+                        let record = more(r);
+                        let rack_schema::Value::Object(fields) = &record else { panic!("a record is an object") };
+                        let rack_schema::Value::String(name) = &fields.iter().find(|f| f.name == "name").expect("a name").value else { panic!("a name is text") };
+                        if !owners.iter().any(|o| o.name == *name) {
+                            owners.push(rack_schema::m(name, rack_schema::Value::str(*owner)));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        sign(rack_schema::canonical(&v).expect("a list encodes"))
     }
 
     fn cans_payload(&self) -> Vec<u8> {

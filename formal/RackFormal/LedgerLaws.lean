@@ -186,10 +186,11 @@ report (`Rack.Catalog.preservationBreak`). -/
 def AppendOnly (f : Step) : Prop :=
   ∀ l e l', WellFormed l → f l e = .ok l' → WellFormed l' ∧ preservationBreak (snap l) (snap l') = none
 
-/-- A version that is catalogued is never published again. -/
+/-- A version that is catalogued is never published again, nor one that differs from it in build metadata
+or in the case of letters alone. -/
 @[lungo_spec "lungo.state"]
 def NoOverwrite (f : Step) : Prop :=
-  ∀ l name version immutable reviewed toolchain report submitter deps, (findRelease l name version).isSome →
+  ∀ l name version immutable reviewed toolchain report submitter deps, (∃ p ∈ l.cans, p.name = name ∧ slot p.version = slot version) →
     f l (.publish name version immutable reviewed toolchain report submitter deps) = .refused .duplicateVersion
 
 /-- Only a can's owner publishes it, and the first publisher of a can
@@ -293,7 +294,11 @@ theorem publish_ok {l l' : Ledger} {name version immutable : String} {reviewed :
   · cases h
   next hcap =>
   have e := ok_inj h; subst e
-  have hnone : findRelease l name version = none := by simpa using hdup
+  have hnone : findRelease l name version = none := by
+    apply List.find?_eq_none.mpr
+    intro p hp e
+    simp only [Bool.and_eq_true, beq_iff_eq] at e
+    exact hdup (List.any_eq_true.mpr ⟨p, hp, by simp [e.1, e.2]⟩)
   refine ⟨⟨hn, ?_, ?_, ?_⟩, ?_⟩
   · show ((l.cans ++ [newRelease name version immutable reviewed toolchain report]).map key).Nodup
     rw [List.map_append]
@@ -459,6 +464,8 @@ theorem apply_append_only : AppendOnly apply := by
 @[lungo_claim "lungo.law" subject apply spec NoOverwrite]
 theorem apply_no_overwrite : NoOverwrite apply := by
   intro l name version immutable reviewed toolchain report submitter deps h
+  obtain ⟨p, hp, e, k⟩ := h
+  have h : taken l name version = true := List.any_eq_true.mpr ⟨p, hp, by simp [e, k]⟩
   simp [apply, h]
 
 @[lungo_claim "lungo.law" subject apply spec OwnerPublishes]

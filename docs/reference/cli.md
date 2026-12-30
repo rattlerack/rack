@@ -223,7 +223,7 @@ missing. The commands that confine are `doctor` (its sandbox probe), `lock`, `up
 | `proofs export --out FILE` | Writes the proof results that the last build here used and made, of each member in a workspace, to the new FILE, and prints the file's SHA-256. It fails with `CACHE_MISS` (exit 3) when that build left no result, or one is no longer kept. In the second case the next `rack build` builds again, so that you can export after it. | `{sha256, toolchainArchiveSha256, records, bytes}` |
 | `proofs import FILE [--sha256 DIGEST]` | Takes the proof results in FILE, all or none. It refuses, with `INTEGRITY` (exit 4), a file whose SHA-256 is not DIGEST, one for a toolchain that is not installed, and one with a record whose digest or key does not match, which it names. It cannot tell whether a result is true: import only what you trust the maker of. Imported results save proof steps, but do not end the warning of [a can without published proofs](../explanation/trust-and-proofs.md#a-can-without-published-proofs): `rack verify` does. | as `proofs export` |
 | `proofs remove --imported \| --all` | Forgets the proof results that were imported, or all that are kept. | `{removedBytes, retainedBytes}` |
-| `install NAME[@VERSION]`, `install --path DIR` | Builds a program from its can, or that of the project in DIR from its lock, and puts [its command on `PATH`](#installed-programs). The newest version that is not withdrawn is taken, or VERSION. Where it is installed already, nothing is built, unless `--force`. `--verify` checks every proof here, takes no result, and keeps what it proved for later builds. The proofs of a can [that has no published ones](../explanation/trust-and-proofs.md#a-can-without-published-proofs) are left out as in `build`, with a warning. A program whose own `#![targets(…)]` does not name this platform is refused with `RESOLUTION` (exit 5). A failed build leaves what was installed. | `{name, version, toolchain, command, installed, replaced, proofsChecked, notProved, provedHere, proofResults, onPath}`, with `proofsChecked`, `notProved` and `proofResults` as `build` has them: `installed` is false where nothing was built, and `replaced` is the version that was there before, or null |
+| `install NAME[@VERSION]`, `install --path DIR` | Builds a program from its can, or that of the project in DIR from its lock, and puts [its command on `PATH`](#installed-programs). The newest version that is not withdrawn and no [pre-release](#versions) is taken, or VERSION. Where it is installed already, nothing is built, unless `--force`. `--verify` checks every proof here, takes no result, and keeps what it proved for later builds. The proofs of a can [that has no published ones](../explanation/trust-and-proofs.md#a-can-without-published-proofs) are left out as in `build`, with a warning. A program whose own `#![targets(…)]` does not name this platform is refused with `RESOLUTION` (exit 5). A failed build leaves what was installed. | `{name, version, toolchain, command, installed, replaced, proofsChecked, notProved, provedHere, proofResults, onPath}`, with `proofsChecked`, `notProved` and `proofResults` as `build` has them: `installed` is false where nothing was built, and `replaced` is the version that was there before, or null |
 | `install --list` | The installed programs, with what is newer or withdrawn by the catalog last fetched. Uses no network. | `{programs: [{name, version, toolchain, project, command, state, provedHere, notProved, newer, withdrawn: [{what, state, reason}]}], catalogSequence}`: `notProved` names the cans whose proofs were left out, each `NAME@VERSION`; `state` is `installed`, `damaged` when its files are not those that were built, or `no-command` when its command is gone or another's; `project` is the folder that `--path` named, or null |
 | `uninstall NAME` | Removes an installed program: its command and its files. | `{name, version, runs}`: `runs` is true when it still runs |
 | `can list [--recipe FILE]`, `can prepare --out DIR [--recipe FILE]` | See the [registry reference](registry.md#author-commands). | |
@@ -923,14 +923,14 @@ packets = "1.0.0"
 | `schema` | `1` |
 | `name` | a lowercase letter, then up to 47 of a–z, 0–9 and `_`, the last not `_`; not [a name already taken](#names-already-taken) |
 | `kind` | `"bin"` or `"lib"` |
-| `version` | the project's own version, `MAJOR.MINOR.PATCH` |
+| `version` | the project's own [version](#versions) |
 | `toolchain` | the toolchain's id |
 | `description`, `homepage`, `license` | one to 256 characters, an HTTPS URL, and an SPDX licence expression, such as `"MIT OR Apache-2.0"`: [the licences that a can may be under](registry.md#licences). Only publishing needs them. rack 0.409 and older refuse a `rack.toml` whose `license` is not Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC or Zlib |
 | `const-eval` | `true` when computing a constant or a static takes [another crate's code or layout](../how-to/everyday-work.md#use-another-crate-in-a-constant); may be left out when it is `false`. It needs rack 0.118 or newer: `rack --version` says which you have. |
 | `large` | `true` when [proving the crate takes more memory than there is](../how-to/troubleshoot.md#a-limit-that-stops-a-build): its theorem is then proved with 4 threads in place of 12, and no other theorem beside it, and in a workspace the crate has [a build of its own](#large-members). It changes nothing of what is proved; may be left out when it is `false`. It needs rack 0.337 or newer, and so does whoever uses [a published can with it](registry.md#a-can-with-a-key-that-an-older-rack-does-not-know) |
 | `links` | for a crate with a [build script](#build-scripts): [the C library that it alone brings](#one-crate-for-each-c-library), such as `"z"` for libz, of letters, digits, `_` and `-`; may be left out |
 | `host` | for a program alone: [what it needs of the computer](#what-a-program-needs-of-the-computer); may be left out |
-| `dependencies` | each direct dependency's minimum version, by name, in any number; may be left out |
+| `dependencies` | each direct dependency's minimum [version](#versions), by name, in any number; may be left out |
 | `build-dependencies` | the same for the cans that [the build script](#build-scripts) uses. One of them may be in either of the other tables too |
 | `test-dependencies` | the same for the cans that [only the tests need](#cans-for-the-tests-alone); a can is here or in `dependencies`, not in both. It needs rack 0.320 or newer |
 
@@ -938,6 +938,28 @@ rack refuses any other key, a key given twice and a value of the wrong type, nam
 `rack add`, `remove`, `update` and `toolchain use` change only the entry they are about: the layout and the
 comments stay as you wrote them. The lock names the manifest by its content, so spacing, key order and
 comments never make it stale, and neither does the project's own `version`; any other changed value does.
+
+### Versions
+
+A version is `MAJOR.MINOR.PATCH`, three numbers without leading zeros, as Cargo and crates.io have it ([Semantic Versioning 2.0.0](https://semver.org/)). Two things may follow:
+
+| | Example | |
+|---|---|---|
+| a pre-release | `0.1.0-preview.23`, `1.0.0-rc.1` | parts of letters, digits and hyphens, with dots between them, after `-`. It comes before its release |
+| build metadata | `2.0.9+zstd.1.5.5` | the same, after `+`. It is part of the version, and has no part in the order nor in what a dependency takes |
+
+Pre-releases are ordered by their parts, the first that differs deciding: numbers as numbers, words by their characters, numbers before words, and fewer parts before more. So
+`0.1.0-preview.9` comes before `0.1.0-preview.23`, and that before `0.1.0`.
+
+A dependency's minimum takes a later version of the same major number. It takes a pre-release only when it names one of the same three numbers: `0.1.0-preview.9` takes `0.1.0-preview.23` and
+`0.1.0`, and `0.1.0` takes no pre-release. Where one crate asks for `1.1.0-rc.1` and another for `1.0.0` of the same can, no version suits both, and `rack lock` names the two and stops with `RESOLUTION` (exit 5).
+
+Where no version is given, the newest is the greatest that is no pre-release, or where a can has pre-releases alone, the greatest of those. `rack install NAME` takes no pre-release: name its version.
+
+No two versions of a can differ only in what follows the `+`, or only in upper and lower case: the second is refused. Each number may have up to 64 bits. A version has at most 86 bytes, because files that are
+published for it have it in their names. The id of a toolchain is three numbers alone.
+
+rack 0.409 and older take three numbers alone, of nine digits at most, [and do not find a can with another version](registry.md#a-can-that-an-older-rack-does-not-list).
 
 ### What a program needs of the computer
 

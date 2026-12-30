@@ -750,3 +750,17 @@ fn a_recipe_over_a_can_with_c_names_it_in_the_versions_table() {
     assert_eq!(String::from_utf8(packed).unwrap(), String::from_utf8(written).unwrap());
     assert!(s.f.said().contains("the version's table names crc, below app, for calling C"), "{}", s.f.said());
 }
+
+// Cargo gives a script the numbers of a version and what makes it a pre-release, each apart.
+#[test]
+fn a_script_is_told_what_makes_its_version_a_pre_release() {
+    let s = Scripted::new("env | sort > \"$OUT_DIR/env.txt\"");
+    let manifest = fs::read_to_string(s.dir.join("rack.toml")).unwrap();
+    let version = rack_project::read_manifest(&s.dir).unwrap().version;
+    fs::write(s.dir.join("rack.toml"), manifest.replace(&format!("version = \"{version}\""), "version = \"3.2.1-rc.4+a.5\"")).unwrap();
+    assert_eq!(s.build(), 1);
+    let env = s.read(".rack/ran/out/env.txt").unwrap();
+    for line in ["CARGO_PKG_VERSION=3.2.1-rc.4+a.5", "CARGO_PKG_VERSION_MAJOR=3", "CARGO_PKG_VERSION_MINOR=2", "CARGO_PKG_VERSION_PATCH=1", "CARGO_PKG_VERSION_PRE=rc.4"] {
+        assert!(env.lines().any(|l| l == line), "no {line} in\n{env}");
+    }
+}

@@ -5,26 +5,21 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use lungo::Nat;
 use rack_model::dependencies as formal;
-use rack_model::project::{Request as ModelRequest, Version};
+use rack_model::project::Request as ModelRequest;
 use rack_project::Label;
 use rack_registry::{RootMember, Roots, walk};
 use rack_schema::{Archive, CanRecord, LockedCan, Manifest, ReadFrom, Status, Time};
 
 mod go_rand;
+mod versions;
 use go_rand::Pcg;
+use versions::model_of;
 
 type Cans = BTreeMap<String, String>;
 
-fn model_version(s: &str) -> Version {
-    let mut parts = s.split('.').map(|p| Nat::from(p.parse::<u64>().unwrap()));
-    let mut part = || parts.next().unwrap();
-    Version { major: part(), minor: part(), patch: part() }
-}
-
 fn model_request(name: &str, version: &str) -> ModelRequest {
-    ModelRequest { name: name.into(), version: model_version(version) }
+    ModelRequest { name: name.into(), version: model_of(version) }
 }
 
 fn model_requests(cans: &Cans) -> lungo::List<ModelRequest> {
@@ -32,7 +27,7 @@ fn model_requests(cans: &Cans) -> lungo::List<ModelRequest> {
 }
 
 fn model_crate(m: &Manifest) -> formal::Crate {
-    formal::Crate { name: m.name.clone(), version: model_version(&m.version), dependencies: model_requests(&m.dependencies), build_dependencies: model_requests(&m.build_dependencies), test_dependencies: model_requests(&m.test_dependencies) }
+    formal::Crate { name: m.name.clone(), version: model_of(&m.version), dependencies: model_requests(&m.dependencies), build_dependencies: model_requests(&m.build_dependencies), test_dependencies: model_requests(&m.test_dependencies) }
 }
 
 /// The signed record of a release of the crate, which rack makes of what it asks for in the registry.

@@ -201,3 +201,16 @@ fn check_graph_locks_the_cans_of_a_workspace() {
     let e = check_graph(&g, &d, &roots, &any_upstream).unwrap_err().to_string();
     assert!(e.contains("in a cycle: app → right@1.0.0 → base → right@1.0.0"), "{e}");
 }
+
+// Bazel's graph names a version without its build metadata, and the lock has the release's own.
+#[test]
+fn check_graph_locks_a_version_with_build_metadata() {
+    let lib = |name: &str, version: &str, needs: &[(&str, &str)]| rack_registrytest::Library::new(name, version, needs, String::new(), &[TOOLCHAIN_ID]);
+    let c = crate::registry_test::fixture_catalog(&[lib("wire", "2.0.9+zstd.1.5.5", &[]), lib("uses", "0.1.0-preview.23", &[("wire", "2.0.9")])]);
+    let direct = Roots::Project(deps(&[("uses", "0.1.0-preview.23")]));
+    let d = discover(both(&c), TOOLCHAIN_ID, &direct, Mode::ForNewLock).unwrap();
+    let g = |wire: &str| graph_of(&[(ROOT_KEY, &["can.uses@0.1.0-preview.23"]), ("can.uses@0.1.0-preview.23", &[&format!("can.wire@{wire}")]), (&format!("can.wire@{wire}"), &[])]);
+    let locked = check_graph(&g("2.0.9"), &d, &direct, &any_upstream).unwrap();
+    assert_eq!(locked.iter().map(|c| key(&c.name, &c.version)).collect::<Vec<_>>(), ["uses@0.1.0-preview.23", "wire@2.0.9+zstd.1.5.5"]);
+    assert!(check_graph(&g("2.0.8"), &d, &direct, &any_upstream).unwrap_err().to_string().contains("the largest version requested is 2.0.9+zstd.1.5.5"));
+}

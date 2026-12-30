@@ -7,6 +7,7 @@ use crate::gourl;
 use crate::json::{Member, Value};
 use crate::names::{NAME_RULE, is_name, reserved};
 use crate::time::{Time, parse_time};
+use crate::version::{MAX_VERSION_BYTES, Version};
 use crate::Error;
 
 /// What is wrong with a field that its document does not have.
@@ -260,6 +261,14 @@ pub(crate) fn check_version(s: &str, path: &str) -> Result<(), Error> {
     matching(is_version(s), s, path, "a canonical MAJOR.MINOR.PATCH version")
 }
 
+/// Checks the version of a can, or the one that is asked for of it.
+pub(crate) fn check_can_version(s: &str, path: &str) -> Result<(), Error> {
+    if s.len() > MAX_VERSION_BYTES {
+        return Err(field_error(path, format!("has {} bytes, more than {MAX_VERSION_BYTES}: files that are published for a version have it in their names, and no file system takes a name of more than 255 bytes", s.len())));
+    }
+    Version::parse(s).map(|_| ()).map_err(|why| field_error(path, format!("{s:?} is not a version: {why}")))
+}
+
 pub(crate) fn check_digest(s: &str, path: &str) -> Result<(), Error> {
     matching(lower_hex_of(s, 64), s, path, "a SHA-256 digest of 64 lowercase hex characters")
 }
@@ -396,10 +405,12 @@ pub fn parse_release_url(s: &str) -> Result<gourl::Url, String> {
     let [.., product, channel, version, file] = parts[..] else {
         return Err(format!("URL {s:?} is not of the form https://REGISTRY/PRODUCT/CHANNEL/VERSION/FILE"));
     };
-    if !parts[..parts.len() - 1].iter().all(plain) || !is_file_name(file) {
-        return Err(format!("URL {s:?} has a path segment that is empty, a dot segment, or not plain letters, digits, '.', '_' and '-'"));
+    let (version, file) = (in_address(version), in_address(file));
+    let at = parts.len() - 2;
+    if !parts[..at].iter().all(plain) || !is_path_segment(&version.replace('+', "")) || !is_file_name(&file) {
+        return Err(format!("URL {s:?} has a path segment that is empty, a dot segment, or not plain letters, digits, '.', '_' and '-', nor %2B for a plus sign"));
     }
-    if !is_product(product) || !CHANNELS.contains(&channel) || !is_version(version) {
+    if !is_product(product) || !CHANNELS.contains(&channel) || Version::parse(&version).is_err() {
         return Err(format!("URL {s:?} is not of the form https://REGISTRY/PRODUCT/CHANNEL/VERSION/FILE"));
     }
     Ok(u)
@@ -411,10 +422,21 @@ fn is_product(s: &str) -> bool {
     (1..=64).contains(&b.len()) && b[0].is_ascii_lowercase() && b.iter().all(|&c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'_' | b'-'))
 }
 
-/// `[A-Za-z0-9][A-Za-z0-9._-]{0,254}`, the name of a published file, which holds a digest.
+/// What a part of a published file's address says. A plus sign, which a version may have, is written %2B there, since some servers take
+/// one that stands for itself for a space. So `+` is no plain part.
+fn in_address(part: &str) -> String {
+    if part.contains('+') { String::new() } else { part.replace("%2B", "+") }
+}
+
+/// A version or a file's name as a part of the address of what is published.
+pub fn address_part(s: &str) -> String {
+    s.replace('+', "%2B")
+}
+
+/// `[A-Za-z0-9][A-Za-z0-9._+-]{0,254}`, the name of a published file, which holds a digest.
 fn is_file_name(s: &str) -> bool {
     let b = s.as_bytes();
-    (1..=255).contains(&b.len()) && b[0].is_ascii_alphanumeric() && b.iter().all(|&c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
+    (1..=255).contains(&b.len()) && b[0].is_ascii_alphanumeric() && b.iter().all(|&c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-' | b'+'))
 }
 
 pub(crate) fn check_release_url(s: &str, path: &str) -> Result<(), Error> {

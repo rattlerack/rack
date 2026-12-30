@@ -113,7 +113,7 @@ fn beside(s: &Store, envelope: &[u8]) -> Served {
     let before = |path: &dyn Fn(i64) -> PathBuf| (1..p.sequence).rev().find_map(|n| fs::read(path(n)).ok()).map(|l| payload_hash(&Envelope::parse(&l).unwrap().payload));
     let catalog = payload_hash(&env.payload);
     let platforms = Platforms { registry_id: p.registry_id.clone(), sequence: p.sequence, catalog_payload_sha256: catalog.clone(), files: vec![], proofs: vec![], previous_payload_sha256: before(&|n| s.platforms_path(n)) };
-    let cans = Cans { registry_id: p.registry_id.clone(), sequence: p.sequence, catalog_payload_sha256: catalog, cans: vec![], owners: Default::default(), proofs: vec![], previous_payload_sha256: before(&|n| s.cans_path(n)) };
+    let cans = Cans { registry_id: p.registry_id.clone(), sequence: p.sequence, catalog_payload_sha256: catalog, cans: vec![], needs: vec![], owners: Default::default(), proofs: vec![], previous_payload_sha256: before(&|n| s.cans_path(n)) };
     Served { platforms: signed_list(&platforms), cans: signed_cans(&cans) }
 }
 

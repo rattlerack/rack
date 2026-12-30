@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use rack_failure::{Code, Error, Result};
 use rack_schema::LockedCan;
 use rack_schema::names::{can_of_module, module_name};
+use rack_schema::version::bare;
 use serde_json::Value;
 
 use crate::discover::{Discovery, ROOT_REQUESTER, Roots};
@@ -251,10 +252,11 @@ pub fn check_graph(g: &Graph, d: &Discovery, roots: &Roots, upstream: Upstream) 
     for (name, version) in selected.iter().filter(|(name, _)| roots.member(name).is_none()) {
         let k = key(name, version);
         let want_version = wanted.get(name).map(String::as_str).unwrap_or("");
-        if want_version != version {
+        // Bazel says a version without its build metadata.
+        if bare(want_version) != version {
             return Err(bad(format!("it selects {k}, but the largest version requested is {want_version}")));
         }
-        let Some(r) = d.releases.get(&k) else {
+        let Some(r) = d.releases.get(&key(name, want_version)) else {
             return Err(bad(format!("it selects {k}, which no request reached")));
         };
         let want = edges_of(&k, &r.dependencies)?;
@@ -262,7 +264,7 @@ pub fn check_graph(g: &Graph, d: &Discovery, roots: &Roots, upstream: Upstream) 
         if got != want {
             return Err(bad(format!("{k} depends on {}, but its signed record says {}", list(&got), list(&want))));
         }
-        locked.push(LockedCan { name: name.clone(), version: version.clone(), archive_sha256: r.archive.sha256.clone(), dependencies: r.dependencies.clone() });
+        locked.push(LockedCan { name: name.clone(), version: r.version.clone(), archive_sha256: r.archive.sha256.clone(), dependencies: r.dependencies.clone() });
     }
     if locked.len() > rack_schema::MAX_LOCKED_CANS {
         return Err(Error::new(Code::Resolution, format!("the graph has {} cans, more than {}", locked.len(), rack_schema::MAX_LOCKED_CANS)));

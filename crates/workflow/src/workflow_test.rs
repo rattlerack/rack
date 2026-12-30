@@ -270,6 +270,26 @@ fn test_add_names_the_licences_that_it_brings() {
     assert_eq!(of(add(&e, &dir, &["too@1.0.0".into()], Table::Crate).unwrap()), ["too Apache-2.0"]);
 }
 
+// A pre-release, and a version with build metadata, are added by what names them; what is no version is refused with what is wrong.
+#[test]
+fn test_add_takes_the_versions_that_cargo_has() {
+    let f = Fixture::new();
+    let mut next = f.catalog.next();
+    let base = fixtures("0.1.0", "0.9.0").into_iter().find(|l| l.name == "base" && l.version == "1.0.0").unwrap();
+    let lib = |name: &str, version: &str| rack_registrytest::Library { name: name.into(), version: version.into(), ..base.clone() };
+    next.cans.extend(rack_registrytest::publish(Some(&f.origin), &[lib("prism", "0.1.0-preview.23"), lib("zlib", "1.1.23+zlib.1.3.1")], next.issued).unwrap());
+    next.serve(&f.origin);
+    let e = f.env();
+    let dir = f.project("app", "bin");
+    let r = add(&e, &dir, &["prism@0.1.0-preview.23".into(), "zlib@1.1.23".into()], Table::Crate).unwrap();
+    assert_eq!(r.brought.iter().map(|b| (b.name.as_str(), b.version.as_str())).collect::<Vec<_>>(), [("prism", "0.1.0-preview.23"), ("zlib", "1.1.23+zlib.1.3.1")]);
+    let m = rack_project::read_manifest(&dir).unwrap();
+    assert_eq!((m.dependencies["prism"].as_str(), m.dependencies["zlib"].as_str()), ("0.1.0-preview.23", "1.1.23"));
+    want_code("one that is not there", add(&e, &dir, &["prism@0.1.0-preview.24".into()], Table::Crate), Code::Resolution, "no release prism@0.1.0-preview.24");
+    want_code("its release, which is not there yet", add(&e, &dir, &["prism@0.1.0".into()], Table::Crate), Code::Resolution, "no release prism@0.1.0");
+    want_code("no version", add(&e, &dir, &["prism@0.1.0-preview.023".into()], Table::Crate), Code::InvalidArgument, "its pre-release number, 023, begins with a zero");
+}
+
 // add --test puts a can in the table of the tests, remove and update find it in either, and a can is in one of the two.
 #[test]
 fn test_add_for_the_tests() {

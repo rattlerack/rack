@@ -6,11 +6,13 @@ use std::collections::BTreeMap;
 
 use lungo::{List, Nat};
 use rack_model::{cans as formal, catalog, dependencies, platforms, project};
-use rack_schema::{Archive, CanRecord, Expr, Status as RecordStatus, Time};
+use rack_schema::{Archive, CanRecord, Expr, Need, Status as RecordStatus, Time};
 use rack_trust::{CanFact, CansCandidate, CansListing, CansReason, FileFact, ProofFact, Reason, Snapshot, Status, ToolchainFact, decide_cans, split};
 
 mod go_rand;
+mod versions;
 use go_rand::Pcg;
+use versions::model_of;
 #[allow(dead_code)] // the table and files of the module are other tests'
 mod licence;
 use licence::model_expr;
@@ -45,15 +47,14 @@ fn record(name: &str, version: &str, license: &str, dependencies: BTreeMap<Strin
 }
 
 fn model_release(r: &CanRecord) -> formal::Release {
-    let version = |v: &str| {
-        let mut parts = v.split('.').map(|p| Nat::from(p.parse::<u64>().unwrap()));
-        let mut part = || parts.next().unwrap();
-        project::Version { major: part(), minor: part(), patch: part() }
-    };
-    let dependencies = r.dependencies.iter().map(|(n, v)| project::Request { name: n.clone(), version: version(v) }).collect();
+    // Three numbers of nine digits at the most, by which a rack from before the list reads a version.
+    let plain = |v: &String| v.split('.').count() == 3 && v.split('.').all(|p| p.len() <= 9 && p.bytes().all(|b| b.is_ascii_digit()));
+    let dependencies = r.dependencies.iter().map(|(n, v)| project::Request { name: n.clone(), version: model_of(v) }).collect();
     formal::Release {
-        crate_: dependencies::Crate { name: r.name.clone(), version: version(&r.version), dependencies, test_dependencies: List(vec![]) },
+        crate_: dependencies::Crate { name: r.name.clone(), version: model_of(&r.version), dependencies, build_dependencies: List(vec![]), test_dependencies: List(vec![]) },
         licence: model_expr(&Expr::parse(&r.license).unwrap()),
+        needs: model_of(rack_schema::rack_for(r)),
+        readable: r.dependencies.values().chain([&r.version]).all(plain),
     }
 }
 
@@ -66,15 +67,16 @@ fn split_agrees_with_model() {
         for _ in 0..r.int_n(9) {
             let license = r.pick(&["MIT", "MIT", "MIT", "Apache-2.0", "GPL-3.0-only", "MIT OR Apache-2.0", "MIT WITH X", "0BSD"]);
             let deps = (0..r.int_n(3)).map(|_| if all.is_empty() || r.int_n(12) == 0 { (r.pick(&NAMES).to_string(), "9.0.0".to_string()) } else { let d = &all[r.int_n(all.len())]; (d.name.clone(), d.version.clone()) }).collect();
-            let (name, version) = (r.pick(&NAMES), format!("1.{}.0", all.len()));
+            let (name, version) = (r.pick(&NAMES), format!("1.{}.0{}", all.len(), r.pick(&["", "", "", "", "-rc.1", "+a", "-20231215120000"])));
             all.push(record(name, &version, license, deps));
         }
         let got = split(&all);
         let want = formal::split(all.iter().map(model_release).collect());
         let model = |l: &[CanRecord]| l.iter().map(model_release).collect::<List<_>>();
-        assert_eq!((model(&got.catalog), model(&got.beside)), (want.catalog, want.beside), "case {i}: {all:?}");
+        let beside: List<_> = got.beside.iter().map(|(r, rack)| (model_release(r), model_of(rack))).collect();
+        assert_eq!((model(&got.catalog), beside), (want.catalog, want.beside), "case {i}: {all:?}");
         catalog += got.catalog.len();
-        beside_for_dependency += got.beside.iter().filter(|r| r.license == "MIT").count();
+        beside_for_dependency += got.beside.iter().filter(|(r, _)| r.license == "MIT").count();
     }
     assert!(catalog > 1000 && beside_for_dependency > 1000, "{catalog} in the catalog, {beside_for_dependency} beside it for a dependency");
 }
@@ -95,6 +97,10 @@ fn owners(o: &BTreeMap<String, String>) -> List<(String, String)> {
     o.iter().map(|(n, l)| (n.clone(), l.clone())).collect()
 }
 
+fn need(n: &Need) -> formal::Need {
+    formal::Need { name: n.name.clone(), version: n.version.clone(), rack: model_of(&n.rack) }
+}
+
 fn listing(l: &CansListing) -> formal::Listing {
     let proof = |p: &ProofFact| platforms::Proof { name: p.name.clone(), version: p.version.clone(), toolchain: p.toolchain.clone(), platform: p.platform.clone(), report: p.report.clone() };
     formal::Listing {
@@ -103,6 +109,7 @@ fn listing(l: &CansListing) -> formal::Listing {
         previous_hash: l.previous_hash.clone(),
         catalog_hash: l.catalog_hash.clone(),
         cans: l.cans.iter().map(can).collect(),
+        needs: l.needs.iter().map(need).collect(),
         owners: owners(&l.owners),
         proofs: l.proofs.iter().map(proof).collect(),
     }
@@ -129,6 +136,7 @@ fn reason(r: &formal::Reason) -> CansReason {
             catalog::Reason::SupportWithdrawn => Reason::SupportWithdrawn,
             other => panic!("the model breaks a can by {other:?}"),
         }),
+        formal::Reason::NeedChanged => CansReason::NeedChanged,
         formal::Reason::ProofWithdrawn => CansReason::ProofWithdrawn,
     }
 }
@@ -162,8 +170,13 @@ impl Gen {
         if self.0.int_n(4) == 0 {
             owners.insert("listed".into(), if self.mostly(3) { "bob" } else { "mallory" }.into());
         }
+        // Every record's, and now and then one of a release that needs a later rack.
+        let mut needs: Vec<Need> = cans.iter().map(|c| Need { name: c.name.clone(), version: c.version.clone(), rack: "1.0.0".into() }).collect();
+        if self.0.int_n(3) == 0 {
+            needs.push(Need { name: if self.mostly(8) { "later" } else { "listed" }.into(), version: "1.0.0".into(), rack: "9.0.0".into() });
+        }
         let proofs = (0..self.0.int_n(3)).map(|_| self.proof(&cans)).collect();
-        CansListing { sequence, payload_hash: format!("l{sequence}"), previous_hash: None, catalog_hash: format!("c{sequence}"), cans, owners, proofs }
+        CansListing { sequence, payload_hash: format!("l{sequence}"), previous_hash: None, catalog_hash: format!("c{sequence}"), cans, needs, owners, proofs }
     }
 
     /// A list after `t`, with one thing or another of it changed.
@@ -183,6 +196,10 @@ impl Gen {
                 2 => l.cans[i].supported.clear(),
                 _ => l.cans[i].state = Status::Active,
             }
+        }
+        if !l.needs.is_empty() && !self.mostly(8) {
+            let i = self.0.int_n(l.needs.len());
+            if self.mostly(2) { drop(l.needs.remove(i)) } else { l.needs[i].rack = "8.0.0".into() }
         }
         if !l.proofs.is_empty() && !self.mostly(6) {
             l.proofs.remove(0);
@@ -227,6 +244,44 @@ fn decide_agrees_with_model() {
             Some(r) => *reasons.entry(format!("{r:?}")).or_insert(0) += 1,
         }
     }
-    // Thirteen reasons, and a can broken in each of four ways.
-    assert!(taken > 0 && reasons.len() == 17, "taken {taken}; refused by reason {reasons:?}");
+    // Fourteen reasons, and a can broken in each of four ways.
+    assert!(taken > 0 && reasons.len() == 18, "taken {taken}; refused by reason {reasons:?}");
+}
+
+// What a rack reads of a list: the records whose rack is no later than its own, or nothing where one of those is not of its form.
+#[test]
+fn read_agrees_with_model() {
+    let mut r = Pcg::new(29, 3);
+    let racks = ["1.0.0", "1.9.0", "1.10.0", "2.0.0"];
+    let (mut whole, mut passed, mut refused) = (0, 0, 0);
+    for case in 0..5_000 {
+        let own = r.pick(&racks);
+        let (mut texts, mut entries) = (vec![], vec![]);
+        for i in 0..r.int_n(4) {
+            let (rack, good) = (r.pick(&racks), r.int_n(5) != 0);
+            let c = record(&format!("can{i}"), "1.0.0", "MIT", BTreeMap::new());
+            let mut fields = format!(r#""archive":{{"sha256":"{0}","sizeBytes":1,"url":"https://cans.example.test/can{i}/release/1.0.0/a.tar.gz"}},"dependencies":{{}},"description":"a","homepage":"https://example.test/x","license":"MIT","name":"can{i}","owner":"alice","proofReportSha256ByToolchain":{{"0.1.0":"{0}"}},"proofReportUrlByToolchain":{{"0.1.0":"https://cans.example.test/can{i}/release/1.0.0/b.json"}},"publishedAt":"2026-12-19T00:00:00Z","rack":"{rack}","reason":null,"sourceCommit":"{1}","sourcePath":".","sourceRepo":"https://github.com/alice/a","state":"active","supportedToolchains":["0.1.0"],"version":"1.0.0""#, "a".repeat(64), "b".repeat(40));
+            if !good {
+                fields.push_str(r#","zeal":1"#);
+            }
+            texts.push(format!("{{{fields}}}"));
+            let need = formal::Need { name: c.name.clone(), version: c.version.clone(), rack: model_of(rack) };
+            let known = catalog::CanRec { name: c.name.clone(), version: c.version.clone(), immutable: String::new(), reviewed: true, state: catalog::Status::Active, supported: List(vec![]), reports: List(vec![]) };
+            entries.push(formal::Entry { need, can: good.then_some(known) });
+        }
+        let owners: Vec<String> = (0..texts.len()).map(|i| format!(r#""can{i}":"alice""#)).collect();
+        let list = format!(r#"{{"cans":[{}],"catalogPayloadSha256":"{}","kind":"cans","owners":{{{}}},"previousPayloadSha256":null,"proofs":[],"registryId":"3f1c2a64-7b1e-4c0d-9a55-2f6b8e9d1c42","schema":1,"sequence":1}}"#, texts.join(","), "a".repeat(64), owners.join(","));
+        let got = rack_schema::Cans::read(list.as_bytes(), &rack_schema::Version::of(own));
+        let want = formal::read(model_of(own), entries.into_iter().collect());
+        let names = |l: List<catalog::CanRec>| l.0.into_iter().map(|c| c.name).collect::<Vec<_>>();
+        match (&got, want.map(names)) {
+            (Ok(l), Some(want)) => {
+                assert_eq!(l.cans.iter().map(|c| c.name.clone()).collect::<Vec<_>>(), want, "case {case}: rack {own} of {list}");
+                if l.later().next().is_some() { passed += 1 } else { whole += 1 }
+            }
+            (Err(_), None) => refused += 1,
+            (got, want) => panic!("case {case}: rack {own} of {list}: {got:?}, and the model {want:?}"),
+        }
+    }
+    assert!(whole > 300 && passed > 300 && refused > 300, "{whole} {passed} {refused}");
 }

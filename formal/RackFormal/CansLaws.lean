@@ -13,12 +13,13 @@ import RackFormal.Cans
 import RackFormal.CatalogLaws
 import RackFormal.DependenciesLaws
 import RackFormal.LicencesLaws
+import RackFormal.ProjectLaws
 
 namespace Rack.Cans
 
 open Rack.Catalog (Snapshot CanRec canBreak)
 open Rack.Dependencies (Crate Reached release forCans asks reads)
-open Rack.Project (Request)
+open Rack.Project (Request Version)
 
 /-! ## The place of a release -/
 
@@ -47,12 +48,12 @@ theorem has_append {a b : List Release} {q : Request} (h : Has a q) : Has (a ++ 
   | some c => simp
 
 theorem early_iff {cs : List Release} {r : Release} :
-    early cs r = true ↔ Licences.isFirst r.licence = true ∧ ∀ d ∈ Dependencies.always r.crate, Has cs d := by
+    early cs r = true ↔ (Licences.isFirst r.licence = true ∧ r.readable = true) ∧ ∀ d ∈ Dependencies.always r.crate, Has cs d := by
   simp [early, asks, Dependencies.withTests, Has, crates]
 
 /-- What holds of the catalog's part, however far the releases are placed. -/
 def Sound (p : Places) : Prop :=
-  ∀ r ∈ p.catalog, Licences.isFirst r.licence = true ∧ ∀ d ∈ Dependencies.always r.crate, Has p.catalog d
+  ∀ r ∈ p.catalog, (Licences.isFirst r.licence = true ∧ r.readable = true) ∧ ∀ d ∈ Dependencies.always r.crate, Has p.catalog d
 
 theorem place_sound {p : Places} {r : Release} (h : Sound p) : Sound (place p r) := by
   unfold place
@@ -83,10 +84,10 @@ theorem foldl_grows : ∀ (rs : List Release) (p : Places),
     unfold place
     split
     · exact ⟨r :: x, y, by simp, rfl⟩
-    · exact ⟨x, r :: y, rfl, by simp⟩
+    · exact ⟨x, _ :: y, rfl, by simp only [List.append_assoc, List.singleton_append]; rfl⟩
 
 theorem foldl_perm : ∀ (rs : List Release) (p : Places),
-    ((rs.foldl place p).catalog ++ (rs.foldl place p).beside).Perm (p.catalog ++ p.beside ++ rs)
+    ((rs.foldl place p).catalog ++ (rs.foldl place p).beside.map (·.1)).Perm (p.catalog ++ p.beside.map (·.1) ++ rs)
   | [], p => by simp
   | r :: rs, p => by
     refine (foldl_perm rs (place p r)).trans ?_
@@ -95,7 +96,7 @@ theorem foldl_perm : ∀ (rs : List Release) (p : Places),
     · simp only [List.append_assoc]
       refine List.Perm.append_left _ ?_
       simp only [List.singleton_append]
-      exact (List.perm_middle (a := r) (l₁ := p.beside) (l₂ := rs)).symm
+      exact (List.perm_middle (a := r) (l₁ := p.beside.map (·.1)) (l₂ := rs)).symm
     · simp
 
 /-! ## The laws of the place -/
@@ -106,7 +107,7 @@ abbrev Splitter := List Release → Places
 /-- Every release is in the catalog or beside it, and in one of the two alone. -/
 @[lungo_spec "lungo.property"]
 def EachHasOnePlace (f : Splitter) : Prop :=
-  ∀ rs, ((f rs).catalog ++ (f rs).beside).Perm rs
+  ∀ rs, ((f rs).catalog ++ (f rs).beside.map (·.1)).Perm rs
 
 /-- A release stays where it is, whatever is published after it: nothing leaves the catalog or the list, which
 every client would refuse, and what is new comes after what was there. -/
@@ -122,6 +123,12 @@ def OldRacksTakeTheFiles (f : Splitter) : Prop :=
   ∀ rs, ∀ r ∈ (f rs).catalog, Licences.isFirst r.licence = true ∧
     ∀ t files, Licences.fault t r.licence files = none → ∀ x ∈ files, x.name = Licences.licenseFile
 
+/-- A rack from before the list reads every version that the catalog names: one that it could not would make it
+refuse the whole catalog. -/
+@[lungo_spec "lungo.property"]
+def OldRacksReadTheVersions (f : Splitter) : Prop :=
+  ∀ rs, ∀ r ∈ (f rs).catalog, r.readable = true
+
 /-- A rack that reads the catalog alone finds every release that a resolution comes to, when the catalog has
 those that the project itself asks for. Whatever such a rack can pick, it can resolve. -/
 @[lungo_spec "lungo.property"]
@@ -136,14 +143,51 @@ def OldAndNewAgree (f : Splitter) : Prop :=
     ∀ q, (q ∈ reads (crates (f rs).catalog) own ↔ q ∈ reads (crates rs) own) ∧
       (q ∈ reads (crates rs) own → release (crates (f rs).catalog) q = release (crates rs) q)
 
-/-- No release is kept from older racks without need: one under a licence that they know, whose dependencies
+/-- No release is kept from older racks without need: one whose versions they read, under a licence that they know, whose dependencies
 the catalog has, is in the catalog. -/
 @[lungo_spec "lungo.property"]
 def NoneIsKeptBack (f : Splitter) : Prop :=
-  ∀ rs r, Licences.isFirst r.licence = true → (∀ d ∈ Dependencies.always r.crate, Has (f rs).catalog d) →
+  ∀ rs r, Licences.isFirst r.licence = true → r.readable = true → (∀ d ∈ Dependencies.always r.crate, Has (f rs).catalog d) →
     r ∈ (f (rs ++ [r])).catalog
 
-theorem split_perm (rs : List Release) : ((split rs).catalog ++ (split rs).beside).Perm rs := by
+/-- A release that comes into the list needs a rack no older than what it itself has needs, nor than any release of the
+list that it asks for: a rack that can use it can use those too. -/
+@[lungo_spec "lungo.property"]
+def NeedsWhatItUses (f : Splitter) : Prop :=
+  ∀ rs r, (f (rs ++ [r])).beside = (f rs).beside ∨
+    ∃ v, (f (rs ++ [r])).beside = (f rs).beside ++ [(r, v)] ∧ r.needs.le v = true ∧
+      ∀ d ∈ Dependencies.always r.crate, ∀ x, besideOf (f rs).beside d = some x → x.2.le v = true
+
+theorem needsOf_le {beside : List (Release × Version)} {v : Version} : ∀ {ds : List Request}, v.le (needsOf beside v ds) = true ∧
+    ∀ d ∈ ds, ∀ x, besideOf beside d = some x → x.2.le (needsOf beside v ds) = true
+  | [] => ⟨Version.le_refl _, fun d hd => by cases hd⟩
+  | d :: rest => by
+    obtain ⟨hv, hr⟩ := needsOf_le (beside := beside) (v := v) (ds := rest)
+    unfold needsOf
+    cases hb : besideOf beside d with
+    | none =>
+      refine ⟨hv, fun e he x hx => ?_⟩
+      rcases List.mem_cons.mp he with rfl | he
+      · rw [hb] at hx; cases hx
+      · exact hr e he x hx
+    | some y =>
+      refine ⟨Version.le_trans hv (Version.le_max_right _ _), fun e he x hx => ?_⟩
+      rcases List.mem_cons.mp he with rfl | he
+      · rw [hb] at hx; injection hx with hx; subst hx; exact Version.le_max_left _ _
+      · exact Version.le_trans (hr e he x hx) (Version.le_max_right _ _)
+
+@[lungo_claim "lungo.law" subject split spec NeedsWhatItUses]
+theorem split_needs_what_it_uses : NeedsWhatItUses split := by
+  intro rs r
+  have : split (rs ++ [r]) = place (split rs) r := by simp [split, List.foldl_append]
+  rw [this]
+  unfold place
+  split
+  · exact .inl rfl
+  · refine .inr ⟨_, rfl, needsOf_le.1, fun d hd => needsOf_le.2 d ?_⟩
+    simpa [asks, Dependencies.withTests] using hd
+
+theorem split_perm (rs : List Release) : ((split rs).catalog ++ (split rs).beside.map (·.1)).Perm rs := by
   simpa [split] using foldl_perm rs ⟨[], []⟩
 
 @[lungo_claim "lungo.law" subject split spec EachHasOnePlace]
@@ -159,8 +203,12 @@ theorem split_stays_in_place : StaysInPlace split := by
 @[lungo_claim "lungo.law" subject split spec OldRacksTakeTheFiles]
 theorem split_old_racks_take_the_files : OldRacksTakeTheFiles split := by
   intro rs r hr
-  have hf := (split_sound rs r hr).1
+  have hf := (split_sound rs r hr).1.1
   exact ⟨hf, fun t files h => ((Licences.fault_faultless_when_whole t r.licence files).mp h).1 hf⟩
+
+@[lungo_claim "lungo.law" subject split spec OldRacksReadTheVersions]
+theorem split_old_racks_read_the_versions : OldRacksReadTheVersions split :=
+  fun rs r hr => (split_sound rs r hr).1.2
 
 theorem reached_has {cs : List Release} {own : List Crate}
     (hs : ∀ r ∈ cs, ∀ d ∈ Dependencies.always r.crate, Has cs d) (ha : ∀ q ∈ Asked own, Has cs q) {q : Request}
@@ -232,11 +280,73 @@ theorem split_old_and_new_agree : OldAndNewAgree split := by
 
 @[lungo_claim "lungo.law" subject split spec NoneIsKeptBack]
 theorem split_none_is_kept_back : NoneIsKeptBack split := by
-  intro rs r hf hd
-  have he : early (split rs).catalog r = true := early_iff.mpr ⟨hf, hd⟩
+  intro rs r hf hp hd
+  have he : early (split rs).catalog r = true := early_iff.mpr ⟨⟨hf, hp⟩, hd⟩
   have : split (rs ++ [r]) = place (split rs) r := by simp [split, List.foldl_append]
   rw [this]
   simp [place, he]
+
+/-! ## What a rack reads of a list -/
+
+/-- The type of the reading. -/
+abbrev Reader := Version → List Entry → Option (List CanRec)
+
+/-- What a record holds that needs a later rack is nothing to this one: whatever is there, it reads the same of the
+list. -/
+@[lungo_spec "lungo.property"]
+def PassesWhatIsLater (f : Reader) : Prop :=
+  ∀ own es, f own es = f own (es.map (fun e => if e.need.later own then { e with can := none } else e))
+
+/-- It reads each record that it can use, and nothing else. -/
+@[lungo_spec "lungo.property"]
+def ReadsWhatItCanUse (f : Reader) : Prop :=
+  ∀ own es cs, f own es = some cs →
+    (∀ c ∈ cs, ∃ e ∈ es, e.need.later own = false ∧ e.can = some c) ∧
+    (∀ e ∈ es, e.need.later own = false → ∃ c ∈ cs, e.can = some c)
+
+@[lungo_claim "lungo.law" subject read spec PassesWhatIsLater]
+theorem read_passes_what_is_later : PassesWhatIsLater read := by
+  intro own es
+  induction es with
+  | nil => rfl
+  | cons e rest ih =>
+    simp only [List.map_cons, read]
+    cases h : e.need.later own with
+    | true => simpa [h] using ih
+    | false => simp only [Bool.false_eq_true, ite_false, h, ← ih]
+
+@[lungo_claim "lungo.law" subject read spec ReadsWhatItCanUse]
+theorem read_reads_what_it_can_use : ReadsWhatItCanUse read := by
+  intro own es
+  induction es with
+  | nil => intro cs h; injection h with h; subst h; simp
+  | cons e rest ih =>
+    intro cs h
+    unfold read at h
+    cases hl : e.need.later own with
+    | true =>
+      rw [hl] at h
+      obtain ⟨a, b⟩ := ih cs (by simpa using h)
+      refine ⟨fun c hc => ?_, fun x hx hn => ?_⟩
+      · obtain ⟨x, hx, k⟩ := a c hc; exact ⟨x, List.mem_cons_of_mem _ hx, k⟩
+      · rcases List.mem_cons.mp hx with rfl | hx
+        · rw [hl] at hn; cases hn
+        · exact b x hx hn
+    | false =>
+      rw [hl] at h
+      simp only [Bool.false_eq_true, ite_false] at h
+      split at h
+      next c cs' hc hr =>
+        injection h with h; subst h
+        obtain ⟨a, b⟩ := ih cs' hr
+        refine ⟨fun d hd => ?_, fun x hx hn => ?_⟩
+        · rcases List.mem_cons.mp hd with rfl | hd
+          · exact ⟨e, List.mem_cons_self .., hl, hc⟩
+          · obtain ⟨x, hx, k⟩ := a d hd; exact ⟨x, List.mem_cons_of_mem _ hx, k⟩
+        · rcases List.mem_cons.mp hx with rfl | hx
+          · exact ⟨c, List.mem_cons_self .., hc⟩
+          · obtain ⟨d, hd, k⟩ := b x hx hn; exact ⟨d, List.mem_cons_of_mem _ hd, k⟩
+      next => cases h
 
 /-! ## Whether a client takes a list -/
 
@@ -244,7 +354,7 @@ theorem split_none_is_kept_back : NoneIsKeptBack split := by
 def Beside (s : Snapshot) (owners : List (String × String)) (files : List Platforms.File) (c : Candidate) : Prop :=
   (c.listing.sequence = s.sequence ∧ c.listing.catalogHash = s.payloadHash) ∧
   (c.reviewOptional || c.listing.cans.all (·.reviewed)) = true ∧
-  c.listing.cans.any (fun r => s.cans.any (same r)) = false ∧
+  c.listing.needs.any (fun n => s.cans.any n.takes) = false ∧
   agree c.listing.owners owners = true ∧
   c.listing.cans.all (fun r => r.supported.all (fun id => s.toolchains.any (fun t => t.id == id))) = true ∧
   c.listing.proofs.all (proofListed c.listing.cans files) = true
@@ -328,7 +438,7 @@ another owner than the catalog does. -/
 @[lungo_spec "lungo.property"]
 def AgreesWithTheCatalog (f : Decision) : Prop :=
   ∀ p s o fs c, f p s o fs c = .accept →
-    (∀ a ∈ c.listing.cans, ∀ b ∈ s.cans, ¬(a.name = b.name ∧ a.version = b.version)) ∧
+    (∀ a ∈ c.listing.needs, ∀ b ∈ s.cans, ¬(a.name = b.name ∧ Catalog.slot a.version = Catalog.slot b.version)) ∧
     (∀ x ∈ c.listing.owners, ∀ y ∈ o, x.1 = y.1 → x.2 = y.2)
 
 /-- An accepted list names only toolchains that its catalog lists, and proofs only of its own releases. -/
@@ -356,11 +466,11 @@ def Kept (o : CanRec) (news : List CanRec) : Prop :=
   ∃ n ∈ news, n.name = o.name ∧ n.version = o.version ∧ n.immutable = o.immutable ∧
     (o.state = .revoked → n.state = .revoked) ∧ (∀ s ∈ o.supported, s ∈ n.supported) ∧ (∀ r ∈ o.reports, r ∈ n.reports)
 
-/-- An accepted newer list keeps every release and every proof. -/
+/-- An accepted newer list keeps every release, one that this rack cannot use too, with the rack that it needs, and every proof. -/
 @[lungo_spec "lungo.property"]
 def Preserves (f : Decision) : Prop :=
   ∀ t s o fs c, f (some t) s o fs c = .accept → t.sequence < c.listing.sequence →
-    (∀ r ∈ t.cans, Kept r c.listing.cans) ∧ (∀ x ∈ t.proofs, x ∈ c.listing.proofs)
+    (∀ r ∈ t.cans, Kept r c.listing.cans) ∧ (∀ x ∈ t.proofs, x ∈ c.listing.proofs) ∧ (∀ n ∈ t.needs, n ∈ c.listing.needs)
 
 /-- What a client has of a newer catalog and the list beside it, both accepted, keeps every release that it had
 of the ones before, so a withdrawal cannot be hidden by moving a release or by leaving the list out. -/
@@ -390,7 +500,7 @@ theorem decide_agrees_with_the_catalog : AgreesWithTheCatalog decide := by
   constructor
   · intro a ha b hb hab
     have := List.any_eq_false.mp ht a ha
-    exact this (List.any_eq_true.mpr ⟨b, hb, by simp [same, hab.1, hab.2]⟩)
+    exact this (List.any_eq_true.mpr ⟨b, hb, by simp [Need.takes, hab.1, hab.2]⟩)
   · intro x hx y hy he
     have := List.all_eq_true.mp (List.all_eq_true.mp ho x hx) y hy
     simpa [he] using this
@@ -428,14 +538,15 @@ theorem decide_preserves : Preserves decide := by
   unfold preservationBreak at hb
   split at hb; · simp at hb
   rename_i hcans
-  constructor
-  · intro r hr
-    exact Catalog.canBreak_eq_none (List.findSome?_eq_none_iff.mp hcans r hr)
-  · intro x hx
-    split at hb
-    · rename_i hp
-      simpa using List.all_eq_true.mp hp x hx
-    · simp at hb
+  split at hb; · simp at hb
+  rename_i hneeds
+  split at hb
+  · rename_i hp
+    refine ⟨fun r hr => Catalog.canBreak_eq_none (List.findSome?_eq_none_iff.mp hcans r hr), fun x hx => ?_, fun n hn => ?_⟩
+    · simpa using List.all_eq_true.mp hp x hx
+    · simp only [Bool.not_eq_true', Bool.not_eq_false] at hneeds
+      simpa using List.all_eq_true.mp hneeds n hn
+  · simp at hb
 
 @[lungo_claim "lungo.law" subject whole spec WholeIsKept]
 theorem whole_is_kept : WholeIsKept whole := by

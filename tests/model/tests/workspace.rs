@@ -3,20 +3,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use lungo::{List, Nat};
+use lungo::List;
 use rack_model::{project, workspace as formal};
 use rack_project::{MemberInfo, Refusal};
 
 mod go_rand;
+mod versions;
 use go_rand::Pcg;
-
-fn version(s: &str) -> project::Version {
-    let p: Vec<u64> = s.split('.').map(|x| x.parse().unwrap()).collect();
-    project::Version { major: Nat::from(p[0]), minor: Nat::from(p[1]), patch: Nat::from(p[2]) }
-}
+use versions::model_of;
 
 fn request(name: &str, v: &str) -> project::Request {
-    project::Request { name: name.into(), version: version(v) }
+    project::Request { name: name.into(), version: model_of(v) }
 }
 
 fn model(m: &MemberInfo) -> formal::Member {
@@ -24,7 +21,7 @@ fn model(m: &MemberInfo) -> formal::Member {
         folder: m.folder.clone(),
         name: m.name.clone(),
         is_program: m.is_program,
-        version: version(&m.version),
+        version: model_of(&m.version),
         toolchain: m.toolchain.clone(),
         inside: m.inside.clone(),
         dependencies: List(m.dependencies.iter().map(|(n, v)| request(n, v)).collect()),
@@ -62,14 +59,14 @@ fn workspace_model_agrees() {
             let mut dependencies = BTreeMap::new();
             for name in names {
                 if name != names[i] && r.int_n(5) == 0 {
-                    dependencies.insert(name.to_string(), if odd(&mut r) { "1.10.0" } else { r.pick(&["1.0.0", "1.2.0"]) }.to_string());
+                    dependencies.insert(name.to_string(), if odd(&mut r) { r.pick(&["1.10.0", "1.2.0-rc.10"]) } else { r.pick(&["1.0.0", "1.2.0", "1.2.0-rc.1"]) }.to_string());
                 }
             }
             ms.push(MemberInfo {
                 folder: if odd(&mut r) { "crates/a".into() } else { format!("crates/{}", names[i]) },
                 name: if odd(&mut r) { "a".into() } else { names[i].into() },
                 is_program: odd(&mut r),
-                version: if odd(&mut r) { "2.0.0" } else { r.pick(&["1.2.0", "1.9.0"]) }.into(),
+                version: if odd(&mut r) { r.pick(&["2.0.0", "1.2.0-rc.2"]) } else { r.pick(&["1.2.0", "1.9.0", "1.2.0+a"]) }.into(),
                 toolchain: if odd(&mut r) { "0.2.0" } else { "0.1.0" }.into(),
                 inside: odd(&mut r).then(|| "crates/b".to_string()),
                 dependencies,

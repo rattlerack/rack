@@ -179,8 +179,8 @@ structure Listed where
   recipe : Bool
   deriving DecidableEq, Repr
 
-/-- A tag X.Y.Z or vX.Y.Z of the author's repository. Any other tag, one with a
-suffix among them, is no version and is not here. -/
+/-- A tag of the author's repository that is a version, with or without a v before
+it. Any other tag is not here. -/
 structure Tag where
   version : Version
   /-- The commit that it points to, through the tag's own object if it has one. -/
@@ -239,6 +239,20 @@ def latest : List Tag → Option Tag
     | none => some t
     | some n => if n.version.le t.version then some t else some n
 
+/-- Whether a tag's version is one to bring where `l` is the newest that is listed:
+a newer release that is not marked as a pre-release, or, where a pre-release is the
+newest listed, a newer pre-release. A can with a release later than its pre-releases
+gets no more of those by itself. -/
+def isNew (l : Listed) (t : Tag) : Bool :=
+  !t.version.le l.version && (if t.version.isRelease then !t.pre else !l.version.isRelease)
+
+/-- The tag to bring of some: the greatest release, or the greatest pre-release
+where there is no release. -/
+def first (news : List Tag) : Option Tag :=
+  match latest (news.filter (·.version.isRelease)) with
+  | some t => some t
+  | none => latest news
+
 /-- Which new version of a can is to be brought. A tag may be another library's
 of the same repository, so tags count only where the newest listed version is at
 the tag of its own number. -/
@@ -249,12 +263,12 @@ def next (c : Can) : Next :=
     | none => .unlisted
     | some l =>
       let own := c.tags.filter (fun t => t.version = l.version)
-      let news := c.tags.filter (fun t => !t.pre && !t.version.le l.version)
+      let news := c.tags.filter (isNew l)
       if !l.recipe then .byAuthor
       else if own.isEmpty then .untagged l.version
       else if !own.any (fun t => t.commit = l.commit) then .moved l.version
       else
-        match latest news with
+        match first news with
         | none => .current
         | some t =>
           if c.pulls.contains t.version then .asked t.version

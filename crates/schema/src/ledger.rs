@@ -102,7 +102,7 @@ impl Change {
             }
             CHANGE_SET_RELEASE => {
                 let name = o.string("name", &check_can_name)?;
-                let version = o.string("version", &check_version)?;
+                let version = o.string("version", &check_can_version)?;
                 let status = Status::of(&o.string("status", &check_status)?);
                 Change::SetRelease { name, version, status, reason: reason(o)? }
             }

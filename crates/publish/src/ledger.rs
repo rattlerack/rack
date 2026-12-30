@@ -8,7 +8,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use rack_failure::{Code, Error, Result};
-use rack_schema::{Cans, Change, CanRecord, Payload, PlatformFile, PlatformProof, Platforms, ToolchainRecord, Status as RecordStatus, Time};
+use rack_schema::version::{names_release, slot};
+use rack_schema::{Cans, Change, CanRecord, Need, Payload, PlatformFile, PlatformProof, Platforms, ToolchainRecord, Status as RecordStatus, Time, compare_versions};
 use rack_trust::{CanFact, Places, Report, ToolchainFact, Status, file_fact_of, locked_state, can_fact_of, proof_fact_of, split, toolchain_fact_of};
 
 use crate::platforms::{PlatformEvent, PlatformFacts, platform_event_of, step_platforms};
@@ -60,7 +61,7 @@ impl fmt::Display for Refusal {
             Refusal::ToolchainUnknown => "the ledger has no toolchain with this id",
             Refusal::RevokedIsFinal => "the record is revoked, and a revoked record never changes",
             Refusal::Unchanged => "the record already has this status or owner",
-            Refusal::DuplicateVersion => "this version is already published, and a published version is never replaced",
+            Refusal::DuplicateVersion => "this version is already published, or one that differs from it only after a + or in the case of letters, and a published version is never replaced",
             Refusal::Unauthorized => "the can belongs to another owner",
             Refusal::ToolchainUnusable => "the toolchain is not an active toolchain of the ledger",
             Refusal::DependencyUnusable => "a dependency's minimum version is not an active release checked against the toolchain",
@@ -146,6 +147,11 @@ pub(crate) fn find_release<'a>(f: &'a Facts, name: &str, version: &str) -> Optio
     f.cans.iter().find(|p| p.name == name && p.version == version)
 }
 
+/// The model's taken: whether a can has a release in the place that a version takes.
+fn taken(f: &Facts, name: &str, version: &str) -> bool {
+    f.cans.iter().any(|p| p.name == name && slot(&p.version) == slot(version))
+}
+
 fn owner_of<'a>(f: &'a Facts, name: &str) -> Option<&'a str> {
     f.owners.iter().find(|o| o.name == name).map(|o| o.login.as_str())
 }
@@ -166,7 +172,8 @@ fn toolchain_usable(f: &Facts, id: &str) -> bool {
 }
 
 fn dep_usable(f: &Facts, toolchain: &str, d: &Dep) -> bool {
-    find_release(f, &d.name, &d.version).is_some_and(|r| r.state == Status::Active && r.supported.iter().any(|s| s == toolchain))
+    let asked = f.cans.iter().find(|p| p.name == d.name && names_release(&d.version, &p.version));
+    asked.is_some_and(|r| r.state == Status::Active && r.supported.iter().any(|s| s == toolchain))
 }
 
 fn owned_by_other(f: &Facts, name: &str, submitter: &str) -> bool {
@@ -199,7 +206,7 @@ pub fn step(f: &Facts, e: &Event) -> std::result::Result<Facts, Refusal> {
             Ok(n)
         }
         Event::Publish { name, version, immutable, reviewed, toolchain, report, submitter, deps } => {
-            if find_release(f, name, version).is_some() {
+            if taken(f, name, version) {
                 return Err(Refusal::DuplicateVersion);
             }
             if !(f.review_optional || *reviewed) {
@@ -342,7 +349,7 @@ impl Ledger {
     /// `catalog`: its files by toolchain and platform, and its proofs by release, toolchain and platform.
     pub fn platforms(&self, registry_id: &str, sequence: i64, catalog: String, previous: Option<String>) -> Platforms {
         let mut files = self.files.clone();
-        files.sort_by(|a, b| version_order(&a.toolchain, &b.toolchain).then_with(|| a.platform.cmp(&b.platform)));
+        files.sort_by(|a, b| compare_versions(&a.toolchain, &b.toolchain).then_with(|| a.platform.cmp(&b.platform)));
         // It names only releases that the catalog lists: an older rack refuses it otherwise.
         let proofs = self.proofs_of(&self.places().catalog);
         Platforms { registry_id: registry_id.to_string(), sequence, catalog_payload_sha256: catalog, files, proofs, previous_payload_sha256: previous }
@@ -358,7 +365,7 @@ impl Ledger {
         let of = |p: &&PlatformProof| releases.iter().any(|r| r.name == p.name && r.version == p.version);
         let mut proofs: Vec<PlatformProof> = self.proofs.iter().filter(of).cloned().collect();
         proofs.sort_by(|a, b| {
-            a.name.cmp(&b.name).then_with(|| version_order(&a.version, &b.version)).then_with(|| version_order(&a.toolchain, &b.toolchain)).then_with(|| a.platform.cmp(&b.platform))
+            a.name.cmp(&b.name).then_with(|| compare_versions(&a.version, &b.version)).then_with(|| compare_versions(&a.toolchain, &b.toolchain)).then_with(|| a.platform.cmp(&b.platform))
         });
         proofs
     }
@@ -370,8 +377,11 @@ impl Ledger {
 
     /// The list of cans of the ledger, beside the catalog of `sequence` whose payload has the digest `catalog`.
     pub fn cans(&self, registry_id: &str, sequence: i64, catalog: String, previous: Option<String>) -> Cans {
-        let cans = in_order(self.places().beside);
+        let placed = self.places().beside;
+        let rack = |r: &CanRecord| placed.iter().find(|(c, _)| c.name == r.name && c.version == r.version).expect("a release of the list").1.clone();
+        let cans = in_order(placed.iter().map(|(r, _)| r.clone()).collect());
         Cans {
+            needs: cans.iter().map(|r| Need { name: r.name.clone(), version: r.version.clone(), rack: rack(r) }).collect(),
             registry_id: registry_id.to_string(),
             sequence,
             catalog_payload_sha256: catalog,
@@ -474,7 +484,7 @@ impl Ledger {
     /// name and numeric version, and its owners.
     pub fn payload(&self, registry_id: &str, sequence: i64, issued: Time, previous: Option<String>) -> Payload {
         let mut toolchains = self.toolchains.clone();
-        toolchains.sort_by(|a, b| version_order(&a.id, &b.id));
+        toolchains.sort_by(|a, b| compare_versions(&a.id, &b.id));
         let releases = in_order(self.places().catalog);
         let owners = self.owners_of(&releases);
         Payload {
@@ -491,19 +501,8 @@ impl Ledger {
 
 /// Releases by can and version.
 fn in_order(mut releases: Vec<CanRecord>) -> Vec<CanRecord> {
-    releases.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| version_order(&a.version, &b.version)));
+    releases.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| compare_versions(&a.version, &b.version)));
     releases
-}
-
-/// Numeric version order, as Go's sort.Slice with schema.VersionLess orders distinct versions.
-fn version_order(a: &str, b: &str) -> std::cmp::Ordering {
-    if rack_schema::version_less(a, b) {
-        std::cmp::Ordering::Less
-    } else if rack_schema::version_less(b, a) {
-        std::cmp::Ordering::Greater
-    } else {
-        std::cmp::Ordering::Equal
-    }
 }
 
 fn facts_equal(a: &Facts, b: &Facts) -> bool {

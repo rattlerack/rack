@@ -11,6 +11,7 @@ use rack_failure::{Code, Error};
 use rack_registrytest::{Catalog, Entry, Home, ORIGIN, Origin, SyntheticToolchain, asset_url, digest, download_url, inventory, linux_file, pack, platform_record, record, root};
 use rack_schema::{LINUX_X86_64, MACOS_ARM64, ToolchainManifest, ToolchainRecord, Status, Time};
 use rack_transport::Cancel;
+use rack_trust::Use;
 
 use super::*;
 
@@ -93,7 +94,7 @@ impl Fixture {
         let mut next = if self.catalog.toolchains.is_empty() { self.catalog.clone() } else { self.catalog.next() };
         let mut toolchains: Vec<ToolchainRecord> = self.catalog.toolchains.iter().filter(|s| s.id != r.id).cloned().collect();
         toolchains.push(r);
-        toolchains.sort_by(|a, b| if rack_schema::version_less(&a.id, &b.id) { std::cmp::Ordering::Less } else { std::cmp::Ordering::Greater });
+        toolchains.sort_by(|a, b| rack_schema::compare_versions(&a.id, &b.id));
         next.toolchains = toolchains;
         next.serve(&self.origin);
         self.catalog = next;
@@ -688,6 +689,43 @@ fn a_catalog_is_read_with_its_list_of_cans() {
     want_code("another's", f.m.snapshot(&no_cancel(), 1, &digest, &needs("gnu"), false), Code::Integrity);
     f.origin.remove(&list);
     assert!(!f.m.snapshot(&no_cancel(), 1, &digest, &needs("gnu"), false).unwrap().lists("gnu", "1.0.0"));
+}
+
+// A later kind of can, whose record has fields that nobody knows yet, is told of by the rack that it needs, and every other can is there as before:
+// online, from the cache, in the next catalog and in the one that a lock names.
+#[test]
+fn a_can_that_needs_a_later_rack_stops_no_other() {
+    let mut f = Fixture::new("toolchain-later-cans");
+    f.publish(&SyntheticToolchain::new("0.1.0"), Status::Active);
+    f.catalog.cans = vec![can("plain", "MIT", &[]), can("gnu", "GPL-3.0-only", &[])];
+    f.catalog.cans.iter_mut().for_each(|r| r.version = "1.0.0".into());
+    f.catalog.serve(&f.origin);
+    let later = |c: &Catalog| c.cans_envelope_with(&[(rack_registrytest::LATER_RECORD, "somebody of a later kind")], &[rack_registrytest::LATER_PROOF]);
+    f.origin.put(&format!("{ORIGIN}/catalog/cans/1.json"), later(&f.catalog));
+    let told = "tools 3.0.0 needs rack 999.0.0 or newer: update rack";
+    let good = |cat: &rack_trust::Catalog, what: &str| {
+        for name in ["plain", "gnu"] {
+            cat.use_can(name, "1.0.0", Use::Fresh).unwrap_or_else(|e| panic!("{what}: {name}: {e}"));
+        }
+        let e = cat.use_can("tools", "3.0.0", Use::Fresh).unwrap_err();
+        assert!(e.code == Code::Resolution && e.to_string() == told, "{what}: {e}");
+        assert!(cat.needs_later_rack("tools", None).is_some() && cat.needs_later_rack("tools", Some("3.0.1")).is_none() && cat.needs_later_rack("gnu", None).is_none());
+        assert!(cat.use_can("tools", "3.0.1", Use::Fresh).unwrap_err().to_string().contains("the catalog lists no release tools@3.0.1"));
+    };
+    let first = f.m.catalog(&no_cancel(), false).unwrap();
+    good(&first, "online");
+    good(&f.m.catalog(&no_cancel(), true).unwrap(), "from the cache");
+    let digest = digest(&first.payload);
+
+    // The next list has it still, or is refused.
+    let next = Catalog { before_cans: Some(self::digest(&rack_schema::Envelope::parse(&later(&f.catalog)).unwrap().payload)), ..f.catalog.next() };
+    next.serve(&f.origin);
+    let e = want_code("dropped", f.m.catalog(&no_cancel(), false), Code::Integrity);
+    assert!(e.to_string().contains("it lacks a release that the trusted one has"), "{e}");
+    f.origin.put(&format!("{ORIGIN}/catalog/cans/2.json"), later(&next));
+    good(&f.m.catalog(&no_cancel(), false).unwrap(), "the next");
+    std::fs::remove_file(f.m.trust_store().cans_path(1)).unwrap();
+    good(&f.m.snapshot(&no_cancel(), 1, &digest, &[("gnu".into(), "1.0.0".into())], false).unwrap(), "a lock's");
 }
 
 /// A Mac with Apple silicon.

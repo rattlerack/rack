@@ -21,7 +21,7 @@ import RackFormal.SelfUpdate
 namespace Rack.Programs
 
 open Rack.Catalog (Status)
-open Rack.Project (Version)
+open Rack.Project (Version largest)
 
 /-- A toolchain that the registry checked a release with. -/
 structure Toolchain where
@@ -48,6 +48,9 @@ inductive Why where
   | revoked
   /-- None was asked for, and every one was yanked or revoked. -/
   | noneActive
+  /-- None was asked for, and those that are active are pre-releases, of which this
+  is the newest. -/
+  | preReleasesAlone (newest : Version)
   /-- No active toolchain that it was checked with is there for this computer. -/
   | noToolchain
   deriving DecidableEq, Repr
@@ -56,14 +59,6 @@ inductive Choice where
   | take (version toolchain : Version)
   | refuse (why : Why)
   deriving DecidableEq, Repr
-
-/-- The newest of some versions. -/
-def newest : List Version → Option Version
-  | [] => none
-  | v :: rest =>
-    match newest rest with
-    | none => some v
-    | some w => some (v.max w)
 
 /-- The versions of the releases that are active. -/
 def activeVersions : List Release → List Version
@@ -80,11 +75,16 @@ def releaseOf : List Release → Version → Option Release
   | [], _ => none
   | r :: rest, v => if r.version = v then some r else releaseOf rest v
 
-/-- The version asked for if it is active, or the newest active one where none
-is asked for, with the newest toolchain that may build it here. -/
+/-- The version asked for if it is active, or the newest active release where none
+is asked for, with the newest toolchain that may build it here. A pre-release is
+installed only when it is asked for by its version. -/
 def pick (asked : Option Version) (releases : List Release) : Choice :=
-  match (match asked with | some v => some v | none => newest (activeVersions releases)) with
-  | none => .refuse (if releases.isEmpty then .unlisted else .noneActive)
+  match (match asked with | some v => some v | none => largest ((activeVersions releases).filter (·.isRelease))) with
+  | none => .refuse (
+    if releases.isEmpty then .unlisted
+    else match largest (activeVersions releases) with
+      | none => .noneActive
+      | some v => .preReleasesAlone v)
   | some v =>
     match releaseOf releases v with
     | none => .refuse .unlisted
@@ -93,7 +93,7 @@ def pick (asked : Option Version) (releases : List Release) : Choice :=
       | .yanked => .refuse .yanked
       | .revoked => .refuse .revoked
       | .active =>
-        match newest (usableToolchains r.toolchains) with
+        match largest (usableToolchains r.toolchains) with
         | none => .refuse .noToolchain
         | some t => .take v t
 

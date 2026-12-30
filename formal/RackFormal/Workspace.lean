@@ -49,7 +49,8 @@ inductive Refusal where
   /-- A member depends on one that is a program. -/
   | onProgram (member dependency : String)
   /-- A member asks for a version of another that its folder does not give:
-  a later one, or one of another major version. -/
+  a later one, one of another major version, or a release where it has a
+  pre-release of other numbers. -/
   | notGiven (member dependency : String)
   /-- Each of these depends on the next, and the last on the first. -/
   | cycle (path : List String)
@@ -95,18 +96,13 @@ def otherToolchain : List Member → Option (String × String)
   | [] => none
   | m :: rest => (rest.find? (fun o => o.toolchain != m.toolchain)).map (fun o => (m.name, o.name))
 
-/-- Whether a member's own version gives what a request asks: the same major
-version, and no earlier. -/
-def gives (own asked : Version) : Bool :=
-  own.major == asked.major && asked.le own
-
 /-- What is wrong with a request for a member, if anything. -/
 def badRequest (ms : List Member) (m : Member) (r : Request) : Option Refusal :=
   match find ms r.name with
   | none => none
   | some o =>
     if o.isProgram then some (.onProgram m.name o.name)
-    else if gives o.version r.version then none
+    else if o.version.gives r.version then none
     else some (.notGiven m.name o.name)
 
 def firstBad (ms : List Member) : List Member → Option Refusal

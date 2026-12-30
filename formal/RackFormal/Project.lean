@@ -109,19 +109,89 @@ def decideGenerated (files : List GeneratedState) (regenerate : Bool) : Generate
   else if regenerate then .writeWithBackup
   else .refuse
 
-/-- A canonical version: major, minor and patch. -/
+/-! ## Versions -/
+
+/-- One part of what makes a version a pre-release: a number, or a word by the
+codes of its characters, which are ASCII letters, digits and hyphens. -/
+inductive Part where
+  | number (n : Nat)
+  | word (codes : List Nat)
+  deriving DecidableEq, Repr
+
+/-- A version as Semantic Versioning 2.0.0 orders it: major, minor and patch,
+and the parts of its pre-release, or none of a release. Build metadata has no
+part in the order and none in what a request takes, so it is not here. The
+versions of rack and of toolchains are releases. -/
 structure Version where
   major : Nat
   minor : Nat
   patch : Nat
+  pre : List Part
   deriving DecidableEq, Repr
 
-/-- The versions' numeric order. -/
+/-- Words are ordered by their characters, and one that begins another comes before it. -/
+def wordLe : List Nat → List Nat → Bool
+  | [], _ => true
+  | _ :: _, [] => false
+  | a :: as, b :: bs => a < b || (a == b && wordLe as bs)
+
+/-- Numbers are ordered as numbers, and come before words. -/
+def Part.le : Part → Part → Bool
+  | .number a, .number b => a ≤ b
+  | .number _, .word _ => true
+  | .word _, .number _ => false
+  | .word a, .word b => wordLe a b
+
+/-- The first part that differs decides, and fewer parts come before more. -/
+def partsLe : List Part → List Part → Bool
+  | [], _ => true
+  | _ :: _, [] => false
+  | a :: as, b :: bs => if a = b then partsLe as bs else a.le b
+
+/-- Whether a version is a release, and no pre-release. -/
+def Version.isRelease (v : Version) : Bool := v.pre.isEmpty
+
+/-- A pre-release comes before its release. -/
+def preLe (a b : List Part) : Bool :=
+  if b.isEmpty then true else if a.isEmpty then false else partsLe a b
+
+/-- The versions' order. -/
 def Version.le (a b : Version) : Bool :=
-  a.major < b.major ∨ (a.major = b.major ∧ (a.minor < b.minor ∨ (a.minor = b.minor ∧ a.patch ≤ b.patch)))
+  a.major < b.major ∨ (a.major = b.major ∧ (a.minor < b.minor ∨ (a.minor = b.minor ∧
+    (a.patch < b.patch ∨ (a.patch = b.patch ∧ preLe a.pre b.pre = true)))))
 
 /-- The larger of two versions. -/
 def Version.max (a b : Version) : Version := if a.le b then b else a
+
+/-- Whether two versions have the same three numbers. -/
+def Version.sameNumbers (a b : Version) : Bool :=
+  a.major == b.major && a.minor == b.minor && a.patch == b.patch
+
+/-- Whether a version gives what a request asks: the same major version, and no
+earlier; and a pre-release only where the request names one of the same three
+numbers. -/
+def Version.gives (own asked : Version) : Bool :=
+  own.major == asked.major && asked.le own && (own.isRelease || own.sameNumbers asked)
+
+/-- The largest of some versions. -/
+def largest : List Version → Option Version
+  | [] => none
+  | v :: rest =>
+    match largest rest with
+    | none => some v
+    | some w => some (v.max w)
+
+/-- The newest of some versions: the largest release, or where there is none the
+largest pre-release. -/
+def newest (vs : List Version) : Option Version :=
+  match largest (vs.filter (·.isRelease)) with
+  | some v => some v
+  | none => largest vs
+
+/-- What an update takes for a dependency that is at `current`: the newest that
+gives it, `current` itself among them. -/
+def update (current : Version) (vs : List Version) : Option Version :=
+  newest (vs.filter (·.gives current))
 
 /-- One minimum version that a manifest or a release asks for. -/
 structure Request where
@@ -137,5 +207,13 @@ def wanted : List Request → String → Option Version
     match wanted rest n with
     | none => if r.name = n then some r.version else none
     | some v => if r.name = n then some (Version.max r.version v) else some v
+
+/-- A request that the version picked for its can does not give, if there is one:
+one of another major version, or one that names no pre-release of a can for which
+another request does. -/
+def unmet (rs : List Request) (n : String) : Option Request :=
+  match wanted rs n with
+  | none => none
+  | some v => rs.find? (fun r => r.name == n && !v.gives r.version)
 
 end Rack.Project

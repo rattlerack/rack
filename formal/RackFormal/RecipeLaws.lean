@@ -11,8 +11,8 @@ the author packages the library himself, both have a build script, no licence
 file is found or a text is lacking; the licence files it takes are as any can's have to be, and no file that
 may hold a condition of the author's is left out unless it is named.
 
-And what is guaranteed of `next`: it brings only the greatest stable version
-that is tagged, newer than all that are listed, at the one commit of its tag;
+And what is guaranteed of `next`: it brings only the greatest release that is
+tagged, or the greatest pre-release where the newest listed is one and no release is new, newer than all that are listed, at the one commit of its tag;
 only where the author is known to tag this can by its number, a recipe packages
 its newest version, no pull request has the version and nobody said stop; and
 where it brings none, the reason it gives is so.
@@ -560,13 +560,48 @@ theorem latest_some {ts : List Tag} {n : Tag} (h : latest ts = some n) :
         · exact Version.le_total (by simpa using hle)
         · exact hall x hx
 
+theorem first_none {ts : List Tag} (h : first ts = none) : ts = [] := by
+  unfold first at h
+  split at h
+  · cases h
+  · exact latest_none h
+
+theorem first_some {ts : List Tag} {n : Tag} (h : first ts = some n) :
+    n ∈ ts ∧ (∀ t ∈ ts, t.version.isRelease = true → n.version.isRelease = true ∧ t.version.le n.version = true) ∧
+      (n.version.isRelease = false → ∀ t ∈ ts, t.version.isRelease = false ∧ t.version.le n.version = true) := by
+  unfold first at h
+  split at h
+  next x hx =>
+    injection h with h; subst h
+    obtain ⟨hm, hall⟩ := latest_some hx
+    obtain ⟨hm, hr⟩ := List.mem_filter.mp hm
+    refine ⟨hm, fun t ht r => ⟨hr, hall t (List.mem_filter.mpr ⟨ht, r⟩)⟩, fun p => ?_⟩
+    rw [hr] at p; cases p
+  next hx =>
+    obtain ⟨hm, hall⟩ := latest_some h
+    have none : ∀ t ∈ ts, t.version.isRelease = false := by
+      intro t ht
+      cases r : t.version.isRelease with
+      | false => rfl
+      | true =>
+        have : t ∈ ts.filter (·.version.isRelease) := List.mem_filter.mpr ⟨ht, r⟩
+        rw [latest_none hx] at this; cases this
+    refine ⟨hm, fun t ht r => ?_, fun _ t ht => ⟨none t ht, hall t ht⟩⟩
+    rw [none t ht] at r; cases r
+
 /-- `l` is a listed version with the greatest number. -/
 def Newest (c : Can) (l : Listed) : Prop :=
   l ∈ c.listed ∧ ∀ m ∈ c.listed, m.version.le l.version = true
 
-/-- `t` is a stable tag that is newer than all that is listed. -/
+/-- A tag is one to bring by what it is: a release that is not marked as a pre-release, or a pre-release where the
+newest version listed is one too. -/
+def Fit (c : Can) (t : Tag) : Prop :=
+  (t.version.isRelease = true → t.pre = false) ∧
+    (t.version.isRelease = false → ∃ l, Newest c l ∧ l.version.isRelease = false)
+
+/-- `t` is such a tag, newer than all that is listed. -/
 def New (c : Can) (t : Tag) : Prop :=
-  t ∈ c.tags ∧ t.pre = false ∧ ∀ l ∈ c.listed, t.version.le l.version = false
+  t ∈ c.tags ∧ Fit c t ∧ ∀ l ∈ c.listed, t.version.le l.version = false
 
 /-- What each answer rests on. -/
 def Cause (c : Can) : Next → Prop
@@ -587,9 +622,10 @@ where
   packages its newest version, and that one is at the tag of its number. -/
   Follows (c : Can) : Prop :=
     c.stopped = false ∧ ∃ l, Newest c l ∧ l.recipe = true ∧ ∃ t ∈ c.tags, t.version = l.version ∧ t.commit = l.commit
-  /-- `v` is the greatest number among the new tags. -/
+  /-- `v` is the greatest release among the new tags, or their greatest pre-release where no release is new. -/
   Greatest (c : Can) (v : Version) : Prop :=
-    (∃ t, New c t ∧ t.version = v) ∧ ∀ t, New c t → t.version.le v = true
+    (∃ t, New c t ∧ t.version = v) ∧ ∀ t, New c t → (t.version.isRelease = true ∨ v.isRelease = false) →
+      v.isRelease = t.version.isRelease ∧ t.version.le v = true
 
 theorem next_cause (c : Can) : Cause c (next c) := by
   unfold next
@@ -601,17 +637,24 @@ theorem next_cause (c : Can) : Cause c (next c) := by
   next hn => exact ⟨hs, newest_none hn⟩
   next l hn =>
   have hl : Newest c l := newest_some hn
-  have isNew : ∀ t, t ∈ c.tags.filter (fun t => !t.pre && !t.version.le l.version) ↔ New c t := by
+  have isNew : ∀ t, t ∈ c.tags.filter (isNew l) ↔ New c t := by
     intro t
-    simp only [List.mem_filter, Bool.and_eq_true, Bool.not_eq_true', New]
+    have alone : ∀ m, Newest c m → m.version = l.version := fun m hm => Version.le_antisymm (hl.2 m hm.1) (hm.2 l hl.1)
+    simp only [List.mem_filter, isNew, Bool.and_eq_true, Bool.not_eq_true', New, Fit]
     constructor
-    · rintro ⟨ht, hp, hv⟩
-      refine ⟨ht, hp, fun m hm => ?_⟩
+    · rintro ⟨ht, hv, hp⟩
+      refine ⟨ht, ⟨fun r => by simpa [r] using hp, fun r => ⟨l, hl, by simpa [r] using hp⟩⟩, fun m hm => ?_⟩
       cases h : t.version.le m.version with
       | false => rfl
       | true => rw [Version.le_trans h (hl.2 m hm)] at hv; cases hv
-    · rintro ⟨ht, hp, hv⟩
-      exact ⟨ht, hp, hv l hl.1⟩
+    · rintro ⟨ht, ⟨hr, hp⟩, hv⟩
+      refine ⟨ht, hv l hl.1, ?_⟩
+      cases r : t.version.isRelease with
+      | true => simpa using hr r
+      | false =>
+        obtain ⟨m, hm, q⟩ := hp r
+        rw [alone m hm] at q
+        simpa using q
   dsimp only
   split
   next hr => exact ⟨hs, l, hl, by simpa using hr⟩
@@ -638,12 +681,19 @@ theorem next_cause (c : Can) : Cause c (next c) := by
   next hx =>
     refine ⟨hf, fun t ht => ?_⟩
     have := (isNew t).mpr ht
-    rw [latest_none hx] at this
+    rw [first_none hx] at this
     cases this
   next t hx =>
-  obtain ⟨htm, hmax⟩ := latest_some hx
+  obtain ⟨htm, hrel, hpre⟩ := first_some hx
   have ht := (isNew t).mp htm
-  have hg : Cause.Greatest c t.version := ⟨⟨t, ht, rfl⟩, fun u hu => hmax u ((isNew u).mpr hu)⟩
+  have hg : Cause.Greatest c t.version := by
+    refine ⟨⟨t, ht, rfl⟩, fun u hu h => ?_⟩
+    have hu := (isNew u).mpr hu
+    cases r : u.version.isRelease with
+    | true => exact hrel u hu r
+    | false =>
+      have p : t.version.isRelease = false := h.resolve_left (by simp [r])
+      exact ⟨p, (hpre p u hu).2⟩
   split
   next hp => exact ⟨hf, by simpa using hp, hg⟩
   next hp =>
@@ -672,18 +722,19 @@ theorem next_cause (c : Can) : Cause c (next c) := by
 /-- The type of the decision. -/
 abbrev Chooser := Can → Next
 
-/-- A version that is brought is a stable tag's, newer than every version listed,
-withdrawn ones too, and made from that tag's commit. -/
+/-- A version that is brought is that of a tag that is one to bring, newer than every version listed,
+withdrawn ones too, and made from that tag's commit: a pre-release only where the newest listed is one. -/
 @[lungo_spec "lungo.state"]
-def BringsOnlyANewStableTag (d : Chooser) : Prop :=
+def BringsOnlyANewTag (d : Chooser) : Prop :=
   ∀ c v k, d c = .bring v k →
-    (∃ t ∈ c.tags, t.version = v ∧ t.commit = k ∧ t.pre = false) ∧ ∀ l ∈ c.listed, v.le l.version = false
+    (∃ t ∈ c.tags, t.version = v ∧ t.commit = k ∧ Fit c t) ∧ ∀ l ∈ c.listed, v.le l.version = false
 
-/-- No stable tag is newer than the version that is brought, and none of its
-number is at another commit: an older one never takes its place. -/
+/-- No tag to bring is newer than the version that is brought, but for a pre-release that is passed over for a
+release, and none of its number is at another commit: an older one never takes its place. -/
 @[lungo_spec "lungo.state"]
 def BringsTheGreatest (d : Chooser) : Prop :=
-  ∀ c v k, d c = .bring v k → ∀ t ∈ c.tags, t.pre = false → t.version.le v = true ∧ (t.version = v → t.commit = k)
+  ∀ c v k, d c = .bring v k → ∀ t ∈ c.tags, Fit c t → (t.version.isRelease = true ∨ v.isRelease = false) →
+    t.version.le v = true ∧ (t.version = v → t.commit = k)
 
 /-- Nothing is brought after a stop, for a version that has a pull request, or
 for a can whose newest version its author packages. -/
@@ -704,8 +755,8 @@ listed version is told from one that is missing. -/
 def AnswersOnlyWithCause (d : Chooser) : Prop :=
   ∀ c, Cause c (d c)
 
-@[lungo_claim "lungo.law" subject next spec BringsOnlyANewStableTag]
-theorem next_brings_only_a_new_stable_tag : BringsOnlyANewStableTag next := by
+@[lungo_claim "lungo.law" subject next spec BringsOnlyANewTag]
+theorem next_brings_only_a_new_tag : BringsOnlyANewTag next := by
   intro c v k h
   have := next_cause c
   rw [h] at this
@@ -714,12 +765,12 @@ theorem next_brings_only_a_new_stable_tag : BringsOnlyANewStableTag next := by
 
 @[lungo_claim "lungo.law" subject next spec BringsTheGreatest]
 theorem next_brings_the_greatest : BringsTheGreatest next := by
-  intro c v k h t ht hp
+  intro c v k h t ht hp hr
   have := next_cause c
   rw [h] at this
   obtain ⟨_, _, ⟨_, hmax⟩, ⟨u, hu, hv⟩, hk⟩ := this
   by_cases hn : New c t
-  · exact ⟨hmax t hn, hk t hn⟩
+  · exact ⟨(hmax t hn hr).2, hk t hn⟩
   · have : ∃ l ∈ c.listed, t.version.le l.version = true := by
       apply Classical.byContradiction
       intro hno

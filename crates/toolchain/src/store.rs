@@ -174,16 +174,6 @@ fn check_id(id: &str) -> Result<()> {
     rack_schema::check_version_string(id).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{id:?} is not a toolchain id")))
 }
 
-fn version_cmp(a: &str, b: &str) -> std::cmp::Ordering {
-    if rack_schema::version_less(a, b) {
-        std::cmp::Ordering::Less
-    } else if rack_schema::version_less(b, a) {
-        std::cmp::Ordering::Greater
-    } else {
-        std::cmp::Ordering::Equal
-    }
-}
-
 /// Reads a toolchain folder's toolchain.json and files.sha256.
 fn read_toolchain(dir: &Path) -> Result<(ToolchainManifest, Inventory)> {
     let data = fs::read(dir.join(rack_schema::TOOLCHAIN_MANIFEST_NAME)).map_err(|e| integrity(format!("the toolchain has no readable toolchain.json: {e}")))?;
@@ -396,7 +386,7 @@ impl Manager {
             }
             out.push(id.to_string());
         }
-        out.sort_by(|a, b| version_cmp(a, b));
+        out.sort_by(|a, b| rack_schema::compare_versions(a, b));
         Ok(out)
     }
 
@@ -764,7 +754,7 @@ impl Manager {
             .collect();
         let available = (!offline).then(|| {
             let mut a: Vec<AvailableToolchain> = cat.parsed.toolchains.iter().filter(|r| cat.toolchain_file(&r.id, &platform).is_ok()).filter_map(|r| Some(AvailableToolchain { id: r.id.clone(), status: status(&r.id)? })).collect();
-            a.sort_by(|x, y| version_cmp(&x.id, &y.id));
+            a.sort_by(|x, y| rack_schema::compare_versions(&x.id, &y.id));
             a
         });
         Ok(ListResult { installed, available, catalog_sequence: cat.parsed.sequence })

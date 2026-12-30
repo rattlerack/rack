@@ -180,7 +180,10 @@ fn refusals_name_the_field_and_its_line() {
         ("bad name", demo("\"demo\"", "\"Demo\""), "line 2: name: \"Demo\" is not a project's name"),
         ("name of a dependency", demo("\"demo\"", "\"tincan\""), "line 2: name: \"tincan\" is also the name of a dependency"),
         ("bad kind", demo("\"bin\"", "\"app\""), "line 3: kind: \"app\" is not one of bin, lib"),
-        ("prerelease version", demo("version = \"0.1.0\"", "version = \"1.0.0-rc1\""), "line 4: version: \"1.0.0-rc1\" is not"),
+        ("pre-release with a leading zero", demo("version = \"0.1.0\"", "version = \"1.0.0-rc.01\""), "line 4: version: \"1.0.0-rc.01\" is not a version: its pre-release number, 01, begins with a zero"),
+        ("pre-release that is empty", demo("version = \"0.1.0\"", "version = \"1.0.0-\""), "line 4: version: \"1.0.0-\" is not a version: its pre-release has an empty part"),
+        ("version that no file name holds", demo("version = \"0.1.0\"", &format!("version = \"1.0.0-{}\"", "a".repeat(81))), "line 4: version: has 87 bytes, more than 86: files that are published for a version"),
+        ("toolchain that is a pre-release", demo("toolchain = \"0.1.0\"", "toolchain = \"0.1.0-rc.1\""), "line 5: toolchain: \"0.1.0-rc.1\" is not"),
         ("leading zero", demo("toolchain = \"0.1.0\"", "toolchain = \"00.1.0\""), "line 5: toolchain: \"00.1.0\" is not"),
         ("dependency that is no name", demo("tincan", "hex_"), "line 8: dependencies.hex_: \"hex_\" is not a can's name"),
         ("dependency version", demo("\"1.0.0\"", "\"1.0\""), "line 8: dependencies.tincan: \"1.0\" is not"),
@@ -365,5 +368,16 @@ fn build_dependencies_have_a_table_of_their_own() {
     ] {
         let e = parse(&text).unwrap_err().to_string();
         assert!(e.contains(want), "{e}, want {want}");
+    }
+}
+
+// A crate and what it uses may have any version that Cargo's may, written and read back as it is.
+#[test]
+fn a_manifest_takes_the_versions_that_cargo_takes() {
+    for version in ["0.1.0-preview.23", "1.0.0-rc.1", "2.0.9+zstd.1.5.5", "0.0.20231215120000", &format!("1.0.0-{}", "a".repeat(80))] {
+        let text = DEMO.replace("version = \"0.1.0\"", &format!("version = \"{version}\"")).replace("tincan = \"1.0.0\"", &format!("tincan = \"{version}\""));
+        let m = Manifest::parse(text.as_bytes()).unwrap_or_else(|e| panic!("{version}: {e}"));
+        assert_eq!((m.version.as_str(), m.dependencies["tincan"].as_str()), (version, version));
+        assert_eq!(Manifest::parse(m.text().as_bytes()).unwrap(), m);
     }
 }

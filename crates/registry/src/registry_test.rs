@@ -34,8 +34,9 @@ pub(crate) fn fixture_catalog(libs: &[Library]) -> rack_trust::Catalog {
         cat.toolchains.push(record(&syn.manifest, &syn.archive(), Status::Active, published()));
     }
     let payload = cat.payload();
-    let parsed = Payload::parse(&payload).unwrap();
-    rack_trust::Catalog { envelope: cat.envelope(), payload, parsed, platforms: Some(cat.platforms()) }
+    let mut parsed = Payload::parse(&payload).unwrap();
+    parsed.join(&cat.beside());
+    rack_trust::Catalog { envelope: cat.envelope(), payload, parsed, platforms: Some(cat.platforms()), later: vec![] }
 }
 
 pub(crate) fn latest() -> rack_trust::Catalog {
@@ -137,6 +138,55 @@ fn discover_failures() {
         let err = discover(both(&c), TOOLCHAIN_ID, &Roots::Project(deps(direct)), Mode::ForNewLock).expect_err(name);
         assert!(err.code == code && err.to_string().contains(mention), "{name}: {err} ({}), want {code} mentioning {mention:?}", err.code);
     }
+}
+
+/// Releases of `wire`, and `asks_N`, each of which asks for one version of it.
+fn wires(versions: &[&str], asked: &[&str]) -> rack_trust::Catalog {
+    let of = |name: &str, version: &str, needs: &[(&str, &str)]| Library::new(name, version, needs, String::new(), &[TOOLCHAIN_ID]);
+    let mut all: Vec<Library> = versions.iter().map(|v| of("wire", v, &[])).collect();
+    all.extend(asked.iter().enumerate().map(|(i, v)| of(&format!("asks_{i}"), "1.0.0", &[("wire", v)])));
+    fixture_catalog(&all)
+}
+
+// Cargo 1.100.1 answers each of these the same way, with crates of these versions that ask with `^`: it takes the version, or it finds none
+// ("failed to select a version for `wire`") where one of two that use it names a pre-release and the other does not.
+#[test]
+fn a_pre_release_is_taken_only_by_who_names_one_of_the_same_numbers() {
+    let all = ["1.0.0", "1.1.0-rc.1", "1.1.0-rc.2", "1.1.0", "1.2.0-rc.1"];
+    for (asked, takes) in [
+        (&["1.1.0-rc.1"][..], Ok("1.1.0-rc.1")),
+        (&["1.1.0-rc.1", "1.1.0-rc.2"], Ok("1.1.0-rc.2")),
+        (&["1.1.0-rc.1", "1.1.0"], Ok("1.1.0")),
+        (&["1.0.0", "1.1.0-rc.1"], Err("asks_1@1.0.0 asks for wire@1.1.0-rc.1, a pre-release, and asks_0@1.0.0 asks for wire@1.0.0, which takes a release")),
+        (&["1.1.0-rc.1", "1.0.0"], Err("asks_0@1.0.0 asks for wire@1.1.0-rc.1, a pre-release, and asks_1@1.0.0 asks for wire@1.0.0, which takes a release")),
+        (&["1.1.0-rc.1", "1.2.0-rc.1"], Err("asks_1@1.0.0 asks for wire@1.2.0-rc.1, a pre-release, and asks_0@1.0.0 asks for wire@1.1.0-rc.1")),
+    ] {
+        let c = wires(&all, asked);
+        let direct: Vec<(String, &str)> = (0..asked.len()).map(|i| (format!("asks_{i}"), "1.0.0")).collect();
+        let direct = direct.iter().map(|(n, v)| (n.clone(), v.to_string())).collect();
+        let got = discover(both(&c), TOOLCHAIN_ID, &Roots::Project(direct), Mode::ForNewLock).map(|d| d.wanted()["wire"].clone());
+        match (got, takes) {
+            (Ok(got), Ok(want)) => assert_eq!(got, want, "{asked:?}"),
+            (Err(e), Err(why)) => assert!(e.code == Code::Resolution && e.to_string().contains(why), "{asked:?}: {e}"),
+            (got, want) => panic!("{asked:?}: {got:?}, want {want:?}"),
+        }
+    }
+    // A project that names no pre-release gets none, whatever is newer.
+    let c = wires(&all, &["1.0.0"]);
+    assert_eq!(discover(both(&c), TOOLCHAIN_ID, &Roots::Project(deps(&[("asks_0", "1.0.0")])), Mode::ForNewLock).unwrap().wanted()["wire"], "1.0.0");
+}
+
+// Bazel leaves what follows a plus sign out of a version, where it looks for a module and in what it answers. Who asks need not say it.
+#[test]
+fn build_metadata_is_kept_beside_what_bazel_knows() {
+    let c = wires(&["2.0.9+zstd.1.5.5"], &["2.0.9", "2.0.9+another"]);
+    let d = discover(both(&c), TOOLCHAIN_ID, &Roots::Project(deps(&[("asks_0", "1.0.0"), ("asks_1", "1.0.0")])), Mode::ForNewLock).unwrap();
+    assert_eq!(d.releases.keys().map(String::as_str).collect::<Vec<_>>(), ["asks_0@1.0.0", "asks_1@1.0.0", "wire@2.0.9+zstd.1.5.5"]);
+    assert_eq!(d.wanted()["wire"], "2.0.9+zstd.1.5.5");
+    let files = files(&d.exposed(&c), &test_toolchain(), &Sources { cas_dir: "/cas", ..Default::default() }).unwrap();
+    let text = |path: &str| String::from_utf8(files.get(path).unwrap_or_else(|| panic!("no {path} among {:?}", files.keys())).clone()).unwrap();
+    assert!(text("modules/can.wire/2.0.9/source.json").contains("\"strip_prefix\":\"wire-2.0.9+zstd.1.5.5\""));
+    assert!(text("modules/can.wire/metadata.json").contains("\"versions\":[\"2.0.9\"]"));
 }
 
 #[test]

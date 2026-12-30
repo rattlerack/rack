@@ -8,7 +8,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use rack_failure::{Code, Error, Result};
-use rack_schema::{self as schema, CanRecord, Cans, Envelope, Expr, ReviewPolicy};
+use rack_schema::version::{names_release, slot};
+use rack_schema::{self as schema, CanRecord, Cans, Envelope, Expr, Need, ReviewPolicy};
 
 use crate::decide::{CanFact, Reason, Snapshot, can_break};
 use crate::platforms::{FileFact, ProofFact, proof_fact_of};
@@ -18,17 +19,28 @@ use crate::store::{Root, can_fact_of, payload_hash, verify_signature};
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Places {
     pub catalog: Vec<CanRecord>,
-    pub beside: Vec<CanRecord>,
+    /// Each with the oldest rack that can use it.
+    pub beside: Vec<(CanRecord, String)>,
 }
 
 /// The place of every release, in the order in which they were published. The catalog lists one that a rack that reads
-/// the catalog alone can use: its licence is one of the first by itself, and the catalog has each release that it asks for.
+/// the catalog alone can use: it reads each version in the record, the licence is one of the first by itself, and the catalog has each release that it asks for.
+/// One in the list needs the newest of the racks that it and the releases that it asks for need.
 pub fn split(releases: &[CanRecord]) -> Places {
     let mut p = Places::default();
     for r in releases {
         let first = Expr::parse(&r.license).is_ok_and(|e| e.is_first());
-        let found = |(name, version): (&String, &String)| p.catalog.iter().any(|c| &c.name == name && &c.version == version);
-        if first && r.dependencies.iter().all(found) { p.catalog.push(r.clone()) } else { p.beside.push(r.clone()) }
+        // A rack from before the list takes three numbers of nine digits at the most, as a toolchain's version is, and refuses a whole
+        // catalog for any other.
+        let readable = r.dependencies.values().chain([&r.version]).all(|v| schema::check_version_string(v).is_ok());
+        let found = |(name, version): (&String, &String)| p.catalog.iter().any(|c| &c.name == name && names_release(version, &c.version));
+        if first && readable && r.dependencies.iter().all(found) {
+            p.catalog.push(r.clone());
+            continue;
+        }
+        let of = |(name, version): (&String, &String)| p.beside.iter().find(|(c, _)| &c.name == name && names_release(version, &c.version)).map(|(_, rack)| rack.as_str());
+        let rack = r.dependencies.iter().filter_map(of).chain([schema::rack_for(r)]).max_by(|a, b| schema::compare_versions(a, b)).expect("its own").to_string();
+        p.beside.push((r.clone(), rack));
     }
     p
 }
@@ -40,7 +52,10 @@ pub struct CansListing {
     pub payload_hash: String,
     pub previous_hash: Option<String>,
     pub catalog_hash: String,
+    /// Those that this rack reads.
     pub cans: Vec<CanFact>,
+    /// What every record says first.
+    pub needs: Vec<Need>,
     pub owners: BTreeMap<String, String>,
     pub proofs: Vec<ProofFact>,
 }
@@ -71,6 +86,7 @@ pub enum CansReason {
     Equivocation,
     BrokenChain,
     CanBroken(Reason),
+    NeedChanged,
     ProofWithdrawn,
 }
 
@@ -90,6 +106,7 @@ impl fmt::Display for CansReason {
             CansReason::Equivocation => "it has the trusted one's number with another payload (equivocation)",
             CansReason::BrokenChain => "it does not chain to the trusted one",
             CansReason::CanBroken(why) => return write!(f, "{why}"),
+            CansReason::NeedChanged => "it lacks a release that the trusted one has, or says that it needs another rack than it did",
             CansReason::ProofWithdrawn => "it withdraws a proof that the trusted one has",
         })
     }
@@ -114,7 +131,7 @@ pub fn decide_cans(prior: Option<&CansListing>, catalog: &Snapshot, owners: &BTr
     if !(c.review_optional || l.cans.iter().all(|r| r.reviewed)) {
         return Some(CansReason::Unreviewed);
     }
-    if l.cans.iter().any(|r| catalog.cans.iter().any(|o| r.name == o.name && r.version == o.version)) {
+    if l.needs.iter().any(|r| catalog.cans.iter().any(|o| r.name == o.name && slot(&r.version) == slot(&o.version))) {
         return Some(CansReason::ListedTwice);
     }
     if l.owners.iter().any(|(name, login)| owners.get(name).is_some_and(|o| o != login)) {
@@ -138,6 +155,7 @@ pub fn decide_cans(prior: Option<&CansListing>, catalog: &Snapshot, owners: &BTr
         return Some(CansReason::BrokenChain);
     }
     let broken = t.cans.iter().find_map(|r| can_break(r, &l.cans)).map(CansReason::CanBroken);
+    let broken = broken.or_else(|| (!t.needs.iter().all(|n| l.needs.contains(n))).then_some(CansReason::NeedChanged));
     broken.or_else(|| (!t.proofs.iter().all(|p| l.proofs.contains(p))).then_some(CansReason::ProofWithdrawn))
 }
 
@@ -149,6 +167,7 @@ pub fn cans_listing_of(p: &Cans, payload: &[u8]) -> std::result::Result<CansList
         previous_hash: p.previous_payload_sha256.clone(),
         catalog_hash: p.catalog_payload_sha256.clone(),
         cans: p.cans.iter().map(can_fact_of).collect::<std::result::Result<_, _>>()?,
+        needs: p.needs.clone(),
         owners: p.owners.clone(),
         proofs: p.proofs.iter().map(proof_fact_of).collect(),
     })

@@ -139,7 +139,7 @@ impl Library {
         let urls = self
             .toolchains
             .iter()
-            .map(|id| (id.clone(), format!("{RELEASES}/{}/release/{}/report-{id}.json", self.name, self.version)))
+            .map(|id| (id.clone(), format!("{RELEASES}/{}/release/{}/report-{id}.json", self.name, rack_schema::address_part(&self.version))))
             .collect();
         let active = self.state == Status::Active;
         CanRecord {
@@ -167,6 +167,7 @@ impl Library {
 
 /// The release registry's URL of a can archive, named as section 13.3 names it.
 pub fn can_asset_url(name: &str, version: &str, digest: &str) -> String {
+    let version = rack_schema::address_part(version);
     format!("{RELEASES}/{name}/release/{version}/can-{name}-{version}-{digest}.tar.gz")
 }
 

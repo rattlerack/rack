@@ -6,13 +6,14 @@
 //! in use never goes; and a revoked program is told of at most once a day. tests/model checks the two
 //! against each other. A defect is fixed in the model first.
 
-use rack_release::{Version, elapsed};
+use rack_release::elapsed;
+use rack_schema::Version;
 use rack_trust::Status;
 
 /// A toolchain that the registry checked a release with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Toolchain {
-    pub id: Version,
+    pub id: rack_release::Version,
     pub state: Status,
     /// The registry has a file of it for this computer.
     pub here: bool,
@@ -27,7 +28,7 @@ pub struct Release {
 }
 
 /// Why nothing is installed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Why {
     /// The catalog has no such version, or none at all.
     Unlisted,
@@ -37,22 +38,28 @@ pub enum Why {
     Revoked,
     /// None was asked for, and every one was yanked or revoked.
     NoneActive,
+    /// None was asked for, and those that are active are pre-releases, of which this is the newest.
+    PreReleasesAlone(Version),
     /// No active toolchain that it was checked with is there for this computer.
     NoToolchain,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Choice {
-    Take { version: Version, toolchain: Version },
+    Take { version: Version, toolchain: rack_release::Version },
     Refuse(Why),
 }
 
-/// The model's pick: the version asked for if it is active, or the newest active one where none is
+/// The model's pick: the version asked for if it is active, or the newest active release, and no pre-release, where none is
 /// asked for, with the newest toolchain that may build it here.
 pub fn pick(asked: Option<Version>, releases: &[Release]) -> Choice {
-    let newest = || releases.iter().filter(|r| r.state == Status::Active).map(|r| r.version).max();
-    let Some(version) = asked.or_else(newest) else {
-        return Choice::Refuse(if releases.is_empty() { Why::Unlisted } else { Why::NoneActive });
+    let active = || releases.iter().filter(|r| r.state == Status::Active).map(|r| &r.version);
+    let Some(version) = asked.or_else(|| active().filter(|v| v.is_release()).max().cloned()) else {
+        return Choice::Refuse(match active().max() {
+            _ if releases.is_empty() => Why::Unlisted,
+            None => Why::NoneActive,
+            Some(newest) => Why::PreReleasesAlone(newest.clone()),
+        });
     };
     let Some(release) = releases.iter().find(|r| r.version == version) else {
         return Choice::Refuse(Why::Unlisted);
@@ -62,7 +69,7 @@ pub fn pick(asked: Option<Version>, releases: &[Release]) -> Choice {
         Status::Revoked => Choice::Refuse(Why::Revoked),
         Status::Active => match release.toolchains.iter().filter(|t| t.state == Status::Active && t.here).map(|t| t.id).max() {
             None => Choice::Refuse(Why::NoToolchain),
-            Some(toolchain) => Choice::Take { version, toolchain },
+            Some(toolchain) => Choice::Take { version: release.version.clone(), toolchain },
         },
     }
 }
@@ -78,7 +85,7 @@ pub enum At {
 }
 
 /// A program that is installed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Standing {
     pub version: Version,
     /// It came from the registry, and not from a project's folder.
@@ -92,7 +99,7 @@ pub struct Standing {
 }
 
 /// What is asked for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Asked {
     pub version: Version,
     /// It is a project's, by --path.
@@ -113,7 +120,7 @@ pub enum Act {
 }
 
 /// The model's act.
-pub fn act(standing: Option<&Standing>, place: At, a: Asked) -> Act {
+pub fn act(standing: Option<&Standing>, place: At, a: &Asked) -> Act {
     if place == At::Other {
         return Act::Refuse;
     }
