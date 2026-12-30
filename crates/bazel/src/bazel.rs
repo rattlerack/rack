@@ -240,6 +240,9 @@ impl Workspace {
             format!("--local_resources=cpu={jobs}"),
             format!("--local_resources=memory={}", self.memory_mb),
             "--incompatible_strict_action_env".into(),
+            // The C compiler of a Mac needs it in each step that compiles or links C.
+            #[cfg(target_os = "macos")]
+            "--action_env=SDKROOT".into(),
             // Each action runs in Bazel's process-wrapper sandbox, a tree of its declared
             // inputs. Bazel's linux-sandbox would mount a sysfs, which the kernel refuses inside
             // rack's sandbox, where no sysfs is visible; rack's sandbox is the confinement

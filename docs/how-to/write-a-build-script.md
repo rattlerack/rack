@@ -83,6 +83,9 @@ What the script writes is compiled and proved as the rest of the crate is, contr
 
    `process` comes with the toolchain and needs no line.
 
+   On a Mac, `cc` is Apple's: that of Xcode if you selected one, and that of the Command Line Tools otherwise. rack links the program by the Command
+   Line Tools in either case, so [they have to be installed](install-rack.md#what-a-mac-needs) beside Xcode too: `xcode-select --install`.
+
 3. Run `rack lock`, and then `rack build`. `rack verify` lists the contracts that the proofs take on trust. [What is proved](../reference/cli.md#foreign-code) is
    less where C calls back into the program, and on a Mac.
 

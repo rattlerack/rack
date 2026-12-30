@@ -129,6 +129,8 @@ fn base_env(root: &str) -> BTreeMap<String, String> {
         #[cfg(target_os = "linux")]
         ("BAZEL_LINKLIBS", "-lm"),
         #[cfg(target_os = "macos")]
+        ("CC", crate::macos::CC),
+        #[cfg(target_os = "macos")]
         ("SDKROOT", crate::macos::SDK),
     ]
     .into_iter()

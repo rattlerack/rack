@@ -24,10 +24,14 @@ use crate::watch::{Watch, users_processes};
 /// Apple's Command Line Tools: the C toolchain, at the one place where they are installed.
 const DEVELOPER_TOOLS: &str = "/Library/Developer/CommandLineTools";
 
-/// What the environment has of a Mac's own. The tools are found themselves, and not by the programs of
+/// What the environment has of a Mac's own. Most of the tools are found themselves, and not the programs of
 /// the same names in /usr/bin, which look for the Xcode that the user selected and write a cache of
 /// their own. macOS has some that a build needs in its folders for administration, such as /sbin/sha256sum.
 pub(crate) const PATH: &str = "/Library/Developer/CommandLineTools/usr/bin:/usr/bin:/bin:/usr/sbin:/sbin";
+/// The C compiler, for Bazel, which looks for gcc otherwise. The Command Line Tools' gcc is a program like those in
+/// /usr/bin: it asks for the selected Xcode, which a build cannot read.
+pub(crate) const CC: &str = "/Library/Developer/CommandLineTools/usr/bin/clang";
+/// Where that compiler finds the system's headers and libraries: started by itself, it knows none.
 pub(crate) const SDK: &str = "/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk";
 
 const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";

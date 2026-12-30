@@ -19,7 +19,7 @@ use crate::Scratch;
 use crate::common::{cmd, input, run, test_limits};
 use crate::try_one::{refused_inside, trying};
 
-pub const TESTS: [Test; 19] = [
+pub const TESTS: [Test; 20] = [
     ("init_refuses_outside_the_sandbox", init_refuses_outside_the_sandbox),
     ("the_probe_holds", the_probe_holds),
     ("the_users_files_cannot_be_read", the_users_files_cannot_be_read),
@@ -38,6 +38,7 @@ pub const TESTS: [Test; 19] = [
     ("a_sandbox_ends_with_a_rack_that_is_killed", a_sandbox_ends_with_a_rack_that_is_killed),
     ("limits_hold", limits_hold),
     ("a_c_program_is_compiled", a_c_program_is_compiled),
+    ("a_step_of_bazels_compiles_c", a_step_of_bazels_compiles_c),
     ("the_systems_programs_are_found_by_name", the_systems_programs_are_found_by_name),
 ];
 
@@ -392,5 +393,23 @@ fn a_c_program_is_compiled() -> Outcome {
     let project = input(&dir, "project", &[("h.c", "#include <stdio.h>\nint main(void) { puts(\"built\"); }\n")]);
     let (res, out, err) = run(&sandbox()?, Spec { input: Some(project), command: cmd("cc -o h h.c && ./h"), limits: test_limits(), ..Spec::default() });
     assert!(res.exit_code == 0 && out == "built\n", "{res:?} {out} {err}");
+    Ok(())
+}
+
+// Bazel's rules for C take the program that CC names, or else gcc, by the sandbox's PATH. A step runs it with a PATH of Bazel's own and, of
+// the sandbox's variables, with those alone that rack has Bazel hand on. The Command Line Tools' gcc looks for the Xcode that the user selected.
+fn a_step_of_bazels_compiles_c() -> Outcome {
+    if !Path::new("/Library/Developer/CommandLineTools/usr/bin/clang").exists() {
+        return Err("needs Apple's Command Line Tools".into());
+    }
+    let dir = Scratch::new("step");
+    let project = input(&dir, "project", &[("h.c", "#include <stdio.h>\nint main(void) { puts(\"built\"); }\n")]);
+    let manifest = rack_schema::ToolchainManifest::parse(include_bytes!("../../../../testdata/init/toolchain.json")).unwrap();
+    let w = Workspace { toolchain: "/x".into(), manifest, input: project.clone(), cas: None, registries: vec![], jobs: 1, memory_mb: 1, limits: test_limits(), links: BTreeMap::new(), progress: Default::default(), results: None, shared: None, run_under: None, validations: true, proof_files: None };
+    let handed_on: String = w.argv("", "build", &["//:a".into()]).iter().filter_map(|a| a.strip_prefix("--action_env=")).map(|name| format!("{name}=\"${name}\" ")).collect();
+    let step = format!("env -i PATH=/bin:/usr/bin:/usr/local/bin TMPDIR=\"$TMPDIR\" {handed_on}\"$compiler\"");
+    let script = format!("compiler=$(command -v \"${{CC:-gcc}}\") && {step} -c -o h.o h.c && {step} -o h h.o && ./h");
+    let (res, out, err) = run(&sandbox()?, Spec { input: Some(project), command: cmd(&script), limits: test_limits(), ..Spec::default() });
+    assert!(res.exit_code == 0 && out == "built\n" && err.is_empty(), "{res:?} {out} {err}");
     Ok(())
 }
