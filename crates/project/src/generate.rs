@@ -422,10 +422,15 @@ fn build_file(m: &Manifest, staging: &Staging) -> Result<Vec<u8>> {
         b.push_str(")\n");
     }
     if has_tests {
+        // The tests are a program too, and the options for the linker that a script gives go to its crate's own programs alone.
+        let over_script = match shown.script && shown.calls_foreign() {
+            true => format!("    build_script = {0},\n    cc_deps = [{0}],\n", starlark(&script)),
+            false => "    cc_deps = [],\n".into(),
+        };
         let proved = match (linked.tests.any(), no_verdict) {
             (false, None) => String::new(),
             (false, Some(_)) => "    proved = False,\n".into(),
-            (true, _) => format!("    cc_deps = [],\n{}", proved_over(&linked.tests, staging.loads_foreign_code, no_verdict.is_none())),
+            (true, _) => format!("{over_script}{}", proved_over(&linked.tests, staging.loads_foreign_code, no_verdict.is_none())),
         };
         b.push_str(&format!("\nrattle_test(\n    name = {},\n    crate = {},\n{proved})\n", starlark(&test_target(&m.name)), starlark(&format!(":{}", m.name))));
     }

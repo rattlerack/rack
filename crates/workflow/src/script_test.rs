@@ -225,6 +225,9 @@ fn each_of_cargos_words_for_the_linker_counts() {
         s.build();
         assert!(s.f.said().contains(&format!("app: rack makes no shared library, so this changes nothing: {word}=-s")), "{}", s.f.said());
     }
+    let s = over_c("echo cargo::rustc-link-arg-tests=-s");
+    s.build();
+    assert!(s.f.said().contains("app: rack cannot give the tests alone an option for the linker, so this changes nothing: cargo::rustc-link-arg-tests=-s."), "{}", s.f.said());
 }
 
 /// A program that calls C, with this build script.

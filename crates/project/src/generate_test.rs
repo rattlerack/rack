@@ -362,8 +362,18 @@ fn a_program_names_the_crates_whose_foreign_code_it_is_linked_with() {
     let lib = manifest("crc", "lib", "0.1.0", "0.1.0", &[]);
     for (shown, libraries) in [(calls, ""), (scripted, "\":crc.build_script\"")] {
         let library = own(&lib, shown, &Linked::alone("crc", shown));
-        assert!(library.contains(&format!("    cc_deps = [{libraries}],\n)\n")) && library.contains("    cc_deps = [],\n    axioms = [\n        \"crc\",\n    ],\n"), "{library}");
+        assert!(library.contains(&format!("    cc_deps = [{libraries}],\n)\n")) && library.contains(&format!("    cc_deps = [{libraries}],\n    axioms = [\n        \"crc\",\n    ],\n")), "{library}");
         assert_eq!(library.matches("axioms").count(), 1, "a library's own proofs take nothing on trust that has to be named: {library}");
+    }
+    // Its tests are a program of their own, which takes the options for the linker that the script gives, as the crate's program does.
+    let tests_of = |text: &str| text.split("rattle_test(").nth(1).unwrap().to_string();
+    let tests = tests_of(&own(&lib, scripted, &Linked::alone("crc", scripted)));
+    assert!(tests.contains("    crate = \":crc\",\n    build_script = \":crc.build_script\",\n    cc_deps = [\":crc.build_script\"],\n    axioms = ["), "{tests}");
+    // A script that links nothing gives them none, whatever is below the crate.
+    let quiet = Shown { script: true, ..TESTED };
+    for (shown, linked) in [(quiet, Linked::alone("crc", quiet)), (quiet, linked.clone()), (calls, Linked::alone("crc", calls))] {
+        let tests = tests_of(&own(&lib, shown, &linked));
+        assert!(!tests.contains("build_script"), "{tests}");
     }
     // A library that has none itself says nothing of what is below it, but for its tests.
     let above = own(&lib, TESTED, &linked);

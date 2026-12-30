@@ -172,6 +172,7 @@ fn in_plain_words(m: &Manifest, said: &str) -> Result<String> {
                 None => return Err(refused(&m.name, format!("printed a line that rack does not know: {line}"))),
             },
             Some(("rustc-link-arg-cdylib" | "rustc-cdylib-link-arg", _)) => lines.push(format!("cargo::warning=rack makes no shared library, so this changes nothing: {line}")),
+            Some(("rustc-link-arg-tests", option)) => lines.push(format!("cargo::warning=rack cannot give the tests alone an option for the linker, so this changes nothing: {line}. The program and the tests both take `cargo::rustc-link-arg={option}`")),
             _ => lines.push(line.to_string()),
         }
     }

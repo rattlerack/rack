@@ -140,6 +140,15 @@ pub fn a_build_script_compiles_c_that_the_program_calls() -> Outcome {
     let report = fs::read_to_string(text(&verified["trustReportPath"])).unwrap();
     assert!(report.contains("`app::ffi::sum`, of the symbol `sum`") && report.contains("rack ran the build script of app"), "{report}");
 
+    // An option for the linker alone brings the function: the program takes it, and its tests, which are a program of their own.
+    let by_option = COMPILES.replacen("cargo::rustc-link-lib=static=sum", "cargo::rustc-link-arg={object}", 1);
+    assert_ne!(by_option, COMPILES);
+    fs::write(app.join("build.rt"), by_option.replace("    run(Command::new(\"ar\").args([\"crs\", format!(\"{out}/libsum.a\").as_str(), object.as_str()]));\n", "")).unwrap();
+    a.cli(&rack, &app, 0, &["build"]);
+    assert_eq!(a.raw(&rack, &app, &["run"]).code, 42);
+    a.cli(&rack, &app, 0, &["test"]);
+    fs::write(app.join("build.rt"), COMPILES).unwrap();
+
     // Where C calls back, the program is built and said to be unchecked as a whole.
     edit(&app.join("src/main.rt"), "fn main() -> u8 {\n    if ", "fn main() -> u8 {\n    if called::atexit(called::last) == 0 && ");
     let source = fs::read_to_string(app.join("src/main.rt")).unwrap();
