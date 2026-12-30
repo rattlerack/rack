@@ -13,7 +13,7 @@ use rack_registrytest::Outcome;
 use crate::build_scripts::with_toolchain;
 
 /// What the functions of a program may do, by lines of the table in its specs/Allows.antt.
-fn allows(lines: &str) -> String {
+pub fn allows(lines: &str) -> String {
     format!(
         "from Prim.Native.String use String\nfrom RattleDescriptions.Mode use Allowance, allocations, no_more\nfrom std.List use List, [], ◌∷◌\n\nabbrev pub allowances {{𝓁}} : List (String × Allowance {{𝓁}})\nallowances = [\n{lines}]\n"
     )
@@ -94,7 +94,7 @@ pub fn a_package_has_several_programs() -> Outcome {
 }
 
 /// Every file below a folder, by its path there.
-fn files(dir: &Path) -> BTreeSet<String> {
+pub fn files(dir: &Path) -> BTreeSet<String> {
     let mut found = BTreeSet::new();
     for e in fs::read_dir(dir).into_iter().flatten().map(|e| e.unwrap()) {
         let name = e.file_name().into_string().unwrap();
@@ -177,10 +177,8 @@ fn set_version(app: &Path, plain: &str, version: &str) {
     fs::write(app.join("rack.toml"), plain.replace("version = \"0.1.0\"", &format!("version = \"{version}\""))).unwrap();
 }
 
-pub fn a_package_is_installed_with_what_its_script_leaves() -> Outcome {
-    let (rack, a, _site) = with_toolchain("e2e-install-dir", |_| vec![])?;
-    a.cli(&rack, &a.work(), 0, &["init", "viewer", "--kind", "bin"]);
-    let app = a.work().join("viewer");
+/// Has the new project in `app` be the package viewer: two programs of its own, and what its build script leaves beside them.
+pub fn lay_viewer(app: &Path) {
     for gone in ["src/main.rt", "specs", "proofs"] {
         rack_project::remove_tree(&app.join(gone)).unwrap();
     }
@@ -192,6 +190,13 @@ pub fn a_package_is_installed_with_what_its_script_leaves() -> Outcome {
     for (file, text) in [("build.rt", LEAVES), ("c/launcher.c", LAUNCHER), ("c/counts.c", COUNTS), ("words.txt", words), ("src/bin/a-helper.rt", &ends_with(20)), ("src/bin/idle.rt", &ends_with(0))] {
         fs::write(app.join(file), text).unwrap();
     }
+}
+
+pub fn a_package_is_installed_with_what_its_script_leaves() -> Outcome {
+    let (rack, a, _site) = with_toolchain("e2e-install-dir", |_| vec![])?;
+    a.cli(&rack, &a.work(), 0, &["init", "viewer", "--kind", "bin"]);
+    let app = a.work().join("viewer");
+    lay_viewer(&app);
     let plain = fs::read_to_string(app.join("rack.toml")).unwrap();
     a.cli(&rack, &app, 0, &["lock"]);
     let installed = a.cli(&rack, &app, 0, &["install", "--path", "."]);

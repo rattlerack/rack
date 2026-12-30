@@ -48,7 +48,7 @@ fn main() {
             std::process::exit(rack_bazel::init(&args[2..]));
         }
     }
-    let tests: [Test; 33] = [
+    let tests: [Test; 34] = [
         ("embeds_the_fixture_root", consumer::embeds_the_fixture_root),
         ("consumer_over_https", consumer::consumer_over_https),
         ("rack_updates_itself_over_https", updates::rack_updates_itself_over_https),
@@ -63,6 +63,7 @@ fn main() {
         ("a_library_has_one_owner_who_tells_of_it", build_scripts::a_library_has_one_owner_who_tells_of_it),
         ("a_pre_release_is_added_locked_and_built", pre_releases::a_pre_release_is_added_locked_and_built),
         ("a_package_has_several_programs", several::a_package_has_several_programs),
+        ("a_package_of_several_programs_is_published_and_installed", programs::a_package_of_several_programs_is_published_and_installed),
         ("a_package_is_installed_with_what_its_script_leaves", several::a_package_is_installed_with_what_its_script_leaves),
         ("a_program_for_the_whole_computer_makes_user_namespaces", several::a_program_for_the_whole_computer_makes_user_namespaces),
         ("proof_results_are_reused", proof_results::proof_results_are_reused),
