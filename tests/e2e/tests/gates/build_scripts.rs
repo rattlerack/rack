@@ -27,8 +27,9 @@ fn main() {
 const PROGRAM: &str = "//! Ends with what its build script wrote.\n\ninclude!(concat!(env!(\"OUT_DIR\"), \"/twice.rt\"));\n\n#[total]\nfn main() -> u8 {\n    twice()\n}\n\n#[test]\nfn is_fourteen() {\n    assert!(twice() == 14);\n}\n";
 const FAILS: &str = "#![dialect(Rust)]\nfn main() {\n    println!(\"looked for zlib\");\n    println!(\"cargo::error=install zlib first\");\n}\n";
 
-/// The rack under test, a site whose registry has the toolchain and these cans, and that toolchain, installed; or why there is none to test.
-fn with_toolchain(name: &str, cans: impl Fn(&str) -> Vec<Library>) -> Result<(PathBuf, Site, Origin), String> {
+/// The rack under test, a site whose registry has the toolchain and these cans, and a place there with that toolchain installed; or why there is
+/// none to test.
+fn with_toolchain(name: &str, cans: impl Fn(&str) -> Vec<Library>) -> Result<(PathBuf, Place, (Site, Origin)), String> {
     let (rack, archive) = real_toolchain()?;
     let manifest = manifest_of(&archive);
     let at = format!("{}{}/{}", rack_schema::TOOLCHAIN_ARCHIVE_TOP_PREFIX, manifest.id, rules_file(&manifest.bazel));
@@ -44,12 +45,11 @@ fn with_toolchain(name: &str, cans: impl Fn(&str) -> Vec<Library>) -> Result<(Pa
     let a = site.place("a");
     a.rack(&rack, 0, &["toolchain", "install", &manifest.id]);
     a.rack(&rack, 0, &["toolchain", "default", &manifest.id]);
-    Ok((rack, site, origin))
+    Ok((rack, a, (site, origin)))
 }
 
 pub fn a_build_script_writes_source_that_is_proved() -> Outcome {
-    let (rack, site, _origin) = with_toolchain("e2e-build-scripts", |_| vec![])?;
-    let a = site.place("a");
+    let (rack, a, _site) = with_toolchain("e2e-build-scripts", |_| vec![])?;
     a.cli(&rack, &a.work(), 0, &["init", "app", "--kind", "bin"]);
     let app = a.work().join("app");
     let runs = a.work().join("runs");
@@ -120,8 +120,7 @@ const CALLS_C: &str = "//! Ends with a sum that C makes.\n\nmod ffi {\n    unsaf
 const CALLED_BACK: &str = "\nmod called {\n    unsafe extern \"C\" {\n        pub safe fn atexit(last: extern \"C\" fn()) -> i32;\n    }\n    pub extern \"C\" fn last() {}\n}\n";
 
 pub fn a_build_script_compiles_c_that_the_program_calls() -> Outcome {
-    let (rack, site, _origin) = with_toolchain("e2e-foreign-code", |_| vec![])?;
-    let a = site.place("a");
+    let (rack, a, _site) = with_toolchain("e2e-foreign-code", |_| vec![])?;
     a.cli(&rack, &a.work(), 0, &["init", "app", "--kind", "bin"]);
     let app = a.work().join("app");
     for (file, text) in [("build.rt", COMPILES), ("sum.c", SUM), ("src/main.rt", CALLS_C)] {
@@ -165,8 +164,7 @@ fn crc(toolchain: &str) -> Vec<Library> {
 }
 
 pub fn a_can_with_c_and_a_build_script_is_used() -> Outcome {
-    let (rack, site, _origin) = with_toolchain("e2e-can-with-c", crc)?;
-    let a = site.place("a");
+    let (rack, a, _site) = with_toolchain("e2e-can-with-c", crc)?;
     a.cli(&rack, &a.work(), 0, &["init", "user", "--kind", "bin"]);
     let user = a.work().join("user");
     fs::write(user.join("src/main.rt"), "//! Ends with sums of the can sums.\n\nfn main() -> u8 {\n    if sums::sum(&[20, 15]) == 35 { sums::seven() } else { 1 }\n}\n").unwrap();
