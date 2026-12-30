@@ -4,11 +4,13 @@
 //! INIT_COMMAND, it runs the init. Otherwise it runs the tests its arguments name, by substring,
 //! or exactly with --exact. They run only when RACK_SUPPORTED_HOST=1 says they run on a supported
 //! host (which rack doctor passes, started as the only process of a delegated cgroup scope)
-//! and RACK_TEST_TOOLCHAIN names an unpacked toolchain folder, and are skipped otherwise.
+//! and RACK_TEST_TOOLCHAIN names an unpacked toolchain folder, and are skipped otherwise. The one that installs a toolchain needs its archive
+//! in place of that, in RACK_TEST_ARCHIVE.
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rack_bazel::{BUILD_LIMITS, Confine, Limits, Sandbox};
@@ -32,7 +34,8 @@ fn main() {
         quick(&s, &staged(&dir, &m, &toolchain_dir, &toolchain, vec![], None), Path::new(&args[3]), None).0.unwrap();
         return;
     }
-    let tests: [Test; 19] = [
+    let tests: [Test; 20] = [
+        ("a_program_calls_the_c_that_its_build_script_compiled", a_program_calls_the_c_that_its_build_script_compiled),
         ("a_build_that_fills_its_scratch_decides_nothing", a_build_that_fills_its_scratch_decides_nothing),
         ("a_check_that_fills_its_scratch_decides_nothing", a_check_that_fills_its_scratch_decides_nothing),
         ("a_member_is_proved_without_the_tests_below", a_member_is_proved_without_the_tests_below),
@@ -1115,5 +1118,103 @@ fn quick_check_survives_a_kill() -> Outcome {
     assert_eq!(got.unwrap(), Trial::Passed);
     assert_eq!(said, [format!("preparing toolchain {} for quick checks, once for all projects", toolchain.id), "preparing example for quick checks".into()]);
     assert_eq!(temps(), Vec::<PathBuf>::new(), "what the killed checks left is still there");
+    Ok(())
+}
+
+/// Compiles sum.c by the computer's C compiler.
+const COMPILES: &str = r#"#![dialect(Rust)]
+use process::Command;
+use std::env;
+
+fn run(command: &mut Command) {
+    assert!(command.status().unwrap().success());
+}
+
+fn main() {
+    let out = env::var("OUT_DIR").unwrap();
+    let object = format!("{out}/sum.o");
+    run(Command::new("cc").args(["-O2", "-c", "sum.c", "-o", object.as_str()]));
+    run(Command::new("ar").args(["crs", format!("{out}/libsum.a").as_str(), object.as_str()]));
+    println!("cargo::rustc-link-search=native={out}");
+    println!("cargo::rustc-link-lib=static=sum");
+    println!("cargo::rerun-if-changed=sum.c");
+}
+"#;
+const SUM: &str = "#include <stddef.h>\nunsigned sum(const unsigned char *all, size_t n) {\n    unsigned s = 0;\n    while (n--) s += all[n];\n    return s;\n}\n";
+const CALLS_C: &str = "//! Ends with a sum that C makes.\n\nmod ffi {\n    unsafe extern \"C\" {\n        #[total]\n        pub safe fn sum(all: &[u8]) -> u32;\n    }\n}\n\nfn main() -> u8 {\n    if ffi::sum(&[20, 20, 2]) == 42 { 42 } else { 1 }\n}\n\n#[test]\nfn sums() {\n    assert!(ffi::sum(&[1, 2]) == 3);\n}\n";
+
+// What the end-to-end gate of the same shows through rack's command line, which runs on Linux alone: a toolchain is installed from its archive, and
+// a project's build script compiles C, which the program then calls. On a Mac such a program gets no verdict, and its foreign code is beside it.
+fn a_program_calls_the_c_that_its_build_script_compiled() -> Outcome {
+    use rack_registrytest::{Catalog, Origin, platform_record, record, root};
+    if std::env::var("RACK_SUPPORTED_HOST").as_deref() != Ok("1") {
+        return Err("needs a supported host: run with RACK_SUPPORTED_HOST=1".into());
+    }
+    let Some(archive) = std::env::var_os("RACK_TEST_ARCHIVE") else {
+        return Err("needs a toolchain's archive for this platform: set RACK_TEST_ARCHIVE to it".into());
+    };
+    let archive = fs::read(archive).unwrap();
+    let top = tar::Archive::new(flate2::read::GzDecoder::new(&archive[..])).entries().unwrap().next().unwrap().unwrap().path().unwrap().components().next().unwrap().as_os_str().to_str().unwrap().to_string();
+    let manifest = rack_transport::read_member(&archive[..], &format!("{top}/{}", rack_schema::TOOLCHAIN_MANIFEST_NAME), 1 << 20).unwrap().unwrap();
+    let manifest = ToolchainManifest::parse(&manifest).unwrap();
+
+    let (home, origin, issued) = (Home::new("staged-c"), Origin::new(), Time::now().add(-60));
+    let on_mac = manifest.target == rack_schema::MACOS_ARM64;
+    // The catalog names Linux's file, and the list beside it a Mac's.
+    let linux = ToolchainManifest { target: rack_schema::TOOLCHAIN_TARGET.into(), ..manifest.clone() };
+    let r = record(&linux, &archive, rack_schema::Status::Active, issued);
+    let files = if on_mac { vec![platform_record(&manifest, &archive, rack_schema::MACOS_ARM64, issued)] } else { vec![] };
+    files.iter().for_each(|f| origin.put_file(f, archive.clone()));
+    // It is large, and what this process holds counts against what a build may have.
+    origin.put_toolchain(&r, archive);
+    Catalog { sequence: 1, issued, previous: None, toolchains: vec![r], cans: vec![], files, before: None }.serve(&origin);
+    let (catalog_policy, archive_policy, toolchain_policy, recorded_policy) = origin.policies();
+    let at = home.path().join("home");
+    let manager = rack_toolchain::Manager {
+        dirs: rack_toolchain::Dirs::from_env(|k| (k == "HOME").then(|| at.clone().into_os_string())).unwrap(),
+        root: root(),
+        catalog_policy,
+        archive_policy,
+        toolchain_policy,
+        recorded_policy,
+        host: rack_toolchain::Host::system(),
+        now: None,
+        lock_wait: Duration::from_secs(10),
+        progress: Default::default(),
+        told_old: Default::default(),
+    };
+    let cancel = Cancel::new();
+    manager.install(&cancel, &manifest.id).unwrap();
+
+    let sandbox = || Sandbox::new().map(|s| Box::new(s) as Box<dyn Confine>);
+    let e = rack_workflow::Env {
+        manager: &manager,
+        sandbox: &sandbox,
+        jobs: 4,
+        memory_mb: manager.host.memory_to_plan().unwrap(),
+        limits: manager.host.bounds(BUILD_LIMITS).unwrap(),
+        run_limits: manager.host.bounds(rack_bazel::RUN_LIMITS).unwrap(),
+        progress: Default::default(),
+        lock_wait: Duration::from_secs(10),
+        cancel: &cancel,
+    };
+    let dir = rack_project::init(home.path(), "app", "bin", &manifest).unwrap().path;
+    for (file, text) in [("build.rt", COMPILES), ("sum.c", SUM), ("src/main.rt", CALLS_C)] {
+        fs::write(dir.join(file), text).unwrap();
+    }
+    let here = rack_workflow::Pick::Here;
+    rack_workflow::lock(&e, &dir, &rack_workflow::LockOptions { regenerate: false, update: vec![] }).unwrap();
+    rack_workflow::check(&e, &dir, &here, false, None).unwrap();
+    let built = rack_workflow::build(&e, &dir, &here, false).unwrap();
+    assert!(built.proofs_checked, "{built:?}");
+    let (out, errs) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())));
+    let status = rack_workflow::run(&e, &dir, &here, false, &[], out, errs.clone()).unwrap();
+    assert_eq!(status, 42, "{}", String::from_utf8_lossy(&errs.lock().unwrap()));
+    let verified = rack_workflow::verify(&e, &dir, &here, false, None).unwrap();
+    assert_eq!((verified.scripts.clone(), verified.over_foreign.is_empty()), (vec!["app".to_string()], !on_mac), "{verified:?}");
+    if !on_mac {
+        let assumed: Vec<_> = verified.assumed["app"].iter().map(|a| (a.krate.as_str(), a.symbol.as_str())).collect();
+        assert_eq!(assumed, [("app", "sum")]);
+    }
     Ok(())
 }
