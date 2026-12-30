@@ -16,12 +16,13 @@ rack is the package manager and build tool of this project, which uses Rattle to
 |---|---|
 | `rack.toml` | The project's name, kind (`bin` or `lib`), version, toolchain and dependencies |
 | `src/`, `specs/`, `proofs/`, `lemmas/` | The code with its contracts, what the contracts say, their proofs, and lemmas for other crates |
+| `build.rt` | A build script, if the project has one. rack compiles it and runs it before the crate, outside the sandbox, with the person's rights and the network. Only some toolchains can run one: `rack lock` says so. |
 | `rack.lock`, `MODULE.bazel`, `BUILD.bazel` | Written by `rack lock`. Never edit them. Commit them with `rack.toml`. |
 | `rack-workspace.toml` | In a folder above, if several projects share one lock. `rack.lock` is then beside it. |
 
 All of these are committed. What rack makes, such as programs and logs, is in its cache and never in the project: `rack path` prints where.
 
-rack is the only way to build here. It runs the compiler and the proof checker in a sandbox of its own, so don't call them yourself.
+rack is the only way to build here. It runs the compiler and the proof checker in a sandbox of its own, so don't call them yourself. No proof covers what a build script does, nor the C that a program calls: a contract on an `extern` function is taken on trust, so say so when a proof rests on one. `rack verify` lists them.
 
 ## The loop
 

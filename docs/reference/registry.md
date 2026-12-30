@@ -232,6 +232,19 @@ error: can frames@1.0.0 has an invalid rack.toml: line 8: large: is not a known 
 The can is as it was published: [update rack](../how-to/install-rack.md#update-and-remove), and it is taken. A newer rack says so itself
 for a key that it does not know. An older one uses every other can as before.
 
+### A can that an older rack does not take
+
+Cans with a [build script](cli.md#build-scripts) or with [C](cli.md#foreign-code) came later than others. A rack knows both if `rack add --help` names `--build`. The catalog does not say which cans have
+them, and an older rack refuses such a can with `INTEGRITY` (exit 4) once it has fetched it, also where another can of the project needs it:
+
+```text
+error: can snakebyte@1.0.0 holds build.rt, which a can may not
+error: can snakebyte@1.0.0 has a BUILD.bazel that is not what rack generates from its rack.toml and sources
+```
+
+The can is as it was published: [update rack](../how-to/install-rack.md#update-and-remove), and it is taken. The project needs a toolchain that can run a build script too, one that the can was checked with.
+Where it selects another, each rack says so before it fetches anything.
+
 ## A can's page
 
 Each can has a page on [rattlerack.com](https://rattlerack.com):

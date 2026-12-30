@@ -42,8 +42,8 @@ A library or a program can be published when:
   ISC or Zlib, and its `LICENSE` file is that licence's text;
 - its Bazel files are the ones rack generates: no hand-written rule, hook,
   unproved module or axiom;
-- it calls no crate of Rust. It may [call C](../reference/cli.md#foreign-code) and bring a [build script](write-a-build-script.md): each needs rack 0.361 or newer, of you
-  and of whoever uses the crate;
+- it calls no crate of Rust. It may [call C](../reference/cli.md#foreign-code) and bring a [build script](write-a-build-script.md): whoever uses the crate then needs
+  [a rack that knows them](../reference/registry.md#a-can-that-an-older-rack-does-not-take);
 - rack can read its items for [its reference](#read-its-reference): `rack doc` shows that it can, or names the file, the line and why;
 - its can holds only [the files a can may have](#know-what-the-can-holds), every
   one regular, not executable, not hidden and text. With a build script the can has the crate's other files too;

@@ -215,7 +215,7 @@ fn registry_staged(e: &Env, inst: &Installed, shared: Option<&Path>, req: &Check
     let (shown, linked) = &st.code[&st.targets[0]];
     let want = rack_project::generate_build_over(&st.workspace.members[0].manifest, *shown, linked)?;
     if fs::read(st.top.join(rack_project::BUILD_FILE)).ok().as_deref() != Some(&want) {
-        return Err(rack_publish::policy_error(rack_publish::RULE_GENERATED, rack_project::BUILD_FILE, "BUILD.bazel does not name the crates below it that have foreign code as their sources have it: `rack lock` writes it so"));
+        return Err(not_named(&st.targets[0], linked));
     }
     if rack_project::project_has_script(&st.top)? || st.cans.values().any(|can| can.shown.script) {
         if !inst.can_run_build_scripts()? {
@@ -362,6 +362,23 @@ pub fn can_prepare(e: &Env, dir: &Path, out: &Path) -> Result<Prepared> {
     result
 }
 
+/// The refusal of a can whose BUILD.bazel does not name the crates below it that have foreign code. Its author can have rack write the file. A recipe
+/// is read before the cans below the crate are at hand, so rack cannot do it for one.
+fn not_named(name: &str, linked: &rack_project::Linked) -> Error {
+    let below: Vec<&str> = linked.program.crates.iter().chain(&linked.tests.crates).map(String::as_str).filter(|n| *n != name).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+    let (which, what) = match &below[..] {
+        [] => ("no crate below it calls C any more".to_string(), "names some that do"),
+        [one] => (format!("the can {one}, which {name} uses, calls C"), "does not name it"),
+        all => (format!("the cans {}, which {name} uses, call C", all.join(", ")), "does not name them"),
+    };
+    rack_publish::policy_error(
+        rack_publish::RULE_GENERATED,
+        rack_project::BUILD_FILE,
+        format!("{which}, and the BUILD.bazel of {name} {what}: the proofs would rest on that code without saying so. If you are the crate's author, run `rack lock` in its folder, which writes the file, and commit it. If you package somebody else's crate by a recipe, it cannot be done: a recipe does not know what the cans below a crate call. The crate's author can then publish it, with a rack.toml of their own"),
+    )
+    .with("cans", below.join(","))
+}
+
 /// Resolves the crate in `top` from the latest catalog alone, as whoever uses its can will.
 #[allow(clippy::too_many_arguments)]
 fn alone(e: &Env, p: &Project, top: &Path, (manifest, text): (&Manifest, &[u8]), cat: &Catalog, record: &ToolchainRecord, inst: &Installed, generate: &dyn Fn(&rack_project::CanCode) -> Result<Vec<Generated>>) -> Result<Candidate> {
@@ -373,7 +390,7 @@ fn alone(e: &Env, p: &Project, top: &Path, (manifest, text): (&Manifest, &[u8]),
     let Resolved { lock: l, held, generated, cans } = resolve_lock(e, p, st.clone(), cat, record, inst, generate)?;
     if generated.iter().any(|g| g.build.as_deref() != Some(&g.want_build)) {
         held.release();
-        return Err(Error::new(Code::StaleLock, format!("the {} of {} does not name the crates below it that have foreign code as the registry has them: run `rack lock`", rack_project::BUILD_FILE, manifest.name)));
+        return Err(not_named(&manifest.name, &alone.code(top, &foreign_code_of(&cans))?[&manifest.name].1));
     }
     step.done("from the registry alone, as the can will be");
     let roots = st.roots();

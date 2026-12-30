@@ -904,7 +904,7 @@ packets = "1.0.0"
 | `large` | `true` when [proving the crate takes more memory than there is](../how-to/troubleshoot.md#a-limit-that-stops-a-build): its theorem is then proved with 4 threads in place of 12, and no other theorem beside it, and in a workspace the crate has [a build of its own](#large-members). It changes nothing of what is proved; may be left out when it is `false`. It needs rack 0.337 or newer, and so does whoever uses [a published can with it](registry.md#a-can-with-a-key-that-an-older-rack-does-not-know) |
 | `host` | for a program alone: [what it needs of the computer](#what-a-program-needs-of-the-computer); may be left out |
 | `dependencies` | each direct dependency's minimum version, by name, in any number; may be left out |
-| `build-dependencies` | the same for the cans that [the build script](#build-scripts) uses. One of them may be in either of the other tables too. It needs rack 0.361 or newer |
+| `build-dependencies` | the same for the cans that [the build script](#build-scripts) uses. One of them may be in either of the other tables too |
 | `test-dependencies` | the same for the cans that [only the tests need](#cans-for-the-tests-alone); a can is here or in `dependencies`, not in both. It needs rack 0.320 or newer |
 
 rack refuses any other key, a key given twice and a value of the wrong type, naming the field and its line.
@@ -941,8 +941,8 @@ a project that uses a can with it.
 ### Build scripts
 
 A `build.rt` beside `rack.toml` is the crate's build script. rack compiles it and runs it before the crate, as Cargo does with `build.rs`, and
-`rack.toml` needs no line for it. [How to write one](../how-to/write-a-build-script.md) has an example. It needs rack 0.361 or newer, and a toolchain that
-can run one: `rack lock` refuses another by its name. **An older rack does not know of the file.** Its `rack lock` writes a `BUILD.bazel` without the
+`rack.toml` needs no line for it. [How to write one](../how-to/write-a-build-script.md) has an example. It needs a toolchain that
+can run one: `rack lock` refuses another by its name. **An older rack does not know of the file:** yours does if `rack add --help` names `--build`. An older one's `rack lock` writes a `BUILD.bazel` without the
 script, and the build then fails where the crate needs what the script makes. Run `rack lock` with a newer one to put that right.
 
 **It is not confined.** It runs with your rights, your variables and the network, and may start any program of the computer. Only its compiling and the
@@ -995,7 +995,7 @@ in its crate.
 
 A crate may declare functions of C in an `unsafe extern "C"` block, and call them. rack sees that in `src/`, and `rack lock` writes a `BUILD.bazel` that has the program
 linked by the C compiler; `rack.toml` needs no line for it. Functions of the C library need no more. Others come from [a build script](#build-scripts). It needs
-rack 0.361 or newer, and a toolchain that can run a build script. `extern "Rust"` is refused, since only rustc links that.
+a rack that knows build scripts, and a toolchain that can run one. `extern "Rust"` is refused, since only rustc links that.
 
 The foreign code of a can counts as the program's own. `BUILD.bazel` names each crate that has any, and rack holds that against the cans' sources each time that it builds:
 `rack lock` puts right what is no longer so.

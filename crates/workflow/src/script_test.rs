@@ -533,5 +533,10 @@ fn the_registry_runs_the_scripts_and_tells_foreign_code_that_is_not_named() {
     assert_eq!((ran_in_order(&s), s.read(".rack/cans/crc/.rack/ran/out/libcrc.a").as_deref()), ("tool crc".into(), Some("int crc;\n")));
     let m = rack_project::read_manifest(&s.dir).unwrap();
     s.write("BUILD.bazel", std::str::from_utf8(&rack_project::generate_build(&m, rack_project::project_shows(&s.dir).unwrap()).unwrap()).unwrap());
-    want_code("a BUILD.bazel that hides it", proved(&s), Code::Policy, "does not name the crates below it that have foreign code");
+    let e = proved(&s).unwrap_err();
+    assert_eq!((e.code, e.text("rule"), e.text("cans")), (Code::Policy, Some("generated-file"), Some("crc")));
+    // Why, and what each of the two who may read it can do.
+    for part in ["the can crc, which app uses, calls C, and the BUILD.bazel of app does not name it", "If you are the crate's author, run `rack lock`", "a recipe does not know what the cans below a crate call. The crate's author can then publish it, with a rack.toml of their own"] {
+        assert!(e.to_string().contains(part), "{e}");
+    }
 }
