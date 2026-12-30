@@ -432,7 +432,7 @@ fn a_step_of_bazels_compiles_c() -> Outcome {
     let dir = Scratch::new("step");
     let project = input(&dir, "project", &[("h.c", "#include <stdio.h>\nint main(void) { puts(\"built\"); }\n")]);
     let manifest = rack_schema::ToolchainManifest::parse(include_bytes!("../../../../testdata/init/toolchain.json")).unwrap();
-    let w = Workspace { toolchain: "/x".into(), manifest, input: project.clone(), cas: None, registries: vec![], jobs: 1, memory_mb: 1, limits: test_limits(), links: BTreeMap::new(), progress: Default::default(), results: None, shared: None, run_under: None, validations: true, proof_files: None, compiles_library: false };
+    let w = Workspace { toolchain: "/x".into(), manifest, input: project.clone(), cas: None, registries: vec![], jobs: 1, memory_mb: 1, limits: test_limits(), links: BTreeMap::new(), progress: Default::default(), results: None, shared: None, run_under: None, slow_tests: None, validations: true, proof_files: None, compiles_library: false };
     let handed_on: String = w.argv("", "build", &["//:a".into()]).iter().filter_map(|a| a.strip_prefix("--action_env=")).map(|name| format!("{name}=\"${name}\" ")).collect();
     let step = format!("env -i PATH=/bin:/usr/bin:/usr/local/bin TMPDIR=\"$TMPDIR\" {handed_on}\"$compiler\"");
     let script = format!("compiler=$(command -v \"${{CC:-gcc}}\") && {step} -c -o h.o h.c && {step} -o h h.o && ./h");

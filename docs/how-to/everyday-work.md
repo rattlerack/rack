@@ -91,6 +91,8 @@ rack test adds
 
 The proofs are still checked, and rack says how many tests did not run. Run them all when the bug is fixed.
 
+A test may take as long as it needs. rack names one that has run for a minute, so that you see which it is; Ctrl-C ends it with the others.
+
 rack does not run tests again that passed when nothing has changed since: it says when they passed. Run them all the same with
 `rack test --again`, for a test that fails only now and then.
 

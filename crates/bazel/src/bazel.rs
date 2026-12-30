@@ -17,7 +17,7 @@ use serde::Deserialize;
 
 use crate::report;
 use crate::confine::MAX_EXPORTED;
-use crate::spec::{GIVEN_PATH, Gather, Limits, RunResult, SCRATCH_PATH, SIZES, TOOLCHAIN_PATH, Confine, Sink, Spec, Tree, no_answer, unfinished};
+use crate::spec::{GIVEN_PATH, Gather, Limits, RunResult, SCRATCH_PATH, SIZES, TOOLCHAIN_PATH, Confine, Sink, Spec, Told, Tree, no_answer, unfinished};
 
 /// A Bazel workspace that an installed toolchain builds in a sandbox.
 #[derive(Debug, Clone)]
@@ -46,8 +46,10 @@ pub struct Workspace {
     /// Compiled code that builds share, or none: then all is compiled here.
     pub shared: Option<Shared>,
     /// A script, by its path inside the sandbox ([`Confine::root`] comes before it), that runs each test program
-    /// in its place, to choose among its tests. What is built does not depend on it.
+    /// in its place, to choose among its tests or to watch them. What is built does not depend on it.
     pub run_under: Option<String>,
+    /// The path under /scratch where that script writes the name of each test that takes long, as it does.
+    pub slow_tests: Option<String>,
     /// Whether what a target has checked beside its files is part of a build: the tests' proofs of a program, and with them
     /// those of every library below it.
     pub validations: bool,
@@ -294,6 +296,8 @@ impl Workspace {
             argv.push(format!("--run_under={root}{script}"));
         }
         if command == "test" {
+            // The runner's own argument, for which 0 is none; Bazel has no word for that.
+            argv.push(format!("--test_arg={}", self.limits.test_time.map_or(0, |t| t.as_secs())));
             argv.push(format!("--test_timeout={}", NO_TIMEOUT.as_secs()));
         }
         argv.push("--".into());
@@ -334,6 +338,10 @@ impl Workspace {
         let test_lists: BTreeMap<String, String> = tests.iter().filter(|_| self.run_under.is_some()).map(|t| (t.clone(), test_list(t))).collect();
         spec.logs.extend(test_lists.values().cloned());
         spec.trees = trees;
+        if let Some(at) = self.slow_tests.clone().filter(|_| command == "test") {
+            let progress = self.progress.clone();
+            spec.told = Some(Told { at, to: Arc::new(move |test| progress.note(format!("{test} has been running for over a minute"))) });
+        }
         if let Some(r) = &self.results {
             spec.given = r.folders.iter().cloned().collect();
         }
@@ -667,9 +675,9 @@ pub(crate) struct Events {
 /// The bound on the event file rack reads.
 const MAX_EVENTS_BYTES: u64 = 256 << 20;
 
-/// How long Bazel lets the tests of one crate take, which are one test to it and which it would end after 5 minutes. The limit that holds is rack's,
-/// on the whole run ([`Limits::timeout`]): its clock stands still while rack is stopped, and Bazel's does not, so Bazel's is far beyond it.
-const NO_TIMEOUT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+/// How long Bazel lets the tests of one crate take, which are one test to it and which it would end after 5 minutes: ten years, since it has no word for
+/// none. The limit that holds, where there is one, is rack's on the whole run ([`Limits::timeout`]): its clock stands still while rack is stopped.
+const NO_TIMEOUT: Duration = Duration::from_secs(10 * 365 * 24 * 60 * 60);
 
 #[derive(Deserialize, Default)]
 struct RawAction {
@@ -978,10 +986,23 @@ mod tests {
     fn bazel_is_told_the_jobs_for_the_hosts_processors() {
         let manifest = ToolchainManifest::parse(include_bytes!("../../../testdata/init/toolchain.json")).unwrap();
         let limits = crate::spec::REGISTRY_LIMITS;
-        let w = Workspace { toolchain: "/x".into(), manifest, input: "/y".into(), cas: None, registries: vec![], jobs: 7, memory_mb: 1, limits, links: BTreeMap::new(), progress: Default::default(), results: None, shared: None, run_under: None, validations: true, proof_files: None, compiles_library: false };
+        let w = Workspace { toolchain: "/x".into(), manifest, input: "/y".into(), cas: None, registries: vec![], jobs: 7, memory_mb: 1, limits, links: BTreeMap::new(), progress: Default::default(), results: None, shared: None, run_under: None, slow_tests: None, validations: true, proof_files: None, compiles_library: false };
         for argv in [w.argv("", "build", &["//:a".into()]), w.mod_argv("")] {
             assert!(argv.contains(&"--host_jvm_args=-XX:ActiveProcessorCount=7".to_string()), "{argv:?}");
         }
+    }
+
+    /// How long one test may take is said each time: the registry's minute, and none for a person's. Bazel ends none of them.
+    #[test]
+    fn bazel_and_the_runner_are_told_how_long_tests_may_take() {
+        let manifest = ToolchainManifest::parse(include_bytes!("../../../testdata/init/toolchain.json")).unwrap();
+        let of = |limits, command| {
+            let w = Workspace { toolchain: "/x".into(), manifest: manifest.clone(), input: "/y".into(), cas: None, registries: vec![], jobs: 7, memory_mb: 1, limits, links: BTreeMap::new(), progress: Default::default(), results: None, shared: None, run_under: None, slow_tests: None, validations: true, proof_files: None, compiles_library: false };
+            w.argv("", command, &["//:a".into()]).into_iter().filter(|a| a.starts_with("--test_")).collect::<Vec<_>>()
+        };
+        assert_eq!(of(crate::spec::REGISTRY_LIMITS, "test"), ["--test_arg=60", "--test_timeout=315360000"]);
+        assert_eq!(of(crate::spec::NO_LIMITS, "test"), ["--test_arg=0", "--test_timeout=315360000"]);
+        assert!(of(crate::spec::NO_LIMITS, "build").is_empty());
     }
 
     /// The option comes after the toolchain's own flags, which turn it off, and only where results are given.
@@ -1004,6 +1025,7 @@ mod tests {
             results: None,
             shared: None,
             run_under: None,
+            slow_tests: None,
             validations: true,
             proof_files: None,
             compiles_library: false,
@@ -1115,7 +1137,7 @@ mod tests {
         const CUT: &str = "{\"finished\":{\"exit";
         const NO_SPACE: &str = "error: cannot write a.theorem: No space left on device\n";
         let manifest = ToolchainManifest::parse(include_bytes!("../../../testdata/init/toolchain.json")).unwrap();
-        let w = Workspace { toolchain: "/x".into(), manifest, input: "/y".into(), cas: None, registries: vec![], jobs: 1, memory_mb: 1, limits: crate::spec::REGISTRY_LIMITS, links: BTreeMap::new(), progress: Default::default(), results: None, shared: None, run_under: None, validations: true, proof_files: None, compiles_library: false };
+        let w = Workspace { toolchain: "/x".into(), manifest, input: "/y".into(), cas: None, registries: vec![], jobs: 1, memory_mb: 1, limits: crate::spec::REGISTRY_LIMITS, links: BTreeMap::new(), progress: Default::default(), results: None, shared: None, run_under: None, slow_tests: None, validations: true, proof_files: None, compiles_library: false };
         let dir = std::env::temp_dir().join(format!("rack-bazel-room-{}", std::process::id()));
         let ran = |ends: &Ends| {
             let _ = std::fs::remove_dir_all(&dir);

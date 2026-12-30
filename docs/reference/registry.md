@@ -317,8 +317,9 @@ beforehand what the registry will see. No other command has them, so a can may p
 | Processes and threads | 1024 at once |
 | Files that it writes | 16 GiB in all, 10 GiB in one |
 | Output | 64 MiB |
+| One test | 60 seconds |
 
-A build that passes one of them is `UNFINISHED`, and the message names the limit. What it writes is what it makes of the can and of the cans below it, and the files of its tests. When that is
+A build, or a run of the tests, that passes one of the first six is `UNFINISHED`, and the message names the limit; a test that passes the last has failed, as one that `timed out`. What it writes is what it makes of the can and of the cans below it, and the files of its tests. When that is
 too much, move tests of what the crate makes public into a library of their own that uses it, or split the crate into several.
 
 ### A can with a key that an older rack does not know

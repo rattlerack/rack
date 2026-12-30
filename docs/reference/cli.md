@@ -168,7 +168,7 @@ Every command that runs Bazel, the compiler, a proof check or a test runs it in 
 (on Linux bubblewrap with fresh namespaces, read-only inputs and, for `trace`, one file of at most 1 GiB for the trace, inside a cgroup v2 of its own;
 on a Mac [the system's own](../explanation/trust-and-proofs.md#why-builds-are-confined)).
 
-rack sets no limit on how long a build takes, on the processors it uses, or on how much it writes and says. What it writes
+rack sets no limit on how long a build or a test takes, on the processors it uses, or on how much it writes and says. What it writes
 while it runs lies on the disk, on Linux in [rack's cache](#files) and on a Mac in your folder for temporary files, and goes when it ends. Two bounds follow from
 what the computer has, so that a build that runs away is stopped before the computer is:
 
@@ -680,10 +680,10 @@ the tests have passed and nothing has changed since.
 
 ### How long tests may take
 
-- **One test** has 60 seconds. The toolchain's runner then ends it, says `timed out` as the reason, and goes on with the next test.
-- **All tests of a crate together** have no limit. They run one after another.
+As long as they need: rack ends none for its time. It names a test that has run for a minute, so that you see which it is, and Ctrl-C ends it with the others.
+The tests of a crate run one after another.
 
-`rack.toml` has no line that changes either. Split a test that needs more than a minute into several.
+The registry [gives one test 60 seconds](registry.md#what-a-cans-build-may-take), so split a test of a can that needs more into several.
 
 ### A project without tests
 
@@ -783,7 +783,7 @@ A failure of the compiler, a proof's included, has `message`; `file`, `line` and
 them; [`goals`](#a-goal-under---json), up to 10; `moreGoals`, how many more the log has; `advice`, what the compiler says below the
 goals about how to go on, such as an invariant to give; without goals, the rest of the message in
 `text`; and `note`, what rack itself says of it, where [it knows the cause](../how-to/troubleshoot.md#build_failed-proof_failed-test_failed-exit-6). The error's own `message` is then the first of these notes.
- A failure of a test has `test`, its name; `reason`, the test runner's, such as `panicked` or `timed out`;
+A failure of a test has `test`, its name; `reason`, the test runner's, such as `panicked`;
 `message`, `file`, `line` and `column`, the panic's, when the test prints them; `output`, the end of what the test
 printed otherwise; `note`, for one that panicked without a message, what that can be; and `declaredFile` and
 `declaredLine`, where the project declares it. A field with nothing to hold is left out. Long lines and long texts are cut, and say so: the log has them whole.

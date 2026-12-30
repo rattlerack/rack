@@ -1,5 +1,5 @@
-//! The tests that a name names (`rack test NAME`). A test's whole name, as rack prints it, names that test alone; any
-//! other names every test whose name contains it. What is built and proved is the same as for all the tests: only the
+//! How the tests of a crate are run: which one takes long, and those that a name names (`rack test NAME`). A test's
+//! whole name, as rack prints it, names that test alone; any other names every test whose name contains it. What is built and proved is the same as for all the tests: only the
 //! run of the test program is told the name, by a script of rack's own, which hands the toolchain's runner those lines
 //! of the compiler's list of tests. Which tests there are is known only once the compiler has listed them, since a
 //! macro may write some.
@@ -11,11 +11,14 @@ use std::path::Path;
 use rack_bazel::Outcome;
 use rack_failure::{Code, Error, Result};
 
-const SCRIPT: &str = include_str!("named_tests.sh");
+const SCRIPT: &str = include_str!("run_tests.sh");
+
+/// How many seconds a test runs before it is told of, as Cargo tells of one.
+const SLOW: &str = "60";
 
 /// Where the script and the name lie in the stage: in rack's own folder of it, which rack makes anew for each run and
 /// to which nothing of the project's own .rack is copied.
-pub(crate) const FOLDER: &str = ".rack/named";
+pub(crate) const FOLDER: &str = ".rack/tests";
 
 /// The most tests that a list names.
 const SHOWN: usize = 20;
@@ -33,16 +36,22 @@ pub(crate) fn script() -> String {
     format!("{}/{FOLDER}/run.sh", rack_bazel::WORKSPACE_PATH)
 }
 
-/// Puts the script and the name in the stage at `dir`.
-pub(crate) fn stage(dir: &Path, name: &str) -> Result<()> {
+/// The path under /scratch where the script writes the names of the tests that take long.
+pub(crate) fn slow_tests() -> String {
+    format!("workspace/{FOLDER}/slow-tests")
+}
+
+/// Puts the script in the stage at `dir`, and the name of the tests to run, if not all are.
+pub(crate) fn stage(dir: &Path, name: Option<&str>) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let folder = dir.join(FOLDER);
     let run = folder.join("run.sh");
     fs::create_dir_all(&folder)
-        .and_then(|()| fs::write(folder.join("name"), name))
+        .and_then(|()| name.map_or(Ok(()), |name| fs::write(folder.join("name"), name)))
+        .and_then(|()| fs::write(folder.join("slow"), SLOW))
         .and_then(|()| fs::write(&run, SCRIPT))
         .and_then(|()| fs::set_permissions(&run, fs::Permissions::from_mode(0o755)))
-        .map_err(|e| Error::wrap(Code::Io, e, "cannot stage the name of the tests"))
+        .map_err(|e| Error::wrap(Code::Io, e, "cannot stage what runs the tests"))
 }
 
 /// The result of a run of the tests that `name` names, which ended as `ended`: how many tests of each target it left
@@ -125,19 +134,50 @@ mod tests {
 
     const LIST: &str = "0 wire::adds \n1 wire::adds_twice \n2 wire::tests::sinks panics too deep\n3 wire::slow ignored\n";
 
-    /// What the runner is handed, or what the script says, for a name; with `program` in place of the rule's own.
-    fn chosen(at: &str, name: &str, program: &str) -> (bool, String) {
+    /// What is said and the names of the slow tests, when the script runs `program` with tests that are slow after a second. Each harness
+    /// is the shell script `harness`, and the runner `runner`.
+    fn ran(at: &str, name: Option<&str>, program: &str, runner: &str, harness: &str) -> (bool, String, Option<String>) {
         let dir = std::env::temp_dir().join(format!("rack-named-{at}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         stage(&dir, name).unwrap();
         fs::write(dir.join("list"), LIST).unwrap();
-        fs::write(dir.join("runner"), "#!/bin/bash\necho \"$1 $2 ${4:-}\"\ncat \"$3\"\n").unwrap();
-        fs::set_permissions(dir.join("runner"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        fs::write(dir.join(FOLDER).join("slow"), "1").unwrap();
+        for (file, text) in [("runner", runner), ("plain", harness), ("io", harness)] {
+            fs::write(dir.join(file), format!("#!/bin/bash\n{text}\n")).unwrap();
+            fs::set_permissions(dir.join(file), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        }
         fs::write(dir.join("program"), program).unwrap();
+        fs::set_permissions(dir.join("program"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         let ran = Command::new(dir.join(FOLDER).join("run.sh")).args(["./program", "9"]).current_dir(&dir).env("TEST_TMPDIR", &dir).output().unwrap();
+        let slow = fs::read_to_string(dir.join(FOLDER).join("slow-tests")).ok();
         fs::remove_dir_all(&dir).unwrap();
-        (ran.status.success(), String::from_utf8(ran.stdout).unwrap() + &String::from_utf8(ran.stderr).unwrap())
+        (ran.status.success(), String::from_utf8(ran.stdout).unwrap() + &String::from_utf8(ran.stderr).unwrap(), slow)
+    }
+
+    /// What the runner is handed, or what the script says, for a name; with `program` in place of the rule's own.
+    fn chosen(at: &str, name: &str, program: &str) -> (bool, String) {
+        let (passed, said, _) = ran(at, Some(name), program, "echo \"${1##*/} ${2##*/} ${4:-}\"\ncat \"$3\"", "");
+        (passed, said)
+    }
+
+    // The runner sees each harness end as it does, by a status or by a signal, and a test that goes on is told of once, while it runs.
+    #[test]
+    fn a_test_that_takes_long_is_told_of_and_not_ended() {
+        let runner = "while read -r id name _; do\n  status=0; { \"$1\" $id; } 2> /dev/null || status=$?\n  echo \"$name $status $4\"\ndone < \"$3\"\nexit 3";
+        let harness = "case $1 in 0) exit 50 ;; 1) sleep 2.5; exit 51 ;; 2) kill -ILL $$ ;; *) exit 52 ;; esac";
+        let (passed, said, slow) = ran("slow", None, PROGRAM, runner, harness);
+        assert_eq!((passed, said.as_str()), (false, "wire::adds 50 9\nwire::adds_twice 51 9\nwire::tests::sinks 132 9\nwire::slow 52 9\n"));
+        assert_eq!(slow.as_deref(), Some("wire::adds_twice\n"));
+    }
+
+    // A later toolchain's rule may start its tests otherwise: all of them are run then as they would be, and none is told of.
+    #[test]
+    fn a_test_program_that_rack_does_not_know_runs_all_its_tests() {
+        for program in ["#!/bin/sh\nset -e\nexec ./runner plain io list \"$@\"\n", "#!/bin/sh\nexec ./runner plain io none \"$@\"\n"] {
+            let (passed, said, slow) = ran("other", None, program, "echo \"$1 $2 $3 $4\"", "");
+            assert!(passed && said.starts_with("plain io ") && said.ends_with(" 9\n") && slow.is_none(), "{said}");
+        }
     }
 
     const PROGRAM: &str = "#!/bin/sh\nexec ./runner plain io list \"$@\"\n";
@@ -153,7 +193,7 @@ mod tests {
             ("a*s", &[]),
             ("deep", &[]),
         ] {
-            let want = if lines.is_empty() { "no test here has the name\n".to_string() } else { format!("plain io 9\n{}\n", lines.join("\n")) };
+            let want = if lines.is_empty() { "no test here has the name\n".to_string() } else { format!("harness io-harness 9\n{}\n", lines.join("\n")) };
             assert_eq!(chosen("part", name, PROGRAM), (true, want), "{name}");
         }
     }

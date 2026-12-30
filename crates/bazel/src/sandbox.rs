@@ -18,7 +18,7 @@ use rack_failure::{Code, Error, Result};
 use rack_transport::Cancel;
 
 use crate::cgroup::{Cgroups, Op, delegated, oom_kills, scratch_held};
-use crate::confine::{Given, Hold, INIT_COMMAND, ROOM_FD, Reads, configure, drive, pipe, stdin, take};
+use crate::confine::{Given, Hold, INIT_COMMAND, ROOM_FD, Reads, TOLD_FD, configure, drive, pipe, stdin, take};
 use crate::passage::check_passage;
 use crate::scratches::Folder;
 use crate::spec::{Confine, HOME_PATH, KEPT_PATH, Limits, Over, RunResult, SCRATCH_PATH, Spec, TEMP_PATH, WORKSPACE_PATH, look_path};
@@ -71,7 +71,7 @@ const HOST_ROOTS: [&str; 7] = ["/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib6
 const HOST_ETC: [&str; 4] = ["/etc/ld.so.cache", "/etc/ld.so.conf", "/etc/ld.so.conf.d", "/etc/alternatives"];
 
 /// The descriptors bubblewrap and the init are given: the export stream, then the data of
-/// /etc/passwd, /etc/group and the seccomp filter. [`ROOM_FD`] follows them.
+/// /etc/passwd, /etc/group and the seccomp filter. [`ROOM_FD`] and [`TOLD_FD`] follow them.
 const EXPORT_FD: RawFd = 3;
 const PASSWD_FD: RawFd = 4;
 const GROUP_FD: RawFd = 5;
@@ -195,12 +195,14 @@ impl Sandbox {
         let (passwd, group) = passwd_for();
         let (export_r, export_w) = pipe()?;
         let (room_r, room_w) = pipe()?;
+        let (told_r, told_w) = pipe()?;
         let given = Given::new(vec![
             (export_w.into(), EXPORT_FD),
             (data_pipe(passwd.into_bytes())?, PASSWD_FD),
             (data_pipe(group.into_bytes())?, GROUP_FD),
             (data_pipe(crate::seccomp::user_namespace_filter())?, SECCOMP_FD),
             (room_w.into(), ROOM_FD),
+            (told_w.into(), TOLD_FD),
         ])
         .map_err(pipe_err)?;
         let args = self.args(spec, disk, cfg)?;
@@ -237,7 +239,7 @@ impl Sandbox {
         }
 
         let hold = Arc::new(Cgroup { dir: op.dir.clone(), scratch: disk.is_none().then(Mutex::default) });
-        let mut result = drive(cancel, spec, cmd, given, Reads { export: export_r, room: room_r }, hold.clone(), "bubblewrap")?;
+        let mut result = drive(cancel, spec, cmd, given, Reads { export: export_r, room: room_r, told: told_r }, hold.clone(), "bubblewrap")?;
         result.scratch_held = hold.scratch().map(|seen| seen.most);
         Ok(result)
     }

@@ -87,6 +87,7 @@ pub fn t01_toolchain_at_two_places() -> Outcome {
             results: None,
             shared: None,
             run_under: None,
+            slow_tests: None,
             validations: true,
             proof_files: None,
             compiles_library: false,

@@ -28,6 +28,8 @@ pub enum Build {
     Ended(i32),
     /// It cannot start a thread at first, and passes all the same.
     Squeezed,
+    /// It passes, and one of its tests takes long.
+    Slow,
     /// It goes on when it is cancelled.
     Stubborn,
     /// rack itself fails in the middle of it.
@@ -63,6 +65,7 @@ impl Scripted {
             Ok("starved") => Build::Starved,
             Ok("filled") => Build::Filled,
             Ok("squeezed") => Build::Squeezed,
+            Ok("slow") => Build::Slow,
             Ok("terminated") => Build::Ended(143),
             Ok("killed") => Build::Ended(137),
             Ok("crashed") => Build::Ended(139),
@@ -309,7 +312,11 @@ impl Confine for Scripted {
             events.truncate(events.len() - 9);
         }
         // The name of the tests to run, which Bazel is told of by the script that it runs them under.
-        let named = spec.command.iter().any(|w| w.starts_with("--run_under=")).then(|| fs::read_to_string(spec.input.as_ref().unwrap().join(".rack/named/name")).unwrap());
+        let named = spec.command.iter().any(|w| w.starts_with("--run_under=")).then(|| fs::read_to_string(spec.input.as_ref().unwrap().join(".rack/tests/name")).ok()).flatten();
+        // The first of the tests takes long, where that is told.
+        if self.build == Build::Slow && let Some(told) = &spec.told {
+            (told.to)(TESTS[0]);
+        }
         for log in spec.logs.iter().filter(|log| self.events != Left::Nothing || prepares || *log != rack_bazel::EVENTS_LOG) {
             let text = match &named {
                 _ if log == rack_bazel::EVENTS_LOG => events.clone(),

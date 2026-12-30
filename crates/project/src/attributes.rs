@@ -93,7 +93,7 @@ const THE_RULES: &str = "only Rattle's rules themselves give it";
 const OF_THE_HARNESS: &str = "it is of the program that runs the tests, which has no code of the crate's: rack writes that program's rule itself";
 const LARGE: &str = "proving the crate takes much memory: write `large = true` in {}";
 const NO_KEY: &str = "it changes how the program runs, and rack has no line for it";
-const TEST_LIMITS: &str = "rack runs the tests with limits of its own";
+const TEST_LIMITS: &str = "how long a test may take is for rack and the registry to say";
 
 /// By what they are about. Where a rule passes an attribute on to another, it has it too.
 pub const ATTRIBUTES: &[Attribute] = &[

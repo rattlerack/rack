@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use crate::confine::{InitConfig, MAX_EXPORTED, ROOM_FD, STARTED_BYTE};
+use crate::confine::{InitConfig, MAX_EXPORTED, ROOM_FD, STARTED_BYTE, TOLD_FD};
 use crate::inside::{DESCRIPTORS, guard, in_sandbox, probe};
 use crate::spec::{GATHERED, Gather, HOME_PATH, INPUT_PATH, SCRATCH_PATH, SIZES, TEMP_PATH, TOOLCHAIN_PATH, WORKSPACE_PATH, valid_link};
 
@@ -105,6 +105,10 @@ fn carry_out(cfg: &InitConfig, at: &Inside, stderr: &mut dyn Write) -> i32 {
             return FAILED;
         }
     }
+    if let Some(told) = &cfg.told && let Err(e) = pass_on(at.scratch(told)) {
+        let _ = writeln!(stderr, "rack sandbox: cannot make the pipe {told}: {e}");
+        return FAILED;
+    }
     let Some((program, rest)) = cfg.command.split_first() else {
         let _ = writeln!(stderr, "rack sandbox: bad configuration: no command");
         return FAILED;
@@ -155,6 +159,20 @@ fn carry_out(cfg: &InitConfig, at: &Inside, stderr: &mut dyn Write) -> i32 {
         }
     }
     status
+}
+
+/// Makes a pipe at a path in the scratch, and passes on to rack what is written there, by a thread that ends with this process.
+fn pass_on(at: PathBuf) -> io::Result<()> {
+    let path = CString::new(at.as_os_str().to_os_string().into_vec())?;
+    // SAFETY: the path is NUL-terminated.
+    if unsafe { libc::mkfifo(path.as_ptr(), 0o600) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // Open for writing too: so it is there without a writer, and does not end with one.
+    let mut from = OpenOptions::new().read(true).write(true).open(&at)?;
+    // SAFETY: the sandbox gives the init this descriptor, which nothing else here owns.
+    let mut to = unsafe { File::from_raw_fd(TOLD_FD) };
+    std::thread::Builder::new().spawn(move || io::copy(&mut from, &mut to)).map(drop)
 }
 
 /// The longest that the init goes without a look at the room in the scratch.

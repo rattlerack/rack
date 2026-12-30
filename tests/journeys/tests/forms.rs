@@ -273,6 +273,18 @@ fn a_limit_that_stops_a_proof_is_what_the_failure_names() {
     }
 }
 
+// A test that takes long is named while it runs, and passes when it is done.
+#[test]
+fn a_test_that_takes_long_is_named() {
+    let w = world("slow-test");
+    for args in [&["test"][..], &["test", "app::adds", "--again"]] {
+        let e = w.rack("app", args).build("slow").terminals(false, false, false).run();
+        assert!(e.code == 0 && e.stderr.contains("app::adds has been running for over a minute"), "{args:?}: {e:?}");
+    }
+    let e = w.rack("app", &["test", "--again"]).terminals(false, false, false).run();
+    assert!(e.code == 0 && !e.stderr.contains("has been running"), "{e:?}");
+}
+
 // Nor does one that a full disk stopped, which every command names with what to do. Build events that were cut
 // with room left are rack's own error.
 #[test]

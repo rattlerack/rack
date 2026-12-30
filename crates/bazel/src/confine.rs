@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::io::{self, PipeReader, PipeWriter, Read, Seek, SeekFrom};
+use std::io::{self, BufRead, PipeReader, PipeWriter, Read, Seek, SeekFrom};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
@@ -18,7 +18,7 @@ use rack_failure::{Code, Error, Result};
 use rack_transport::{Cancel, Running};
 use serde::{Deserialize, Serialize};
 
-use crate::spec::{Gather, HOME_PATH, Limits, Over, PROGRAMS_PATH, RunResult, SCRATCH_PATH, Sink, Spec, TEMP_PATH, Tree, valid_link};
+use crate::spec::{Gather, HOME_PATH, Limits, Over, PROGRAMS_PATH, RunResult, SCRATCH_PATH, Sink, Spec, TEMP_PATH, Told, Tree, valid_link};
 
 impl Limits {
     pub(crate) fn validate(&self) -> Result<()> {
@@ -45,10 +45,34 @@ pub(crate) const STARTED_BYTE: u8 = b'S';
 /// descriptors, so what it says there is its own.
 pub(crate) const ROOM_FD: RawFd = 7;
 
-/// What rack reads of a sandbox's init: what it exports, and the least room of the scratch.
+/// The descriptor on which the init passes on what the command tells ([`Told`]).
+pub(crate) const TOLD_FD: RawFd = 8;
+
+/// What rack reads of a sandbox's init: what it exports, the least room of the scratch, and what the command tells.
 pub(crate) struct Reads {
     pub export: PipeReader,
     pub room: PipeReader,
+    pub told: PipeReader,
+}
+
+/// The most bytes of a line that is told, and the most lines.
+const MOST_TOLD: (u64, usize) = (1024, 10_000);
+
+/// Passes on each line that the command tells, without what would move a terminal's cursor or colour it.
+fn pass_on(from: PipeReader, told: Option<Told>) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let mut from = io::BufReader::new(from);
+        for n in 0.. {
+            let mut line = Vec::new();
+            if !(&mut from).take(MOST_TOLD.0).read_until(b'\n', &mut line).is_ok_and(|read| read > 0) {
+                return;
+            }
+            let line: String = String::from_utf8_lossy(&line).chars().filter(|c| !c.is_control()).collect();
+            if let Some(told) = &told && n < MOST_TOLD.1 && !line.is_empty() {
+                (told.to)(&line);
+            }
+        }
+    })
 }
 
 /// A platform's hold on the processes of one running sandbox. `first` is the process that rack
@@ -179,6 +203,7 @@ pub(crate) struct InitConfig {
     pub copies: BTreeMap<String, String>,
     #[serde(default)]
     pub announce: bool,
+    pub told: Option<String>,
     #[serde(rename = "watchRoom", default)]
     pub watch_room: bool,
 }
@@ -223,7 +248,7 @@ pub(crate) fn configure(root: &str, spec: &Spec, probe: bool) -> Result<(String,
             return Err(Error::new(Code::Internal, format!("{from:?} to {to:?} is not a copy into the scratch")));
         }
     }
-    for p in spec.results.iter().chain(&spec.logs).chain(spec.trees.iter().map(|t| &t.path)).chain(spec.gather.iter().map(|g| &g.under)).chain(&spec.sizes) {
+    for p in spec.results.iter().chain(&spec.logs).chain(spec.trees.iter().map(|t| &t.path)).chain(spec.gather.iter().map(|g| &g.under)).chain(&spec.sizes).chain(spec.told.iter().map(|t| &t.at)) {
         check_scratch_path(p).map_err(|e| Error::wrap(Code::Internal, io::Error::other(e), "bad export path"))?;
     }
     if let Some(dir) = &spec.export_dir
@@ -245,6 +270,7 @@ pub(crate) fn configure(root: &str, spec: &Spec, probe: bool) -> Result<(String,
         links: spec.links.clone(),
         copies: spec.copies.clone(),
         announce: spec.announce.is_some(),
+        told: spec.told.as_ref().map(|t| t.at.clone()),
         watch_room: spec.watch_room,
     })
     .map_err(|e| Error::wrap(Code::Internal, e, "cannot encode the sandbox's configuration"))?;
@@ -321,7 +347,8 @@ pub(crate) fn drive<H: Hold + 'static>(cancel: &Cancel, spec: &Spec, mut cmd: Co
     let bytes = spec.export_bytes.map_or(scratch_limit, |most| (most as u64).min(scratch_limit));
     // The stream has a header for each file beside what the file holds, and its long name.
     let stream_limit = if spec.export_bytes.is_some() { bytes + files as u64 * BESIDE_A_FILE } else { scratch_limit };
-    let Reads { export: mut export_reader, room: mut room_reader } = reads;
+    let Reads { export: mut export_reader, room: mut room_reader, told } = reads;
+    let telling = pass_on(told, spec.told.clone());
     let export_thread = {
         let sink = export_file.as_ref().map(|(f, _)| f.try_clone()).transpose().map_err(|e| Error::wrap(Code::Io, e, "cannot write the sandbox's exported files"))?;
         let (announced, announce) = (announced.clone(), spec.announce.clone());
@@ -357,6 +384,7 @@ pub(crate) fn drive<H: Hold + 'static>(cancel: &Cancel, spec: &Spec, mut cmd: Co
         Ok(c) => c,
         Err(e) => {
             let _ = export_thread.join();
+            let _ = telling.join();
             return Err(Error::wrap(Code::UnsupportedHost, e, format!("cannot start {by}")).with("check", "sandbox"));
         }
     };
@@ -426,6 +454,7 @@ pub(crate) fn drive<H: Hold + 'static>(cancel: &Cancel, spec: &Spec, mut cmd: Co
     for p in pumps {
         let _ = p.join();
     }
+    let _ = telling.join();
     let export_result = export_thread.join().unwrap_or_else(|_| Err(io::Error::other("the export reader failed")));
 
     result.exit_code = match status.signal() {

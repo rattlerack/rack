@@ -216,7 +216,7 @@ error: tests failed: //:wire_test failed
 
 Outside an unconfined crate, Rattle's `assert!`, `assert_eq!` and `panic!` print neither a message nor their
 line, and end the test as `abort()` does. So rack can name only the test, not which of its assertions failed. A test that
-another fault ended has another reason, such as `ran out of room` for a stack that is full, or `timed out` after [60 seconds](../reference/cli.md#how-long-tests-may-take). To have a test say more:
+another fault ended has another reason, such as `ran out of room` for a stack that is full. To have a test say more:
 
 - mark it `#[unconfined]` and print the values before the assertion, with `eprintln!`: rack shows what a failed
   test wrote;

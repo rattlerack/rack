@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use rack_failure::{Code, Error, Result};
 use rack_transport::Cancel;
 
-use crate::confine::{Given, Hold, INIT_COMMAND, ROOM_FD, Reads, configure, drive, pipe, stdin, take};
+use crate::confine::{Given, Hold, INIT_COMMAND, ROOM_FD, Reads, TOLD_FD, configure, drive, pipe, stdin, take};
 use crate::init::Room;
 use crate::inside::Facts;
 use crate::slot::Slot;
@@ -179,7 +179,8 @@ impl Sandbox {
         let (export_r, export_w) = pipe()?;
         let (gate_r, gate_w) = pipe()?;
         let (room_r, room_w) = pipe()?;
-        let given = Given::new(vec![(export_w.into(), EXPORT_FD), (gate_r.into(), GATE_FD), (room_w.into(), ROOM_FD)]).map_err(|e| Error::wrap(Code::Io, e, "cannot make a pipe"))?;
+        let (told_r, told_w) = pipe()?;
+        let given = Given::new(vec![(export_w.into(), EXPORT_FD), (gate_r.into(), GATE_FD), (room_w.into(), ROOM_FD), (told_w.into(), TOLD_FD)]).map_err(|e| Error::wrap(Code::Io, e, "cannot make a pipe"))?;
         let moves = given.moves();
         // The watch ends a sandbox at its limit. One that starts processes faster than it is ended
         // meets this one, which macOS holds, but counts for the user as a whole.
@@ -204,7 +205,7 @@ impl Sandbox {
         let watch = Arc::new(Watch::new(&self.slot.inside(), &self.slot.outside(), Some(gate_w))?);
         // An image as large as the disk has room by its own account when the disk has none left.
         let below = (spec.watch_room && spec.limits.scratch_bytes.is_none()).then(|| Room::watch(self.slot.root.clone().into())).transpose().map_err(|e| Error::wrap(Code::Io, e, "cannot tell the room on the disk"))?;
-        let mut result = drive(cancel, spec, cmd, given, Reads { export: export_r, room: room_r }, watch.clone(), SANDBOX_EXEC)?;
+        let mut result = drive(cancel, spec, cmd, given, Reads { export: export_r, room: room_r, told: told_r }, watch.clone(), SANDBOX_EXEC)?;
         if spec.limits.scratch_bytes.is_none() {
             result.scratch_disk = Some(self.slot.root.clone().into());
         }

@@ -33,6 +33,7 @@ const LIMITS: Limits = Limits {
     file_bytes: Some(1 << 20),
     output_bytes: None,
     timeout: None,
+    test_time: None,
 };
 
 /// How long it waits for another rack that holds the project: less than `rack lsp` waits for a first answer, so that what is late is the program.

@@ -103,12 +103,12 @@ fn the_registrys_commands_name_its_limits() {
     let test = ["registry", "test", "--repo", "registry", "--index", "index", "--source", "frames", "--build", "out"];
     for ran in [asked("frames", &["can", "prepare", "--out", "../again"]), asked("", &build), asked("", &test)] {
         // The memory and the scratch may be less, where these tests have less.
-        let held = |l: &String| ["memory_bytes: Some(", "pids: Some(1024)", "cpus: Some(12)", "scratch_bytes: Some(", "file_bytes: Some(10737418240)", "output_bytes: Some(67108864)", "timeout: Some(14400s)"].iter().all(|says| l.contains(says));
+        let held = |l: &String| ["memory_bytes: Some(", "pids: Some(1024)", "cpus: Some(12)", "scratch_bytes: Some(", "file_bytes: Some(10737418240)", "output_bytes: Some(67108864)", "timeout: Some(14400s)", "test_time: Some(60s)"].iter().all(|says| l.contains(says));
         assert!(!ran.is_empty() && ran.iter().all(held), "{ran:?}");
     }
     for command in [&["build"][..], &["test"], &["verify"], &["check"]] {
         let ran = asked("frames", command);
-        assert!(!ran.is_empty() && ran.iter().all(|l| ["cpus: None", "scratch_bytes: None", "file_bytes: None", "output_bytes: None", "timeout: None"].iter().all(|says| l.contains(says))), "{command:?}: {ran:?}");
+        assert!(!ran.is_empty() && ran.iter().all(|l| ["cpus: None", "scratch_bytes: None", "file_bytes: None", "output_bytes: None", "timeout: None", "test_time: None"].iter().all(|says| l.contains(says))), "{command:?}: {ran:?}");
     }
 }
 

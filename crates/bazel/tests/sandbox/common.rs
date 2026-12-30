@@ -14,8 +14,9 @@ use rack_transport::Cancel;
 use crate::Scratch;
 use crate::platform::{nothing_left, sandbox};
 
-pub const TESTS: [Test; 12] = [
+pub const TESTS: [Test; 13] = [
     ("an_export_is_held_to_its_bytes_and_to_files", an_export_is_held_to_its_bytes_and_to_files),
+    ("what_a_command_tells_is_heard_while_it_runs", what_a_command_tells_is_heard_while_it_runs),
     ("what_has_no_limit_goes_on", what_has_no_limit_goes_on),
     ("a_full_scratch_is_told_by_its_room_alone", a_full_scratch_is_told_by_its_room_alone),
     ("watchdog_ends_timed_out_and_cancelled_runs", watchdog_ends_timed_out_and_cancelled_runs),
@@ -31,7 +32,7 @@ pub const TESTS: [Test; 12] = [
 
 /// Small enough for a test host, and short.
 pub fn test_limits() -> Limits {
-    Limits { memory_bytes: Some(1 << 30), memory_by: MemoryBy::Rack, pids: Some(64), cpus: Some(2), scratch_bytes: Some(256 << 20), file_bytes: Some(128 << 20), output_bytes: Some(1 << 20), timeout: Some(Duration::from_secs(60)) }
+    Limits { memory_bytes: Some(1 << 30), memory_by: MemoryBy::Rack, pids: Some(64), cpus: Some(2), scratch_bytes: Some(256 << 20), file_bytes: Some(128 << 20), output_bytes: Some(1 << 20), timeout: Some(Duration::from_secs(60)), test_time: None }
 }
 
 /// A host folder to bind, holding the files given.
@@ -175,6 +176,22 @@ fn a_command_whose_input_does_not_fit_never_starts() -> Outcome {
     let limits = Limits { scratch_bytes: Some(32 << 20), ..test_limits() };
     let (res, out, err) = run(&s, Spec { input: Some(input), command: cmd("echo ran"), announce: Some(announce), limits, ..Spec::default() });
     assert!(!res.started && res.exit_code != 0 && out.is_empty() && err.contains("cannot stage the input"), "{res:?} {out:?} {err:?}");
+    nothing_left(&s);
+    Ok(())
+}
+
+// Each line is heard while the command goes on, whoever of its processes wrote it, and none can move a terminal's cursor.
+fn what_a_command_tells_is_heard_while_it_runs() -> Outcome {
+    let s = sandbox()?;
+    let heard = Arc::new(Mutex::new(vec![]));
+    let (to, began) = (heard.clone(), Instant::now());
+    let told = Told { at: "workspace/tells".into(), to: Arc::new(move |line| to.lock().unwrap().push((line.to_string(), began.elapsed()))) };
+    let script = "echo one > /scratch/workspace/tells; (echo two > /scratch/workspace/tells); printf 'th\\033[31mree\\n' > /scratch/workspace/tells; sleep 2; echo done";
+    let (res, out, err) = run(&s, Spec { command: cmd(script), told: Some(told), limits: test_limits(), ..Spec::default() });
+    assert!(res.exit_code == 0 && out == "done\n" && err.is_empty(), "{res:?} {out} {err}");
+    let heard = heard.lock().unwrap();
+    assert_eq!(heard.iter().map(|(line, _)| line.as_str()).collect::<Vec<_>>(), ["one", "two", "th[31mree"]);
+    assert!(began.elapsed() - heard[2].1 > Duration::from_secs(1), "it was heard only at the end: {heard:?}");
     nothing_left(&s);
     Ok(())
 }

@@ -261,7 +261,9 @@ impl Staged {
         }
         fs::create_dir_all(dir.join(STATE_DIR)).map_err(|e| Error::wrap(Code::Io, e, "cannot stage the registry"))?;
         if let Some(only) = &self.only {
-            crate::named::stage(dir, only)?;
+            crate::named::stage(dir, Some(only))?;
+        } else if self.watches_tests() {
+            crate::named::stage(dir, None)?;
         }
         if self.leaves_out() {
             let package = dir.join(without::PACKAGE);
@@ -715,7 +717,8 @@ impl Staged {
             progress: self.progress.clone(),
             results: self.results.clone(),
             shared: self.shared.clone(),
-            run_under: self.only.as_ref().map(|_| crate::named::script()),
+            run_under: (self.only.is_some() || self.watches_tests()).then(crate::named::script),
+            slow_tests: self.watches_tests().then(crate::named::slow_tests),
             // They reach every library below, and the tests' proofs are asked for by name where one is left out.
             validations: !self.leaves_out(),
             proof_files: self.proof_files.clone(),
@@ -1019,6 +1022,11 @@ impl Staged {
         } else {
             format!("{takes}. Put `large = true` in {}, above [dependencies], and run `rack lock`: it then has a build of its own", member_path(&m.folder, MANIFEST_FILE))
         })
+    }
+
+    /// Whether a test that takes long is told of: where none is ended for it.
+    fn watches_tests(&self) -> bool {
+        self.limits.test_time.is_none()
     }
 
     /// The limits of a build of this. Its scratch is larger where the toolchain's logic and library are proved in it for their proof files, as far

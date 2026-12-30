@@ -28,7 +28,7 @@ use crate::{place, wire};
 const CPUS: i32 = 4;
 /// The bounds of a server, which lives as long as its editor: none on its time or on what it says.
 const LIMITS: Limits =
-    Limits { memory_bytes: Some(8 << 30), memory_by: MemoryBy::Rack, pids: Some(128), cpus: Some(CPUS), scratch_bytes: Some(2 << 30), file_bytes: Some(1 << 30), output_bytes: None, timeout: None };
+    Limits { memory_bytes: Some(8 << 30), memory_by: MemoryBy::Rack, pids: Some(128), cpus: Some(CPUS), scratch_bytes: Some(2 << 30), file_bytes: Some(1 << 30), output_bytes: None, timeout: None, test_time: None };
 
 fn io_err(what: impl Into<String>) -> impl FnOnce(io::Error) -> Error {
     let what = what.into();

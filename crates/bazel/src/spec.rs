@@ -37,12 +37,14 @@ pub struct Limits {
     pub output_bytes: Option<i64>,
     /// Bounds the operation's wall time.
     pub timeout: Option<Duration>,
+    /// Bounds the wall time of one test, which Rattle's runner holds it to.
+    pub test_time: Option<Duration>,
 }
 
 /// Limits that nobody set, which no sandbox takes: that there is none is said, and never left out.
 impl Default for Limits {
     fn default() -> Limits {
-        Limits { memory_bytes: Some(0), memory_by: MemoryBy::Rack, pids: Some(0), cpus: Some(0), scratch_bytes: Some(0), file_bytes: Some(0), output_bytes: Some(0), timeout: Some(Duration::ZERO) }
+        Limits { memory_bytes: Some(0), memory_by: MemoryBy::Rack, pids: Some(0), cpus: Some(0), scratch_bytes: Some(0), file_bytes: Some(0), output_bytes: Some(0), timeout: Some(Duration::ZERO), test_time: None }
     }
 }
 
@@ -147,7 +149,7 @@ impl Limits {
 
 /// The limits of a build, a test or a check on a person's own computer: none, as Cargo has none. What the computer has is still one, so that
 /// what runs away ends before the computer does ([`Limits::within`], [`Limits::within_mac`]).
-pub const NO_LIMITS: Limits = Limits { memory_bytes: None, memory_by: MemoryBy::Rack, pids: None, cpus: None, scratch_bytes: None, file_bytes: None, output_bytes: None, timeout: None };
+pub const NO_LIMITS: Limits = Limits { memory_bytes: None, memory_by: MemoryBy::Rack, pids: None, cpus: None, scratch_bytes: None, file_bytes: None, output_bytes: None, timeout: None, test_time: None };
 
 /// The limits of the registry's builds and tests of a can, whose code nobody there knows: 32 GiB of memory, 1024 processes and threads, 12 CPUs,
 /// 16 GiB of scratch and 4 hours (N10). On Linux a smaller machine or cgroup gives less memory ([`Limits::within`]).
@@ -174,6 +176,7 @@ pub const REGISTRY_LIMITS: Limits = Limits {
     file_bytes: Some(10 << 30),
     output_bytes: Some(64 << 20),
     timeout: Some(Duration::from_secs(4 * 60 * 60)),
+    test_time: Some(Duration::from_secs(60)),
 };
 
 /// The most memory that Bazel plans the steps of the registry's builds for.
@@ -228,6 +231,15 @@ pub type Sink = Arc<Mutex<dyn Write + Send>>;
 /// What is done once a sandboxed command has started.
 pub type Started = Arc<dyn Fn() + Send + Sync>;
 
+/// Lines that a command tells rack while it runs.
+#[derive(Clone)]
+pub struct Told {
+    /// The path under /scratch of the pipe that it writes them to, which the init makes.
+    pub at: String,
+    /// Is given each. Whatever runs in the sandbox may write there, so a line is cut to what can be shown.
+    pub to: Arc<dyn Fn(&str) + Send + Sync>,
+}
+
 /// One sandboxed command.
 #[derive(Clone, Default)]
 pub struct Spec {
@@ -279,6 +291,7 @@ pub struct Spec {
     /// Links the init makes in the workspace after staging the input, by path relative to it, to
     /// absolute paths inside the sandbox, such as the staged project's .rack/toolchain to /toolchain.
     pub links: BTreeMap<String, String>,
+    pub told: Option<Told>,
     /// Has the init watch how much room the scratch has left, which [`RunResult::least_room`] gives.
     pub watch_room: bool,
     /// Asks the init to say when the command has started, which [`RunResult::started`] reports, and is
@@ -604,6 +617,7 @@ mod tests {
             format!("| Processes and threads | {pids} at once |"),
             format!("| Files that it writes | {} GiB in all, {} GiB in one |", whole(l.scratch_bytes), whole(l.file_bytes)),
             format!("| Output | {output} MiB |"),
+            format!("| One test | {} seconds |", l.test_time.unwrap().as_secs()),
         ] {
             assert!(REGISTRY.contains(&says), "{says}");
         }
