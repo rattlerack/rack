@@ -801,7 +801,7 @@ What a program needs beside it, such as another program in C, fonts or other dat
 - **The folder is empty** each time that the script starts. rack runs the script again when what it left there is not as it was. No build reads it.
 - **`rack run` starts a program without that folder:** only the installed program has it.
 - **What Rattle did not make is not proved.** rack names the programs among it as `foreign`.
-- At most 20,000 files and 2 GiB are installed. A file that the script leaves where a program of the package goes is refused.
+- A file that the script leaves where a program of the package goes is refused.
 
 ### Programs for the whole computer
 

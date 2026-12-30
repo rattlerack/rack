@@ -8,17 +8,14 @@ use std::io::{Read, Write};
 use rack_failure::{Code, Error, Result};
 use rack_programs::{AppArmor, File, Leave, Profile, Programs, Record, profiled};
 use rack_project::Wait;
-use rack_release::Version;
+use rack_schema::Version;
 use serde::{Deserialize, Serialize};
 
 use crate::consumer::Env;
-use crate::laid::{MAX_BYTES, MAX_FILES, stays_inside};
+use crate::laid::stays_inside;
 use crate::program::{InstallResult, UninstallResult, place, system};
 use crate::proofs::Counts;
 use crate::without::NotProved;
-
-/// The most that is read of what stands before the files.
-const MAX_HEAD: u64 = 16 << 20;
 
 /// What was built, for root to put in place.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -102,18 +99,20 @@ pub fn hand_over_failure(to: &mut impl Write, e: &Error) -> Result<()> {
     write(to, &head, &BTreeMap::new())
 }
 
+/// Reads so many bytes, or says that they are not there. It takes no more memory than there is to read, whatever the number.
+fn read_all(from: &mut impl Read, size: u64) -> std::io::Result<Vec<u8>> {
+    let mut data = vec![];
+    from.take(size).read_to_end(&mut data)?;
+    if data.len() as u64 == size { Ok(data) } else { Err(std::io::ErrorKind::UnexpectedEof.into()) }
+}
+
 /// Reads what was handed over: what the install gave, or why it failed. Whatever does not fit is refused, and nothing is taken of it.
 pub fn take_over(from: &mut impl Read) -> Result<InstallResult> {
     let unfit = |why: String| Error::new(Code::Integrity, format!("what was built cannot be taken over: {why}"));
     let cut = |e: std::io::Error| Error::wrap(Code::Integrity, e, "what was built cannot be taken over");
     let mut size = [0; 8];
     from.read_exact(&mut size).map_err(cut)?;
-    let size = u64::from_le_bytes(size);
-    if size > MAX_HEAD {
-        return Err(unfit("it is no program".into()));
-    }
-    let mut data = vec![0; size as usize];
-    from.read_exact(&mut data).map_err(cut)?;
+    let data = read_all(from, u64::from_le_bytes(size)).map_err(cut)?;
     let head: Head = serde_json::from_slice(&data).map_err(|e| unfit(e.to_string()))?;
     if head.rack != RACK {
         return Err(unfit(format!("rack {} built it, and this is rack {RACK}", head.rack)));
@@ -133,20 +132,18 @@ pub fn take_over(from: &mut impl Read) -> Result<InstallResult> {
     let parcel = match head.record {
         None => None,
         Some(record) => {
-            if (&record.name, &record.version, record.schema) != (name, version, 1) || head.files.len() > MAX_FILES || head.files.iter().map(|f| f.size).fold(0, u64::saturating_add) > MAX_BYTES {
-                return Err(unfit("its record is of another program, or it has too many files".into()));
+            if (&record.name, &record.version, record.schema) != (name, version, 1) {
+                return Err(unfit("its record is of another program".into()));
             }
             let mut files = BTreeMap::new();
             for f in head.files {
                 if !stays_inside(&f.path) || files.contains_key(&f.path) {
                     return Err(unfit(format!("{:?} is no path in its folder, or is there twice", f.path)));
                 }
-                let mut data = vec![0; f.size as usize];
-                from.read_exact(&mut data).map_err(cut)?;
-                files.insert(f.path, File { data, executable: f.executable });
+                files.insert(f.path, File { data: read_all(from, f.size).map_err(cut)?, executable: f.executable });
             }
             let commands = record.commands();
-            let fits = |c: &String| rack_schema::names::is_name(c) && !rack_schema::names::standard_command(c) && files.get(c).is_some_and(|f| f.executable);
+            let fits = |c: &String| rack_schema::names::is_program(c) && !rack_schema::names::standard_command(c) && files.get(c).is_some_and(|f| f.executable);
             if !commands.iter().all(fits) {
                 return Err(unfit("a command of it is not there, or is none".into()));
             }

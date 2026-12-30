@@ -14,10 +14,6 @@ use crate::kept::io_err;
 use crate::script::{INSTALL_DIR, Script};
 use crate::staged::{Staged, StagedRun};
 
-/// The most that is installed of one package.
-pub(crate) const MAX_BYTES: u64 = 2 << 30;
-pub(crate) const MAX_FILES: usize = 20_000;
-
 /// The files of an installed package, by their paths there.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct Laid {
@@ -57,16 +53,8 @@ pub(crate) fn lay(name: &str, programs: &BTreeMap<String, Files>, script: Option
         laid.files.insert(file.clone(), File { data: data.clone(), executable: true });
     }
     let left = script.map(Script::installs).transpose()?.unwrap_or_default();
-    let mut bytes = 0;
-    if left.len() > MAX_FILES {
-        return Err(refused(format!("it left {} files in {INSTALL_DIR}, and at most {MAX_FILES} are installed", left.len())));
-    }
     for (path, from) in left {
         let meta = fs::metadata(&from).map_err(io_err("cannot read", &from))?;
-        bytes += meta.len();
-        if bytes > MAX_BYTES {
-            return Err(refused(format!("it left more than {} GiB in {INSTALL_DIR}, which is the most that is installed", MAX_BYTES >> 30)));
-        }
         let top = path.split('/').next().unwrap_or_default();
         if laid.files.contains_key(top) && programs.values().any(|files| files.contains_key(top)) {
             return Err(refused(format!("it left {path} in {INSTALL_DIR}, where the program {top} of the package goes: give it another name")));

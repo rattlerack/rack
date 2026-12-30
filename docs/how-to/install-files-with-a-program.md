@@ -61,6 +61,8 @@ ssize_t length = readlink("/proc/self/exe", path, sizeof path - 1);
 if (length > 0) path[length] = '\0';
 ```
 
+On a Mac there is no `/proc`: `_NSGetExecutablePath` of `<mach-o/dyld.h>` gives the path that the command was started by, and `realpath` of that the one where it lies.
+
 The others are in the folder of that path. Do not look for them on `PATH`, and do not write a path into the program: the folder is another for each version.
 
 ## Install it

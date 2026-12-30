@@ -223,6 +223,25 @@ fn a_program_is_installed_for_the_whole_computer() {
     assert_eq!(fs::read_to_string(root.join("told")).unwrap(), "--replace rack-app\n--replace rack-app\n--remove rack-app\n--replace rack-app\n--remove rack-app\n");
 }
 
+// The whole computer gets each program of a package without a file of its own name, by the name that it is started by, and a version that is a pre-release.
+#[test]
+fn a_program_with_a_hyphen_is_installed_for_the_whole_computer() {
+    let s = several();
+    let root = with_apparmor(&s, true);
+    fs::rename(s.dir.join("src/bin/inner.rt"), s.dir.join("src/bin/page-worker.rt")).unwrap();
+    s.script("true");
+    set_version(&s, "0.1.0-preview.23");
+    let (r, leave) = install_for_everybody(&s, true).unwrap();
+    assert_eq!((r.command, r.other_commands), (root.join("usr/local/bin/helper"), vec!["page-worker".to_string()]));
+    let LeaveGiven::By(profile) = leave else { panic!("{leave:?}") };
+    assert!(profile.text.contains("/opt/rattlerack/programs/app/*/{helper,page-worker} flags"), "{}", profile.text);
+    assert_eq!(fs::read_to_string(root.join("usr/local/bin/page-worker")).unwrap(), "built");
+    let listed = s.on(|e, _| programs_list(e, None)).0.unwrap().remove(0);
+    assert_eq!((listed.version.as_deref(), listed.other_commands, listed.state), (Some("0.1.0-preview.23"), vec!["page-worker".to_string()], State::Whole));
+    s.on(|e, _| uninstall_for_all(e, "app")).0.unwrap();
+    assert!(!root.join("opt/rattlerack/programs/app").exists() && fs::symlink_metadata(root.join("usr/local/bin/page-worker")).is_err());
+}
+
 // On a Linux that keeps user namespaces from nobody by their place, none is written though it is asked for.
 #[test]
 fn no_profile_is_written_where_none_is_needed() {
@@ -256,6 +275,8 @@ fn what_is_handed_over_is_held_to_its_folder() {
         ("no command", with("\"path\":\"app\"", "\"path\":\"apq\"")),
         ("another rack", with("\"rack\":\"", "\"rack\":\"9")),
         ("cut off", good[..good.len() - 1].to_vec()),
+        ("a size that nothing has", with("\"size\":4,", "\"size\":9000000000000000000,")),
+        ("a list of that size", [&9_000_000_000_000_000_000u64.to_le_bytes()[..], &good[8..]].concat()),
         ("something more", [&good[..], b"x"].concat()),
         ("nothing", vec![]),
         ("no program", vec![0xff; 64]),

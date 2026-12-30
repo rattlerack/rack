@@ -52,6 +52,11 @@ pub fn is_name(s: &str) -> bool {
         && b[b.len() - 1] != b'_'
 }
 
+/// Whether a program can have this name: that of a crate, which may have hyphens for underscores.
+pub fn is_program(s: &str) -> bool {
+    is_name(&s.replace('-', "_"))
+}
+
 /// What already has a name in every toolchain, if anything does. A name that a can was published under
 /// is never added here.
 pub fn reserved(name: &str) -> Option<&'static str> {
