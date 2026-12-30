@@ -28,7 +28,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.379.11292"
+version = "0.380.11320"
 edition = "2024"
 rust-version = "1.89"
 license = "Apache-2.0"

@@ -177,7 +177,7 @@ fn a_publication_waits_for_the_members_it_uses() {
     want_code("no member here", can_prepare(&e, &top, &out), Code::InvalidArgument, "in a member's folder");
 }
 
-fn staged(top: &Path, targets: &[&str]) -> Staged {
+pub(crate) fn staged(top: &Path, targets: &[&str]) -> Staged {
     Staged {
         top: top.into(),
         state: top.join(".rack"),

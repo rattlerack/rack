@@ -312,6 +312,19 @@ fn written(kept: &Path, name: &str) -> Result<Written> {
     Ok(all)
 }
 
+/// A crate of nothing, made in the folder `temp`, whose build has the toolchain's own parts prepared as `st` would have them. It is none of
+/// `st`'s crates, so it takes nothing that is said of those.
+fn seed(st: &Staged, temp: &Path) -> Result<Staged> {
+    let top = rack_project::init(temp, "seed", "lib", &st.toolchain)?.path;
+    let mut manifest = rack_project::read_manifest(&top)?;
+    manifest.const_eval = true;
+    let overrides = BTreeMap::from([(MANIFEST_FILE.to_string(), manifest.text().into_bytes()), (BUILD_FILE.to_string(), rack_project::generate_build(&manifest, rack_project::project_shows(&top)?)?)]);
+    let workspace = rack_project::Workspace::alone(manifest, vec![])?;
+    let (state, targets) = (top.join(rack_project::STATE_DIR), vec!["seed".to_string()]);
+    let (scripts, code, cans) = Default::default();
+    Ok(Staged { top, state, workspace, targets, releases: vec![], cas_dir: None, overrides, expect: None, results: None, scripts, code, cans, ..st.clone() })
+}
+
 /// The folder of the crate checked, among those of the modules that its trial reads.
 fn own_folder(st: &Staged) -> String {
     if st.workspace.listed { rack_bazel::can_repo(&st.targets[0]) } else { MAIN.into() }
@@ -446,13 +459,7 @@ impl<'a> Quick<'a> {
     fn make_shared(&self, cancel: &Cancel, s: &dyn Confine) -> Result<()> {
         let temp = self.shared.workshop()?;
         let result = (|| {
-            let seed = rack_project::init(&temp, "seed", "lib", &self.st.toolchain)?.path;
-            let mut manifest = rack_project::read_manifest(&seed)?;
-            manifest.const_eval = true;
-            let overrides = BTreeMap::from([(MANIFEST_FILE.to_string(), manifest.text().into_bytes()), (BUILD_FILE.to_string(), rack_project::generate_build(&manifest, rack_project::project_shows(&seed)?)?)]);
-            let workspace = rack_project::Workspace::alone(manifest, vec![])?;
-            let (state, targets) = (seed.join(rack_project::STATE_DIR), vec!["seed".to_string()]);
-            let st = Staged { top: seed.clone(), state, workspace, targets, releases: vec![], cas_dir: None, overrides, expect: None, results: None, ..self.st.clone() };
+            let st = seed(self.st, &temp)?;
             let made = prepare(cancel, s, &st, &st.stage(s.root())?, &temp.join("out"))?;
             self.shared.put(&made.modules, &made.links)
         })();
@@ -882,6 +889,22 @@ mod tests {
         fs::write(bare.join("demo.build_script.options"), "").unwrap();
         keep_script(&bare, "demo", &kept).unwrap();
         assert_eq!(written(&kept, "demo").unwrap(), Written::default());
+    }
+
+    #[test]
+    fn what_all_projects_share_is_prepared_without_the_projects_build_script() {
+        let home = rack_registrytest::Home::new("quick-seed");
+        let toolchain = crate::generation_toolchain("0.1.0");
+        let top = rack_project::init(home.path(), "app", "bin", &toolchain).unwrap().path;
+        fs::write(top.join("build.rt"), "fn main() {}").unwrap();
+        let mut st = crate::members_test::staged(&top, &["app"]);
+        st.scripts.insert("app".into(), crate::script::of(&st.state, "app"));
+        let seeded = seed(&st, home.path()).unwrap();
+        assert_eq!(seeded.targets, ["seed"]);
+        // Its stage has its own files, and nothing of app's.
+        let stage = seeded.stage("").unwrap();
+        assert!(stage.join("src/lib.rt").exists() && !stage.join("build.rt").exists() && !stage.join(".rack/cans").exists());
+        rack_project::remove_tree(&stage).unwrap();
     }
 
     #[test]
