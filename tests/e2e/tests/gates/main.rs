@@ -24,6 +24,7 @@ mod proof_files;
 mod proof_results;
 mod publication;
 mod seeds;
+mod several;
 mod skills;
 mod t01;
 mod terminal;
@@ -52,6 +53,7 @@ fn main() {
         ("a_build_script_writes_source_that_is_proved", build_scripts::a_build_script_writes_source_that_is_proved),
         ("a_build_script_compiles_c_that_the_program_calls", build_scripts::a_build_script_compiles_c_that_the_program_calls),
         ("a_can_with_c_and_a_build_script_is_used", build_scripts::a_can_with_c_and_a_build_script_is_used),
+        ("a_program_starts_those_that_it_is_installed_with", several::a_program_starts_those_that_it_is_installed_with),
         ("proof_results_are_reused", proof_results::proof_results_are_reused),
         ("verify_keeps_the_proof_files", proof_files::verify_keeps_the_proof_files),
         ("several_builds_keep_the_proof_files", proof_files::several_builds_keep_the_proof_files),
