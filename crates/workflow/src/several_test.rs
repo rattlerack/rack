@@ -200,7 +200,7 @@ fn a_program_is_installed_for_the_whole_computer() {
     let root = with_apparmor(&s, true);
     s.app(|m| m.host = Some(rack_schema::HostNeeds { system: Some("linux".into()), allows: vec!["user-namespaces".into()], ..Default::default() }));
     let e = s.install().unwrap_err();
-    assert!(e.code == Code::UnsupportedHost && e.hinted().unwrap().contains("sudo rack install --system"), "{e} {:?}", e.hinted());
+    assert!(e.code == Code::UnsupportedHost && e.to_string().contains("sudo rack install --system"), "{e}");
 
     let (r, profile) = install_for_everybody(&s).unwrap();
     assert_eq!((r.command.clone(), r.installed, r.replaced.clone(), r.foreign.join(" ")), (root.join("usr/local/bin/app"), true, None, "app".into()));

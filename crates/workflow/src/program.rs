@@ -217,8 +217,9 @@ fn check_host(e: &Env, m: &Manifest, for_system: bool) -> Result<()> {
     if lacks.is_empty() {
         return Ok(());
     }
-    let refused = Error::new(Code::UnsupportedHost, format!("{} needs {}", m.name, lacks.join("; "))).with("check", "host");
-    Err(if helps { refused.hint("this system gives a program leave by its place, where root alone can write: `sudo rack install --system` installs it there for everybody") } else { refused })
+    // Part of the message, since a program that reads the answer gets no hint.
+    let instead = if helps { ". It gives a program leave by its place, where root alone can write: `sudo rack install --system` installs it there, for everybody" } else { "" };
+    Err(Error::new(Code::UnsupportedHost, format!("{} needs {}{instead}", m.name, lacks.join("; "))).with("check", "host"))
 }
 
 fn check_program(m: &Manifest, hint: impl FnOnce() -> String) -> Result<()> {
