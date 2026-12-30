@@ -17,7 +17,8 @@ use crate::archive::{Cans, check_can_archive, foreign_code_of, temp_dir};
 use crate::consumer::{count_of, Env, frozen_releases, lockable_toolchain, record_of, resolve_lock, Resolved};
 use crate::frozen::{BUILD_REPORTS, TEST_REPORTS, frozen_staged, prepare, take_back};
 use crate::pick::Pick;
-use crate::staged::{Staged, StagedRun, build_staged, check_staged, graph_text, same_graph, test_staged};
+use crate::staged::{Staged, StagedRun, check_staged, graph_text, same_graph};
+use crate::turns::{self, Records};
 
 /// What the step of the tests comes to for a crate without any.
 const NO_TESTS: &str = "it has none";
@@ -49,7 +50,7 @@ fn check_crate(e: &Env, s: &dyn Confine, st: &Staged, export_dir: &Path) -> (Che
     }
     // Nothing is taken out of a run of the crate's own tests.
     let tests = Staged { results: None, ..st.clone() };
-    let (test, err) = test_staged(e.cancel, s, &tests, &export_dir.join("test"));
+    let (test, err) = turns::test(e, s, &tests, &export_dir.join("test"));
     c.test = test;
     if let Err(err) = err {
         return (c, Err(err));
@@ -64,9 +65,9 @@ fn check_crate(e: &Env, s: &dyn Confine, st: &Staged, export_dir: &Path) -> (Che
 }
 
 /// Builds the crate with every proof checked, which runs none of its code, and exports its logs to `export_dir`.
-fn prove_crate(e: &Env, s: &dyn Confine, st: &Staged, export_dir: &Path) -> (Option<StagedRun>, Result<()>) {
+fn prove_crate(e: &Env, s: &dyn Confine, st: &Staged, export_dir: &Path) -> (Option<StagedRun>, Result<Option<Records>>) {
     let step = e.progress.begin("build");
-    let (build, err) = build_staged(e.cancel, s, &Staged { links: true, ..st.clone() }, export_dir);
+    let (build, err) = turns::prove(e, s, &Staged { links: true, ..st.clone() }, export_dir);
     if err.is_ok() {
         step.done("every proof checked");
     }
@@ -237,10 +238,14 @@ pub fn registry_prove(e: &Env, inst: &Installed, shared: Option<&Path>, req: &Ch
     let (mut st, exports) = registry_staged(e, inst, shared, req)?;
     st.results = crate::proofs::recording(&req.toolchain, &st.state)?;
     let (build, err) = prove_crate(e, &*(e.sandbox)()?, &st, &exports.join("build"));
-    err?;
+    let records = err?;
     let b = build.expect("a finished build");
     let packed = st.state.join("proof-results.tar.gz");
-    let results = st.results.is_some() && crate::proofs::pack_release(&inst.record.archive_sha256, &|step| st.targets.iter().any(|n| step.starts_with(&st.label(n, ""))), &exports.join("build"), &packed, &e.progress)?;
+    let own = |step: &str| st.targets.iter().any(|n| step.starts_with(&st.label(n, "")));
+    let results = match records {
+        Some(records) => crate::proofs::pack_release(&inst.record.archive_sha256, &own, records, &packed, &e.progress)?,
+        None => false,
+    };
     // What cannot be installed is no release: a file of the script in a program's place, or a command that every system has.
     if st.member(&st.targets[0]).manifest.kind == "bin" {
         crate::laid::laid_of(&st, &b)?;
@@ -259,7 +264,7 @@ pub fn registry_test(e: &Env, inst: &Installed, shared: Option<&Path>, req: &Che
         return Ok(None);
     }
     let (st, exports) = registry_staged(e, inst, shared, req)?;
-    let (test, err) = test_staged(e.cancel, &*(e.sandbox)()?, &st, &exports.join("test"));
+    let (test, err) = turns::test(e, &*(e.sandbox)()?, &st, &exports.join("test"));
     err?;
     let t = test.expect("finished tests");
     let test = step(st.targets.iter().filter(|n| !t.untested.contains(n)).map(|n| st.label(n, &rack_project::test_target(n))).collect(), &t)?;

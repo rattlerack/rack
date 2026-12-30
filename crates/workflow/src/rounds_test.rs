@@ -541,3 +541,35 @@ fn builds_that_do_not_all_end_well_leave_no_proof_files() {
     let (e, ran) = on(&f, Played::default(), |e| verify(e, &top, &Pick::Member("app".into()), false, Some(&out)).unwrap_err());
     assert!(e.to_string().contains("needs at least 12 GiB") && ran.is_empty(), "{e}");
 }
+
+// A can's check proves its programs one after another where they are large: each proof step once, and what one build proved goes to the next. Their
+// tests run in as many runs, each from nothing. Where none is large there is one of each.
+#[test]
+fn a_can_with_large_programs_is_checked_one_program_after_another() {
+    let f = Fixture::that_takes_results();
+    let top = workspace(&f);
+    let checked = |targets: [&str; 2]| {
+        on(&f, Played::default(), |e| {
+            let pr = crate::frozen::prepare(e, &top, &Pick::All, false).unwrap();
+            let st = crate::staged::Staged { targets: targets.map(String::from).into(), results: crate::proofs::recording(&pr.inst().manifest, &pr.p.state("")).unwrap(), ..crate::frozen::frozen_staged(e, &pr) };
+            let (s, out) = ((e.sandbox)().unwrap(), f.temp("turns-out"));
+            fs::create_dir_all(&out).unwrap();
+            let (proved, records) = crate::turns::prove(e, &*s, &st, &out.join("build"));
+            let (steps, made) = records.unwrap().unwrap();
+            let (tested, done) = crate::turns::test(e, &*s, &crate::staged::Staged { results: None, ..st }, &out.join("test"));
+            done.unwrap();
+            pr.close().unwrap();
+            let events = fs::read_to_string(proved.as_ref().unwrap().events_log.as_ref().unwrap()).unwrap().matches("finished").count();
+            (proved.unwrap().artifacts.len(), steps.len(), made.iter().all(|m| m.exists()).then_some(made.len()), tested.unwrap().outcome.unwrap().tests.len(), events)
+        })
+    };
+    let ((artifacts, steps, made, tests, events), ran) = checked(["floor", "app"]);
+    assert_eq!(lines(&ran), ["build @floor//:floor", "build @app//:app", "test @floor//:floor @floor//:floor_test", "test @app//:app @app//:app_test"]);
+    let (first, second) = (ran[0].proved(), ran[1].proved());
+    assert!(!first.is_empty() && !second.is_empty() && first.iter().all(|step| !second.contains(step)) && !ran[1].steps["floor.theorem"], "{ran:?}");
+    assert_eq!((steps, made, tests, events), (first.len() + second.len(), Some(first.len() + second.len()), 2, 2));
+    assert!(artifacts > 1 && ran[2].steps.values().chain(ran[3].steps.values()).all(|proved| *proved), "{ran:?}");
+    none_large(&f, &top);
+    let (_, ran) = checked(["floor", "app"]);
+    assert_eq!(ran.len(), 2);
+}

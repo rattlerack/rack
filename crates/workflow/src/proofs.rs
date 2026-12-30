@@ -25,6 +25,7 @@ use rack_transport::{Cancel, PruneResult};
 use rack_trust::PublishedReport;
 use serde::{Deserialize, Serialize};
 
+use crate::turns::Records;
 use crate::consumer::Env;
 use crate::kept::{Stamp, boot, hash, io_err};
 
@@ -1061,12 +1062,11 @@ pub(crate) fn recording(toolchain: &ToolchainManifest, state: &Path) -> Result<O
     Ok(Some(KeptResults { folders: vec![(Origin::Own.folder().into(), none)], gather: true }))
 }
 
-/// Packs what the proof steps of a release's own crates gave in its checked build, whose export folder
-/// is `export_dir`, into the new file `out`, for the registry to publish: not those of the cans
+/// Packs what the proof steps of a release's own crates gave in its checked build, which left these `records`,
+/// into the new file `out`, for the registry to publish: not those of the cans
 /// below them, which have their own. `own` says whether a step is of one of the crates. It returns whether there is anything to publish.
-pub(crate) fn pack_release(toolchain_archive_sha256: &str, own: &dyn Fn(&str) -> bool, export_dir: &Path, out: &Path, progress: &Progress) -> Result<bool> {
-    let (steps, made) = left_by_steps(&export_dir.join(rack_bazel::GATHERED), true)?;
-    if let Some(s) = steps.iter().find(|s| s.taken.is_some()) {
+pub(crate) fn pack_release(toolchain_archive_sha256: &str, own: &dyn Fn(&str) -> bool, (steps, made): Records, out: &Path, progress: &Progress) -> Result<bool> {
+    if let Some(s) = steps.iter().find(|s| s.taken.is_some_and(|from| from != Origin::Now)) {
         return Err(Error::new(Code::Internal, format!("the checked build took the result of {} and did not prove it", s.step)));
     }
     let own: BTreeSet<&str> = steps.iter().filter(|s| own(&s.step)).map(|s| s.key.as_str()).collect();

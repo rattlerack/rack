@@ -665,7 +665,7 @@ library's of the same repository otherwise.",
         flags: &[REPO, INDEX, NAME, VERSION, SOURCE],
         what: "review a version against the publication policy and ledger",
         more: "Runs nothing of the can's.",
-        result: "{name, version, change, toolchain, sourceCommit, archiveSha256}",
+        result: "{name, version, change, toolchain, sourceCommit, archiveSha256, large}",
         ..PLAIN
     },
     Command {

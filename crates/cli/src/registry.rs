@@ -300,6 +300,8 @@ fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, toolchains: 
                 ("toolchain".into(), J::str(&c.toolchain.id)),
                 ("sourceCommit".into(), J::str(&c.record.source_commit)),
                 ("archiveSha256".into(), J::str(&c.record.archive.sha256)),
+                // Whether its check needs a computer with more memory than others'.
+                ("large".into(), J::Bool(c.can.manifest.large)),
             ]);
             let did = format!("{}@{} passes review at commit {}", c.record.name, c.record.version, c.record.source_commit);
             Ok(Done::Answer(Box::new(Answer::did(res, did).more(format!("archive sha256 {}", c.record.archive.sha256)).more("build it with `rack registry build`"))))
