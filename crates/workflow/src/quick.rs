@@ -319,9 +319,14 @@ fn written(kept: &Path, name: &str) -> Result<Written> {
 }
 
 /// A crate of nothing, made in the folder `temp`, whose build has the toolchain's own parts prepared as `st` would have them. It is none of
-/// `st`'s crates, so it takes nothing that is said of those.
-fn seed(st: &Staged, temp: &Path) -> Result<Staged> {
+/// `st`'s crates, so it takes nothing that is said of those. `has_process` says that the toolchain has the crate `process`, which not every crate is
+/// given: this one is, for those that are.
+fn seed(st: &Staged, temp: &Path, has_process: bool) -> Result<Staged> {
     let top = rack_project::init(temp, "seed", "lib", &st.toolchain)?.path;
+    if has_process {
+        let (root, uses) = (top.join("src/lib.rt"), format!("\nuse {}::Command;\n", rack_project::PROCESS));
+        fs::read_to_string(&root).and_then(|text| fs::write(&root, text + &uses)).map_err(io_err("cannot make the crate that the shared part is prepared by"))?;
+    }
     let mut manifest = rack_project::read_manifest(&top)?;
     manifest.const_eval = true;
     let overrides = BTreeMap::from([(MANIFEST_FILE.to_string(), manifest.text().into_bytes()), (BUILD_FILE.to_string(), rack_project::generate_build(&manifest, rack_project::project_shows(&top)?)?)]);
@@ -356,7 +361,7 @@ impl<'a> Quick<'a> {
     #[allow(clippy::too_many_arguments)]
     pub fn new(st: &'a Staged, inventory: &'a Inventory, check_toolchain: &'a dyn Fn() -> Result<()>, prepared: &Path, toolchain_sha256: &str, lock: &[u8], say: &'a dyn Fn(&str)) -> Result<Quick<'a>> {
         // Raised when what a part holds changes.
-        let format = 3;
+        let format = 4;
         let listed: String = inventory.iter().map(|(path, digest)| format!("{digest}  {path}\n")).collect();
         let toolchain_key = rack_project::sha256(format!("{format}\n{toolchain_sha256}\n{listed}").as_bytes());
         let kept = st.state.join("check");
@@ -479,7 +484,8 @@ impl<'a> Quick<'a> {
     fn make_shared(&self, cancel: &Cancel, s: &dyn Confine) -> Result<()> {
         let temp = self.shared.workshop()?;
         let result = (|| {
-            let st = seed(self.st, &temp)?;
+            let process = format!("{}/library/{}/", self.st.toolchain.bazel.module, rack_project::PROCESS);
+            let st = seed(self.st, &temp, self.inventory.keys().any(|file| file.starts_with(&process)))?;
             let made = prepare(cancel, s, &st, &st.stage(s.root())?, &temp.join("out"))?;
             self.shared.put(&made.modules, &made.links)
         })();
@@ -955,12 +961,27 @@ mod tests {
         fs::write(top.join("build.rt"), "fn main() {}").unwrap();
         let mut st = crate::members_test::staged(&top, &["app"]);
         st.scripts.insert("app".into(), crate::script::of(&st.state, "app"));
-        let seeded = seed(&st, home.path()).unwrap();
+        let seeded = seed(&st, home.path(), false).unwrap();
         assert_eq!(seeded.targets, ["seed"]);
         // Its stage has its own files, and nothing of app's.
         let stage = seeded.stage("").unwrap();
         assert!(stage.join("src/lib.rt").exists() && !stage.join("build.rt").exists() && !stage.join(".rack/cans").exists());
         rack_project::remove_tree(&stage).unwrap();
+        assert!(!fs::read_to_string(stage_file(&seeded)).unwrap().contains("library/process"));
+        // A project keeps no copy of anything of the toolchain's, so what only some crates use of it has to be here too.
+        let other = home.path().join("other");
+        fs::create_dir(&other).unwrap();
+        let seeded = seed(&st, &other, true).unwrap();
+        assert!(fs::read_to_string(stage_file(&seeded)).unwrap().contains("\"@rattle//library/process\""));
+    }
+
+    /// The BUILD.bazel that a stage of this has.
+    fn stage_file(st: &Staged) -> std::path::PathBuf {
+        let stage = st.stage("").unwrap();
+        let kept = st.top.join("staged");
+        fs::copy(stage.join(BUILD_FILE), &kept).unwrap();
+        rack_project::remove_tree(&stage).unwrap();
+        kept
     }
 
     #[test]
