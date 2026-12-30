@@ -42,6 +42,8 @@ pub const MIN_MEMORY_BYTES: u64 = 11 << 30;
 pub const HOST_FREE_GIB: u64 = 15;
 /// [`HOST_FREE_GIB`] in bytes: free and held by rack together.
 pub const MIN_FREE_BYTES: u64 = HOST_FREE_GIB << 30;
+/// What the proof results and the quick checks that rack keeps leave, counted in the same way, before the oldest of them go.
+pub const LEFT_BY_KEPT_BYTES: u64 = 10 << 30;
 
 /// The least memory that Bazel plans its steps for. A step that reserves more than Bazel plans for runs by itself, so any figure lets every step run.
 const LEAST_PLANNED: u64 = 1 << 30;
@@ -228,7 +230,7 @@ impl Host {
     }
 
     /// These limits as this machine can give them. On Linux that is no more memory than it has, or than rack's cgroups let it
-    /// have. A Mac compresses and swaps memory, so a build there may have all that there is, and more where the limits say how much.
+    /// have. A Mac compresses and swaps memory, so a build there may hold more than there is.
     pub fn bounds(&self, limits: Limits) -> Result<Limits> {
         if self.is_mac() {
             return Ok(limits.within_mac(self.memory()?));

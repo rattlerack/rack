@@ -123,7 +123,7 @@ fn a_build_keeps_quick_checks_within_the_room_there_is() {
     builds(&f, &own);
     assert_eq!(check(&f), [true; 3], "there is room for all");
     // With what is free, all that rack holds comes to so much more than it asks for: room for two of the three.
-    let free = rack_toolchain::MIN_FREE_BYTES + 120_000 - f.manager.dirs.held_bytes().unwrap();
+    let free = rack_toolchain::LEFT_BY_KEPT_BYTES + 120_000 - f.manager.dirs.held_bytes().unwrap();
     f.manager.host.free_bytes = Box::new(move |_| Ok(free));
     f.progress.lock().unwrap().clear();
     builds(&f, &own);

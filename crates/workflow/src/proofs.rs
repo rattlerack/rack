@@ -1256,7 +1256,7 @@ fn store(e: &Env) -> Store {
 fn room(e: &Env) -> Result<Room> {
     let dir = e.manager.dirs.proofs();
     let cannot = |err: io::Error| Error::wrap(Code::Io, err, "cannot measure the room for proof results");
-    Ok(Room { cap: CAP, need: rack_toolchain::MIN_FREE_BYTES, free: (e.manager.host.free_bytes)(&dir).map_err(cannot)?, held: e.manager.dirs.held_bytes().map_err(cannot)? })
+    Ok(Room { cap: CAP, need: rack_toolchain::LEFT_BY_KEPT_BYTES, free: (e.manager.host.free_bytes)(&dir).map_err(cannot)?, held: e.manager.dirs.held_bytes().map_err(cannot)? })
 }
 
 /// Writes the proof results that the last build of the project or workspace used and made, and those of the last build of

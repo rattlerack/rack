@@ -68,6 +68,8 @@ const LEFT_TO_RACK: i64 = 256 << 20;
 /// How much less than its memory a sandbox's scratch may hold where it is memory too. A program that writes without
 /// end is then refused with no space left, as long as those beside it hold less than this.
 const BESIDE_THE_SCRATCH: i64 = 2 << 30;
+/// The memory that a build may hold on the smallest Mac.
+const MAC_AT_LEAST: i64 = 32 << 30;
 /// The processes and threads that a build may have at once for each GiB of its memory, where rack sets no number of its own. A step has
 /// about 35, so a computer of 8 GiB has room for the steps of 200 CPUs; and it is a quarter of what Linux lets one user have, by its default.
 const PIDS_PER_GIB: i64 = 1024;
@@ -94,11 +96,12 @@ impl Limits {
         Limits { memory_bytes: Some(least.0), memory_by: least.1, ..self }.with_pids().with_room()
     }
 
-    /// These limits on a Mac with `machine` bytes of memory: where they set none, a build is ended once it holds more than there is.
+    /// These limits on a Mac with `machine` bytes of memory, which compresses and swaps it. Where they set none, a build is ended once it holds so much
+    /// more than there is that it can only be running away, before what is swapped fills the disk.
     pub fn within_mac(self, machine: u64) -> Limits {
         match self.memory_bytes {
             Some(_) => self.with_pids(),
-            None => Limits { memory_bytes: Some(i64::try_from(machine).unwrap_or(i64::MAX)), memory_by: MemoryBy::Machine, ..self }.with_pids(),
+            None => Limits { memory_bytes: Some(i64::try_from(machine).unwrap_or(i64::MAX).saturating_mul(2).max(MAC_AT_LEAST)), memory_by: MemoryBy::Machine, ..self }.with_pids(),
         }
     }
 
@@ -619,6 +622,7 @@ mod tests {
             format!("the computer's memory less {} GiB, or the limit of the cgroup that rack runs in, such as a container's, less {} MiB", gib(LEFT_TO_THE_MACHINE), LEFT_TO_RACK >> 20),
             format!("less than {} GiB for the sandbox, as on a computer with less than {} GiB, nothing is run", gib(LEAST_MEMORY), gib(LEAST_MEMORY + LEFT_TO_THE_MACHINE)),
             format!("1,{:03} for each GiB of that memory", PIDS_PER_GIB - 1000),
+            format!("twice the computer's memory, and {} GiB at the least", gib(MAC_AT_LEAST)),
         ] {
             assert!(REFERENCE.contains(&says), "{says}");
         }

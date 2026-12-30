@@ -171,7 +171,7 @@ pub fn told_of(c: &rack_project::Unfinished) -> String {
 fn tidy_checks(e: &Env, homes: &Homes) -> Result<()> {
     let cannot = |err: std::io::Error| Error::wrap(Code::Io, err, "cannot measure the room for what quick checks keep");
     let gone = homes.trim_checks(|used| {
-        let (need, free) = (rack_toolchain::MIN_FREE_BYTES, (e.manager.host.free_bytes)(&homes.projects).map_err(cannot)?);
+        let (need, free) = (rack_toolchain::LEFT_BY_KEPT_BYTES, (e.manager.host.free_bytes)(&homes.projects).map_err(cannot)?);
         // What else rack holds is measured only where it decides: it is thousands of files.
         let held = if free >= need { 0 } else { e.manager.dirs.held_bytes().map_err(cannot)?.saturating_sub(used) };
         Ok(rack_project::budget(CHECKS_CAP, need, free, used, held))

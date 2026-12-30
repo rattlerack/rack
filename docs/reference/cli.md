@@ -173,8 +173,10 @@ while it runs lies on the disk, on Linux in [rack's cache](#files) and on a Mac 
 what the computer has, so that a build that runs away is stopped before the computer is:
 
 - **Memory.** On Linux, the computer's memory less 1 GiB, or the limit of the cgroup that rack runs in, such as a container's, less 256 MiB. With
-  less than 2.5 GiB for the sandbox, as on a computer with less than 3.5 GiB, nothing is run, and the error is `UNSUPPORTED_HOST`. On a Mac, as much as the computer has, compressed and swapped memory included.
-- **Processes and threads.** 1,024 for each GiB of that memory, so about 7,000 on a computer of 8 GiB. A build needs about 35 for each step that it runs at once:
+  less than 2.5 GiB for the sandbox, as on a computer with less than 3.5 GiB, nothing is run, and the error is `UNSUPPORTED_HOST`. On a Mac, which swaps memory, a build may hold more than the
+  computer has: it is stopped at twice the computer's memory, and 32 GiB at the least. That is no share to count on: only a build that runs away gets there, and it would
+  fill the disk with what is swapped.
+- **Processes and threads.** 1,024 for each GiB of that memory, so about 7,000 on Linux on a computer of 8 GiB. A build needs about 35 for each step that it runs at once:
   the bound is there to stop a program that starts others without end.
 
 A build or check that one of them stops, or a full disk, [says which](../how-to/troubleshoot.md#a-limit-that-stops-a-build). On a Mac rack measures both ten times a second.
@@ -959,7 +961,7 @@ its old place.
 | What | Cleared by |
 |---|---|
 | all that rack keeps for a project that is gone | `rack cache prune`; or rack itself, once it is 7 days since a command worked on the project, so that a disk that is not plugged in loses nothing at once |
-| what quick checks keep | rack itself, where that of all projects together takes more than 10 GiB, or leaves less room on the disk than `rack doctor` asks for. That of the least recently used goes first, and the next check there prepares it again |
+| what quick checks keep | rack itself, where that of all projects together takes more than 10 GiB, or leaves less than 10 GiB of the disk, free or held by rack's other files. That of the least recently used goes first, and the next check there prepares it again |
 | all that rack keeps for a project of yours | `rack cache prune --here`, `--project PATH` or `--all` |
 
 rack tidies by itself at the end of `check`, `build`, `test`, `verify`, `fetch` and a `run` that built, and says what it cleared. Nothing of rack

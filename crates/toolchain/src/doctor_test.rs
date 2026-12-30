@@ -331,7 +331,7 @@ fn a_build_gets_no_more_than_the_machine_can_give() {
     assert_eq!(h.bounds(most).unwrap(), most);
 }
 
-// Where rack sets no number, a build may have what there is: of memory all but what the system or rack needs, on a Mac all of it, and 1,024
+// Where rack sets no number, a build may have what there is: of memory all but what the system or rack needs, on a Mac twice as much as there is, and 1,024
 // processes and threads for each GiB of that. Doctor's probe asks for the same. A number that is set stays.
 #[test]
 fn a_build_without_limits_has_what_the_machine_gives() {
@@ -347,10 +347,14 @@ fn a_build_without_limits_has_what_the_machine_gives() {
         assert_eq!(f.m.host.bounds(rack_bazel::PROBE_LIMITS).unwrap(), Limits { timeout: rack_bazel::PROBE_LIMITS.timeout, ..got });
         assert_eq!(f.m.host.bounds(Limits { pids: Some(9), ..none }).unwrap().pids, Some(9));
     }
+    // A Mac swaps: only what would fill its disk with that is stopped, and nothing that went on when the bound was 32 GiB.
     let h = &mut f.m.host;
-    (h.os, h.arch, h.mac_memory) = ("macos".into(), "arm64".into(), Box::new(|| Ok(48 << 30)));
-    let got = h.bounds(none).unwrap();
-    assert_eq!((got.memory_bytes, got.memory_by, got.pids), (Some(48 << 30), MemoryBy::Machine, Some(49152)));
+    (h.os, h.arch) = ("macos".into(), "arm64".into());
+    for (total, memory) in [(8u64, 32i64), (16, 32), (24, 48), (64, 128)] {
+        h.mac_memory = Box::new(move || Ok(total << 30));
+        let got = h.bounds(none).unwrap();
+        assert_eq!((got.memory_bytes, got.memory_by, got.pids), (Some(memory << 30), MemoryBy::Machine, Some(memory << 10)), "a Mac of {total} GiB");
+    }
 }
 
 // The disk check asks for what a toolchain and a checked build need (section 1.3: 15 GiB free), not
