@@ -147,6 +147,14 @@ pub fn a_build_script_compiles_c_that_the_program_calls() -> Outcome {
     a.cli(&rack, &app, 0, &["build"]);
     assert_eq!(a.raw(&rack, &app, &["run"]).code, 42);
     a.cli(&rack, &app, 0, &["test"]);
+    // A library that is not on the computer is named, with the script that asks for it, and not all that is missing for it.
+    let nowhere = COMPILES.replacen("    println!(\"cargo::rerun", "    println!(\"cargo::rustc-link-lib=dylib=no_such_library\");\n    println!(\"cargo::rerun", 1);
+    assert_ne!(nowhere, COMPILES);
+    fs::write(app.join("build.rt"), nowhere).unwrap();
+    let e = a.cli(&rack, &app, 6, &["build"]);
+    assert_eq!((e["code"].as_str(), e["details"]["libraries"].as_str()), (Some("BUILD_FAILED"), Some("no_such_library")), "{e}");
+    assert!(text(&e["message"]).contains("the C library no_such_library is not on this computer") && text(&e["message"]).contains("build.rt asks for no_such_library"), "{e}");
+    assert!(!text(&e["details"]["diagnostics"]).contains("undefined reference"), "{e}");
     fs::write(app.join("build.rt"), COMPILES).unwrap();
 
     // Where C calls back, the program is built and said to be unchecked as a whole.

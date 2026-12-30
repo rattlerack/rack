@@ -75,7 +75,7 @@ fn check_crate(e: &Env, s: &dyn Confine, st: &Staged, export_dir: &Path) -> (Che
 /// Builds the crate with every proof checked, which runs none of its code, and exports its logs to `export_dir`.
 fn prove_crate(e: &Env, s: &dyn Confine, st: &Staged, export_dir: &Path) -> (Option<StagedRun>, Result<()>) {
     let step = e.progress.begin("build");
-    let (build, err) = build_staged(e.cancel, s, st, export_dir);
+    let (build, err) = build_staged(e.cancel, s, &Staged { links: true, ..st.clone() }, export_dir);
     if err.is_ok() {
         step.done("every proof checked");
     }
@@ -132,6 +132,7 @@ pub fn registry_shared(e: &Env, inst: &Installed, dir: &Path) -> Result<PathBuf>
             without_tests: false,
             without_tests_below: false,
             proofs_alone: false,
+            links: false,
             proof_files: None,
             compiles_library: false,
             scripts: Default::default(),
@@ -203,6 +204,7 @@ fn registry_staged(e: &Env, inst: &Installed, shared: Option<&Path>, req: &Check
         without_tests: false,
         without_tests_below: false,
         proofs_alone: false,
+        links: false,
         proof_files: None,
         compiles_library: false,
         scripts: Default::default(),

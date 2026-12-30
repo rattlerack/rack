@@ -210,6 +210,12 @@ pub(crate) fn lies_in_the_system(folder: &Path, target: &str) -> bool {
     system.iter().any(|of| folder.starts_with(of))
 }
 
+/// The names of the libraries that a script asks for, but for a Mac's frameworks.
+fn libraries(said: &str) -> Vec<&str> {
+    let name = |word: &'_ str| -> usize { word.split_once('=').map_or(0, |(kind, _)| kind.len() + 1) };
+    values(said, "rustc-link-lib").filter(|word| !word.starts_with("framework=")).map(|word| &word[name(word)..]).map(|name| name.split_once(':').map_or(name, |(name, _)| name)).collect()
+}
+
 fn refused(name: &str, why: impl std::fmt::Display) -> Error {
     Error::new(Code::BuildFailed, format!("the build script of {name} {why}")).with("file", SCRIPT_FILE)
 }
@@ -523,6 +529,9 @@ impl Script {
         let how = match (status.code(), status.signal()) {
             (Some(0), _) => values(&said, "error").next().map(|_| "says that it cannot go on".to_string()).or_else(|| unknown(&said).map(|line| format!("printed a line that rack does not know: {line}"))),
             (Some(code), _) => Some(format!("failed, with status {code}")),
+            // How a program of Rattle's ends itself: Rattle's runner of tests has the same words for these.
+            (None, Some(libc::SIGILL)) => Some("panicked".to_string()),
+            (None, Some(libc::SIGTRAP)) => Some("ran out of room".to_string()),
             (None, signal) => Some(format!("was ended by signal {}", signal.unwrap_or_default())),
         };
         let Some(how) = how else { return Ok(said) };
@@ -535,10 +544,7 @@ impl Script {
     /// Copies the libraries that it names and that lie elsewhere on the computer, where a build in the sandbox does not see them, and
     /// has what it said lead to the copies. Those of the system are there too.
     fn find_libraries(&self, place: &Place, said: &str) -> Result<String> {
-        let wanted: Vec<&str> = values(said, "rustc-link-lib").filter(|word| !word.starts_with("framework=")).map(|word| {
-            let name = word.split_once('=').map_or(word, |(_, name)| name);
-            name.split_once(':').map_or(name, |(name, _)| name)
-        }).collect();
+        let wanted = libraries(said);
         let mut lines = Vec::new();
         for (i, line) in said.lines().enumerate() {
             let Some((_, value)) = word(line).filter(|(key, _)| *key == "rustc-link-search") else {
@@ -578,6 +584,11 @@ impl Script {
         }
         let said = to.join(RAN_SAID);
         fs::write(&said, self.said()?).map_err(io_err("cannot write", &said))
+    }
+
+    /// The libraries that it has linked, by the names that a linker is given.
+    pub(crate) fn libraries(&self) -> Result<Vec<String>> {
+        Ok(libraries(&self.said()?).into_iter().map(String::from).collect())
     }
 
     /// The first line by which it has something linked.

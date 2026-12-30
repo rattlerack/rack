@@ -242,7 +242,7 @@ fn check_links(st: &Staged, script: &Script) -> Result<()> {
 }
 
 /// The script of a member by its path, and that of a can by the can's name.
-fn file_of(st: &Staged, name: &str) -> String {
+pub(crate) fn file_of(st: &Staged, name: &str) -> String {
     match st.workspace.by_name(name) {
         Some(m) => member_path(&m.folder, SCRIPT_FILE),
         None => format!("{SCRIPT_FILE} of the can {name}"),

@@ -64,7 +64,11 @@ impl Confine for Played {
         self.ran.lock().unwrap().push(format!("{} {}", if has("test") { "test" } else { "build" }, targets.join(" ")));
         let build = std::fs::read_to_string(spec.input.as_ref().unwrap().join("BUILD.bazel")).unwrap();
         for t in &targets {
-            assert!(build.contains(&format!("name = \"{}\"", t.trim_start_matches("//:"))), "{t} is no target of\n{build}");
+            let (build, name) = match t.strip_prefix("//.rack/linked:") {
+                Some(name) => (std::fs::read_to_string(spec.input.as_ref().unwrap().join(".rack/linked/BUILD.bazel")).unwrap(), name),
+                None => (build.clone(), t.trim_start_matches("//:")),
+            };
+            assert!(build.contains(&format!("name = \"{name}\"")), "{t} is no target of\n{build}");
         }
         if has("--disk_cache=/scratch/shared") {
             // The sandbox's init copies what is given into the scratch, where alone the run writes.
@@ -278,4 +282,23 @@ fn a_first_test_brings_the_test_target() {
     let (r, ran) = with(&f, "a theorem", |e| test(e, &dir, &Pick::Here, false, None, false).unwrap());
     assert_eq!(r.tested, [Tested { name: "wire".into(), target: Some("//:wire_test".into()), tests: vec!["wire::is_seven".into()], left_out: 0, unchanged_since: None }]);
     assert_eq!(ran, ["test //:wire //:wire_test"]);
+}
+
+const FFI: &str = "unsafe extern \"C\" {\n    #[total]\n    pub safe fn abs(n: i32) -> i32;\n}\n";
+
+// Nothing links a library, so a misspelled C library would be the first user's to find. Where the tests are linked there is no need for more,
+// nor where there is no C.
+#[test]
+fn a_library_over_c_without_tests_is_linked_before_it_is_published() {
+    let f = Fixture::new();
+    for (source, want) in [(PLAIN.to_string(), "build //:wire"), (format!("{PLAIN}{FFI}"), "build //:wire //.rack/linked:wire_linked_test"), (format!("{PLAIN}{FFI}{TESTED}"), "build //:wire")] {
+        let dir = library(&f, &source);
+        let (_, ran) = with(&f, "", |e| can_prepare(e, &dir, &f.temp("prepared")).unwrap());
+        assert_eq!(ran[0], want, "{source}");
+        let (_, ran) = with(&f, "", |e| registry(e, &dir, &f.temp("cas")).unwrap());
+        assert_eq!(ran[0], want, "{source}");
+        // Whoever builds it links what they build.
+        let (_, ran) = with(&f, "", |e| build(e, &dir, &Pick::Here, false).unwrap());
+        assert!(!ran[0].contains("linked"), "{ran:?}");
+    }
 }

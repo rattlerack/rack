@@ -34,7 +34,8 @@ fn main() {
         quick(&s, &staged(&dir, &m, &toolchain_dir, &toolchain, vec![], None), Path::new(&args[3]), None).0.unwrap();
         return;
     }
-    let tests: [Test; 20] = [
+    let tests: [Test; 21] = [
+        ("a_library_over_c_is_linked_without_a_test", a_library_over_c_is_linked_without_a_test),
         ("a_program_calls_the_c_that_its_build_script_compiled", a_program_calls_the_c_that_its_build_script_compiled),
         ("a_build_that_fills_its_scratch_decides_nothing", a_build_that_fills_its_scratch_decides_nothing),
         ("a_check_that_fills_its_scratch_decides_nothing", a_check_that_fills_its_scratch_decides_nothing),
@@ -135,6 +136,7 @@ fn staged(dir: &Path, m: &Manifest, toolchain_dir: &Path, toolchain: &ToolchainM
         without_tests: false,
         without_tests_below: false,
         proofs_alone: false,
+        links: false,
         proof_files: None,
         compiles_library: false,
         scripts: Default::default(),
@@ -1216,5 +1218,32 @@ fn a_program_calls_the_c_that_its_build_script_compiled() -> Outcome {
         let assumed: Vec<_> = verified.assumed["app"].iter().map(|a| (a.krate.as_str(), a.symbol.as_str())).collect();
         assert_eq!(assumed, [("app", "sum")]);
     }
+    Ok(())
+}
+
+/// A library that calls C, and has no test.
+const SIZE_BY_C: &str = "//! A size that C tells.\n\nmod ffi {\n    unsafe extern \"C\" {\n        #[total]\n        pub safe fn abs(n: i32) -> i32;\n    }\n}\n\n/// Its size.\n#[total]\npub fn size(n: i32) -> i32 {\n    ffi::abs(n)\n}\n";
+
+// Nothing in a build links a library. Before one is published, a program of rack's own is linked over it.
+fn a_library_over_c_is_linked_without_a_test() -> Outcome {
+    let (s, toolchain_dir, toolchain) = real_toolchain()?;
+    let home = Home::new("linked");
+    let cancel = Cancel::new();
+    let (dir, m) = new_project(&home, &toolchain, "sums", "lib", &BTreeMap::new(), SIZE_BY_C);
+    for tree in ["specs", "proofs", "lemmas"] {
+        let _ = fs::remove_dir_all(dir.join(tree));
+    }
+    let st = staged(&dir, &m, &toolchain_dir, &toolchain, vec![], None);
+    let code = st.workspace.code(&st.top, &Default::default()).unwrap();
+    let st = Staged { code, links: true, ..st };
+    let (run, err) = build_staged(&cancel, &s, &st, &home.path().join("out"));
+    if let Err(e) = err {
+        panic!("a library over the C library: {e}\n{}", diagnostics(&run));
+    }
+    let linked = |out: &str| fs::read_to_string(home.path().join(out).join("logs").join(rack_bazel::EVENTS_LOG)).unwrap().contains("sums_linked_test");
+    assert!(linked("out"), "the program over the library is not among what was built");
+    let (run, err) = build_staged(&cancel, &s, &Staged { links: false, ..st }, &home.path().join("out-alone"));
+    err.unwrap_or_else(|e| panic!("the library alone: {e}\n{}", diagnostics(&run)));
+    assert!(!linked("out-alone"), "a build for its own sake links a program of rack's");
     Ok(())
 }

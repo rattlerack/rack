@@ -91,6 +91,9 @@ pub struct Staged {
     /// The members asked for are themselves below others, for which their proofs are made: without their tests, as
     /// [`Staged::without_tests_below`] leaves out those below them.
     pub proofs_alone: bool,
+    /// Each library asked for that has foreign code in it or below it, and no test whose harness is linked, is linked with a program of rack's own,
+    /// which is not run: [`crate::linked`].
+    pub links: bool,
     /// Every step's proof files are exported, with the crates of each member asked for: [`crate::proof_files`]. The toolchain's
     /// logic and library are proved in the run too.
     pub proof_files: Option<LibraryProofs>,
@@ -263,6 +266,14 @@ impl Staged {
             let crates: Vec<_> = self.targets.iter().map(|n| (n.clone(), self.label(n, n))).collect();
             for (name, text) in proof_files::package(&crates) {
                 fs::write(package.join(name), text).map_err(|e| Error::wrap(Code::Io, e, "cannot stage the list of the crates"))?;
+            }
+        }
+        let linked: Vec<_> = self.linked_alone(dir)?.into_iter().map(|n| (n.clone(), self.label(n, n))).collect();
+        if !linked.is_empty() {
+            let package = dir.join(crate::linked::PACKAGE);
+            fs::create_dir_all(&package).map_err(|e| Error::wrap(Code::Io, e, "cannot stage the program that is linked"))?;
+            for (name, text) in crate::linked::package(&linked) {
+                fs::write(package.join(name), text).map_err(|e| Error::wrap(Code::Io, e, "cannot stage the program that is linked"))?;
             }
         }
         let mut unpacked = BTreeMap::new();
@@ -784,6 +795,20 @@ impl Staged {
         format!("{} jobs={} {limits:?}", self.label(name, name), self.jobs)
     }
 
+    /// The libraries asked for that nothing in the run would link: `stage` holds their sources.
+    fn linked_alone(&self, stage: &Path) -> Result<Vec<&String>> {
+        let mut alone = vec![];
+        for n in self.targets.iter().filter(|n| self.links && self.member(n).manifest.kind != "bin") {
+            let foreign = self.code.get(n).map(|(_, linked)| &linked.program);
+            // On a Mac C cannot call into a program, and one with such a crate is not linked at all.
+            let can_be = foreign.is_some_and(|foreign| !foreign.crates.is_empty() && !(self.on_macos() && foreign.called));
+            if can_be && !rack_project::project_shows_tests(&stage.join(self.staged_folder(n)))? {
+                alone.push(n);
+            }
+        }
+        Ok(alone)
+    }
+
     fn run_staged(&self, cancel: &Cancel, s: &dyn Confine, input: &Path, export_dir: &Path, kind: RunKind) -> (Option<StagedRun>, Result<()>) {
         let res = match self.resolve_staged(cancel, s, input) {
             Ok(r) => r,
@@ -825,7 +850,11 @@ impl Staged {
             RunKind::Build => {
                 let results: Vec<(String, String)> = self.targets.iter().flat_map(|n| self.results(n).into_iter().map(|p| (n.clone(), p))).collect();
                 let paths: Vec<String> = results.iter().map(|(_, p)| p).chain(&beside).cloned().collect();
-                let (outcome, err) = rack_bazel::build(cancel, s, &w, &crates, &paths, export_dir);
+                let linked = match self.linked_alone(input) {
+                    Ok(linked) => linked.into_iter().map(|n| crate::linked::target(n)).collect::<Vec<_>>(),
+                    Err(e) => return (None, Err(e)),
+                };
+                let (outcome, err) = rack_bazel::build(cancel, s, &w, &[crates, linked].concat(), &paths, export_dir);
                 let err = err.and_then(|()| {
                     r.artifacts = results.into_iter().map(|(n, p)| named_as_ever(export_dir.join("results").join(p)).map(|p| (n, p))).collect::<Result<_>>()?;
                     Ok(())
@@ -833,6 +862,10 @@ impl Staged {
                 (outcome, err)
             }
         };
+        let err = err.map_err(|e| match &outcome {
+            Some(o) => crate::linked::told(self, e, &o.diagnostics),
+            None => e,
+        });
         let err = err.and_then(|()| r.untested.iter().try_for_each(|n| self.confirm_untested(n, export_dir)));
         let err = err.and_then(|()| {
             if matches!(kind, RunKind::Test) {

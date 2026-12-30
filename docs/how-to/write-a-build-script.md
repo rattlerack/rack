@@ -89,6 +89,32 @@ What the script writes is compiled and proved as the rest of the crate is, contr
 3. Run `rack lock`, and then `rack build`. `rack verify` lists the contracts that the proofs take on trust. [What is proved](../reference/cli.md#foreign-code) is
    less where C calls back into the program, and on a Mac.
 
+## Use a library of the system
+
+Some C libraries are better taken from the computer than compiled anew, such as OpenSSL, which the system keeps up to date. Name the library, and say what to install where it is missing:
+
+```rust
+fn has_openssl(compiler: &str, out: &str) -> bool {
+    let probe = format!("{out}/probe.c");
+    fs::write(probe.as_str(), "#include <openssl/ssl.h>\n").unwrap();
+    Command::new(compiler).args(["-fsyntax-only", probe.as_str()]).status().unwrap().success()
+}
+```
+
+```rust
+if !has_openssl(compiler.as_str(), out.as_str()) {
+    println!("cargo::error=OpenSSL is not on this computer for compiling: install the package libssl-dev on Ubuntu or Debian");
+    return;
+}
+println!("cargo::rustc-link-lib=dylib=ssl");
+println!("cargo::rustc-link-lib=dylib=crypto");
+```
+
+- **Say it in the crate's README too**: whoever builds a program over the crate needs the package that has the headers, and whoever runs the program needs the library itself. rack installs neither.
+- The linker finds what lies in the system's own folders. For a library elsewhere, print its folder: `cargo::rustc-link-search=native=FOLDER`.
+- If the linker does not find a library, rack names it and the script that asked for it.
+- `rack can prepare` links a library that calls C even when it has no tests, so a misspelled name is found before you publish.
+
 ## Say when it has to run again
 
 Print a line for each file, folder and variable that the script reads:

@@ -171,6 +171,9 @@ uses the heap does in a new library. No contract is at fault. Change the line in
 [Say what its functions may do](publish-a-can.md#say-what-its-functions-may-do). If the call is to a can that has no such file,
 the can's author has to add it, or your function needs `unrestricted`.
 
+**"the C library ssl is not on this computer, or not where the linker looks"**: a build script asks for a library of the system. Install the package that has it for
+compiling. On Ubuntu and Debian its name ends in `-dev`: that of OpenSSL is `libssl-dev`. If you wrote the script, look at how it spells the library's name.
+
 **"the crate's rule lacks `const_eval = True`"**: a constant takes another crate's code or layout. Leave `BUILD.bazel`
 as it is, and set `const-eval` in `rack.toml`:
 [Use another crate in a constant](everyday-work.md#use-another-crate-in-a-constant).

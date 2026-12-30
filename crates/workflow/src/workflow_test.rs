@@ -1136,6 +1136,7 @@ fn test_stage_copies_the_managed_files_and_the_registry() {
         without_tests: false,
         without_tests_below: false,
         proofs_alone: false,
+        links: false,
         proof_files: None,
         compiles_library: false,
         scripts: Default::default(),
