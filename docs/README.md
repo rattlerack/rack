@@ -49,6 +49,7 @@ Rattle is a research preview: read [what a proof means](explanation/trust-and-pr
 - [Rattle error messages and open goals](reference/rattle-errors.md): by the words of the message
 - [Rattle cheatsheet](reference/cheatsheet.md): contracts, symbols, arithmetic and loops on one page
 - [The registry of Rattle crates](reference/registry.md): searching it, and what a can must be to be in it
+- [The documentation of a crate](reference/registry.md#where-a-crates-documentation-is): where it is, for any crate
 
 ## Understand
 

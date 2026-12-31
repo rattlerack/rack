@@ -14,8 +14,8 @@ You can also [prepare it yourself](#prepare-it-yourself), which has it there soo
 
 - **Your users add it with one command**: `rack add NAME` for a library, `rack install NAME` for a program.
 - **Your name on it**: the crate's page and the list of crates name you, and link to you and your repository on GitHub.
-- **A page of its own** on [rattlerack.com](https://rattlerack.com/cans), with your README, your source, and for a library a reference made from
-  its source, with each function's contract.
+- **A page of its own** on [rattlerack.com](https://rattlerack.com/cans), with your README, your source, your [guides](#add-guides), and for a library a
+  reference made from its source, with each function's contract.
 - **Its proofs checked**: the registry checks every proof before it publishes a version, and shows the report.
 - **An archive that never changes**: published, the crate is a **can**: its source, specifications and proofs. The can of a program is its source
   too, never a program already built.
@@ -138,6 +138,23 @@ finds the can there and decides whether to use it:
 
 The README is part of the can, so each version keeps the one it was published with. A correction reaches the page with the can's next
 version.
+
+## Add guides
+
+Longer documentation goes into a folder `docs/` beside `rack.toml`, as Markdown. Each file is a page of [the crate's documentation](../reference/registry.md#where-a-crates-documentation-is):
+`docs/first-steps.md` of `snakebyte` is `https://rattlerack.com/cans/snakebyte/docs/first-steps`.
+
+Only a can with a [build script](write-a-build-script.md#in-a-can) has the folder `docs/`. Without one, link from the README to the Markdown files in your repository: a program's
+documentation lists those links.
+
+- Begin each file with a heading: it is the page's title.
+- `docs/README.md` opens the documentation: before a library's reference, and in place of a program's README. The guides that it links to come first, in its order, and the
+  others by the names of their files. Without it all are by name.
+- Link from one guide to another by its file, such as `[Limits](limits.md#memory)`. A link to any other file leads to your repository, and so does a picture, which is shown as a link.
+- Name files and folders with letters, digits, `-` and `_`. A file named `index.md` or `404.md`, one over 256 KiB, and those after the first 50 get no page: the crate's documentation
+  links to them among its source files.
+
+`rack can list` shows which files go in. Like the README, each version keeps the guides that it was published with.
 
 ## Know what the can holds
 

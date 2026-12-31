@@ -815,6 +815,9 @@ fn registry_from_nothing_to_yank(review: ReviewPolicy) {
     assert!(out.contains(&format!("\"reviewed\":{}", review == ReviewPolicy::Required)), "info: {out}");
 
     assert!(out.contains("\"license\":\"Apache-2.0\",\"licenseAsks\":[],\"licenseUnknown\":[]"), "info: {out}");
+    assert!(out.contains("\"docs\":\"https://rattlerack.com/cans/hexbite/1.0.0/docs\""), "info: {out}");
+    // Without a version it names the address that stays the same through every version.
+    assert!(f.cli(0, &["info", "hexbite"]).contains("\"docs\":\"https://rattlerack.com/cans/hexbite/docs\""));
 
     // Yanked, it leaves search but keeps its record.
     std::fs::write(&entry_file, format!("{entry}yanked = \"a bug in decode\"\n")).unwrap();
@@ -826,6 +829,7 @@ fn registry_from_nothing_to_yank(review: ReviewPolicy) {
     assert!(f.cli(0, &["--offline", "info", "hexbite", "--version", "1.0.0"]).contains("\"state\":\"yanked\""));
     let env = |_: Getenv, progress: &Progress| f.manager(progress);
     let ran = invoke_in(&env, f.home.path(), &["--offline", "info", "hexbite", "--version", "1.0.0"]);
+    assert!(ran.stdout.contains("\n  docs:         https://rattlerack.com/cans/hexbite/1.0.0/docs\n"), "{}", ran.stdout);
     assert_eq!(ran.stdout.contains("review:       not reviewed"), review == ReviewPolicy::Optional, "{}", ran.stdout);
     assert!(ran.code == 0 && ran.stdout.contains("a bug in decode") && ran.stderr.contains("cannot learn of later yanks or revocations"), "{} {:?} {:?}", ran.code, ran.stdout, ran.stderr);
 

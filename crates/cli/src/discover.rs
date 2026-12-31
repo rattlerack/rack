@@ -49,6 +49,12 @@ pub(crate) fn search(s: &Session) -> Result<Answer> {
     Ok(Answer::shows(search_json(&res), search_text(&res, s.styles.out)))
 }
 
+/// Where a can's documentation is: at one address through every version, or with `version` that of this one.
+fn docs_url(name: &str, version: Option<&str>) -> String {
+    let version = version.map(|v| format!("/{v}")).unwrap_or_default();
+    format!("https://rattlerack.com/cans/{name}{version}/docs")
+}
+
 pub(crate) fn info(s: &Session) -> Result<Answer> {
     // What cannot be asked for is refused before the catalog is.
     if s.line.one("name").is_none() && !s.asks() {
@@ -71,7 +77,8 @@ pub(crate) fn info(s: &Session) -> Result<Answer> {
         s.progress.note(format!("whether it is a library or a program is not known here, since only its source says so: {why}"));
     }
     let kind = kind.ok();
-    Ok(Answer::shows(info_json(&res, &kind, &later), info_text(&res, kind.as_deref(), &later, s.styles.out, s.verbose())))
+    let docs = docs_url(&res.name, version.map(|_| res.version.as_str()));
+    Ok(Answer::shows(info_json(&res, &kind, &docs, &later), info_text(&res, kind.as_deref(), &docs, &later, s.styles.out, s.verbose())))
 }
 
 fn search_json(res: &SearchResult) -> J {
@@ -98,7 +105,7 @@ fn search_text(res: &SearchResult, style: Style) -> String {
     b
 }
 
-fn info_json(r: &InfoResult, kind: &Option<String>, later: &[&Need]) -> J {
+fn info_json(r: &InfoResult, kind: &Option<String>, docs: &str, later: &[&Need]) -> J {
     let asks = rack_licenses::Asks::of(&r.license);
     J::obj([
         ("catalogSequence", J::Int(r.catalog_sequence)),
@@ -109,6 +116,7 @@ fn info_json(r: &InfoResult, kind: &Option<String>, later: &[&Need]) -> J {
         ("publisher", J::str(&r.publisher)),
         ("description", J::str(&r.description)),
         ("homepage", J::str(&r.homepage)),
+        ("docs", J::str(docs)),
         ("license", J::str(&r.license)),
         ("licenseAsks", J::strs(&asks.asking)),
         ("licenseUnknown", J::strs(&asks.unknown)),
@@ -129,7 +137,7 @@ fn info_json(r: &InfoResult, kind: &Option<String>, later: &[&Need]) -> J {
     ])
 }
 
-fn info_text(r: &InfoResult, kind: Option<&str>, later: &[&Need], style: Style, verbose: bool) -> String {
+fn info_text(r: &InfoResult, kind: Option<&str>, docs: &str, later: &[&Need], style: Style, verbose: bool) -> String {
     let mut b = format!("{} {} ({})\n", style.paint(Paint::Name, &r.name), r.version, r.state);
     if let Some(reason) = &r.reason {
         b.push_str(&format!("  reason:       {reason}\n"));
@@ -142,6 +150,7 @@ fn info_text(r: &InfoResult, kind: Option<&str>, later: &[&Need], style: Style, 
         None => {}
     }
     b.push_str(&format!("  owner:        {} (published by {} at {})\n", r.owner, r.publisher, r.published_at));
+    b.push_str(&format!("  docs:         {docs}\n"));
     b.push_str(&format!("  homepage:     {}\n", r.homepage));
     b.push_str(&format!("  licence:      {}\n", r.license));
     let asks = rack_licenses::Asks::of(&r.license);

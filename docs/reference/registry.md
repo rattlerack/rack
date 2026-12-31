@@ -11,11 +11,24 @@ How to search [the registry of Rattle crates](https://rattlerack.com/cans), how 
 | Command | `result` with `--json` |
 |---|---|
 | `rack search [QUERY]` | `{catalogSequence, cans: [{name, description, latest, supportedToolchains}], truncated}`: each can by its [newest](cli.md#versions) active release, whose name or description has [every word of QUERY](#how-a-search-reads-words); every can when QUERY is absent, by name; at most 100. A can with no active release is not listed. |
-| `rack info NAME [--version V]` | The release V, whatever its state, or without `--version` the newest active one: `{catalogSequence, name, version, kind, owner, publisher, description, homepage, license, licenseAsks, licenseUnknown, dependencies, supportedToolchains, proofReports: [{toolchain, sha256, url}], archive: {url, sha256, sizeBytes}, sourceRepo, sourceCommit, sourcePath, state, reason, publishedAt, versions: [{version, state, reason}], needLaterRack, proofScope}`. `needLaterRack` has the versions that [a newer rack is needed for](#a-can-that-an-older-rack-does-not-list). `licenseAsks` are the licences of `license` that [ask something](#what-a-licence-asks), and `licenseUnknown` those that this rack does not know. `kind` is `lib` for a library and `bin` for a program. Only the source says which, so rack fetches it into its cache; it is null where that cannot be had. |
+| `rack info NAME [--version V]` | The release V, whatever its state, or without `--version` the newest active one: `{catalogSequence, name, version, kind, owner, publisher, description, homepage, docs, license, licenseAsks, licenseUnknown, dependencies, supportedToolchains, proofReports: [{toolchain, sha256, url}], archive: {url, sha256, sizeBytes}, sourceRepo, sourceCommit, sourcePath, state, reason, publishedAt, versions: [{version, state, reason}], needLaterRack, proofScope}`. `needLaterRack` has the versions that [a newer rack is needed for](#a-can-that-an-older-rack-does-not-list). `licenseAsks` are the licences of `license` that [ask something](#what-a-licence-asks), and `licenseUnknown` those that this rack does not know. `docs` is [where its documentation is](#where-a-crates-documentation-is): with `--version`, that of V. `kind` is `lib` for a library and `bin` for a program. Only the source says which, so rack fetches it into its cache; it is null where that cannot be had. |
 
 Both refresh the catalog first. With `--offline` they read the cached
 catalog, and say that later yanks and revocations are unknown. An unknown can or version, or a can with no
 active release when `--version` is absent, fails with `RESOLUTION` (exit 5).
+
+### Where a crate's documentation is
+
+The documentation of every crate is on [rattlerack.com](https://rattlerack.com), a program's too, at an address made of its name:
+
+| Address | Contents |
+|---|---|
+| `https://rattlerack.com/cans/NAME/docs` | the documentation of the newest active version. The address stays the same through every version |
+| `https://rattlerack.com/cans/NAME/VERSION/docs` | that of one version |
+
+Of a library it is the reference: its public interface with its contracts, read from its source. Of a program it is how to use it: its README, and what it installs.
+Guides that [the author added](../how-to/publish-a-can.md#add-guides) stand beside it, each at `/cans/NAME/docs/PAGE`. `rack info NAME` prints the address, and the crate's page links to it.
+In a project, `rack doc --open` shows [the reference of your own crate and of those it uses](cli.md#reference-pages), without the network.
 
 ### How a search reads words
 
@@ -421,7 +434,7 @@ Each can has a page on [rattlerack.com](https://rattlerack.com):
 |---|---|
 | `/cans` | every can by its newest active version, with its description, licence, toolchains and status, and a search that [reads words](#how-a-search-reads-words) as `rack search` does |
 | `/cans/NAME`, `/cans/NAME/VERSION` | the can's README, a link to its source at the published commit, versions, status and reason, licence, dependencies, dependents, toolchains, archive and proof reports; and, for a version that a [recipe](#recipes) packages, that the registry adds the packaging, with a link to the recipe |
-| `/cans/NAME/VERSION/docs` | the can's reference: its public interface with its contracts, read from its source |
+| `/cans/NAME/docs`, `/cans/NAME/VERSION/docs` | [its documentation](#where-a-crates-documentation-is) |
 | `/cans/NAME/VERSION/source` | the files of its archive |
 
-HTML in a README or a description is shown as text.
+HTML in a README, a guide or a description is shown as text.

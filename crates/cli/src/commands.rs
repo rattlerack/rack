@@ -333,10 +333,11 @@ takes the results of that check; rack verify checks all again.",
         flags: &[flag("version", "V", false, "this release, whatever its state; by default the newest active one")],
         offline: true,
         what: "show a can's release",
-        more: "Shows its owner and publisher, licence, dependencies, whether anyone but its author and
-the registry's maintainer reviewed it, the toolchains it was checked against, and its
-status, with every version of the can. -v adds the digests and addresses.",
-        result: "{catalogSequence, name, version, kind, owner, publisher, description, homepage, license, licenseAsks, licenseUnknown, dependencies, supportedToolchains, proofReports, archive, sourceCommit, sourcePath, reviewed, state, reason, publishedAt, versions, proofScope}",
+        more: "Shows where its documentation is, its owner and publisher, licence, dependencies,
+whether anyone but its author and the registry's maintainer reviewed it, the toolchains
+it was checked against, and its status, with every version of the can. -v adds the
+digests and addresses.",
+        result: "{catalogSequence, name, version, kind, owner, publisher, description, homepage, docs, license, licenseAsks, licenseUnknown, dependencies, supportedToolchains, proofReports, archive, sourceCommit, sourcePath, reviewed, state, reason, publishedAt, versions, proofScope}",
         ..PLAIN
     },
     Command {
