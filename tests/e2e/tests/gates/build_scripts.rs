@@ -199,7 +199,7 @@ pub fn a_can_with_c_and_a_build_script_is_used() -> Outcome {
 /// A can that starts programs, by the crate `process` that its source names.
 fn starts(toolchain: &str) -> Vec<Library> {
     let source = "//! Runs a line of the shell.\n\nuse process::Command;\n\n/// The status that the line ends with, or 255.\n#[partial]\n#[never_panics]\n#[unconfined]\npub fn status_of(line: &str) -> u8 {\n    let mut command = Command::new(\"sh\");\n    command.arg(\"-c\").arg(line);\n    match command.status() {\n        Ok(status) => match status.code() {\n            Some(code) => (code.cast_unsigned() % 256) as u8,\n            None => 255,\n        },\n        Err(_) => 255,\n    }\n}\n";
-    vec![Library::new("shell", "1.0.0", &[], source.into(), &[toolchain])]
+    vec![Library { given: vec!["process"], ..Library::new("shell", "1.0.0", &[], source.into(), &[toolchain]) }]
 }
 
 pub fn a_can_starts_programs_for_a_script_and_for_a_program() -> Outcome {
