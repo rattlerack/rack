@@ -44,7 +44,7 @@ impl System {
 #[test]
 fn a_program_for_everybody_can_be_read_by_everybody() {
     let s = system("system-put");
-    let put = s.programs.put(record("framed", "0.1.0"), &files("framed", "0.1.0")).unwrap();
+    let put = s.programs.put(record("framed", "0.1.0"), files(&s.programs, "framed", "0.1.0")).unwrap();
     let top = s.root().join("opt/rattlerack");
     assert_eq!(fs::read_link(s.root().join("usr/local/bin/framed")).unwrap(), top.join("programs/framed/0.1.0/framed"));
     for (at, mode) in [("", 0o755), ("programs", 0o755), ("programs/framed", 0o755), ("programs/framed/0.1.0", 0o755), ("programs/framed/0.1.0/data", 0o755), ("programs/framed/0.1.0/framed", 0o755), ("programs/framed/0.1.0/data/words.txt", 0o644), ("programs/framed/0.1.0.json", 0o644)] {
@@ -64,7 +64,7 @@ fn a_place_that_others_can_change_is_refused() {
     rack_project::make_shared_dir(&own.join("programs")).unwrap();
     for open in [own.join("programs"), own.clone(), s.root().join("opt")] {
         fs::set_permissions(&open, fs::Permissions::from_mode(0o777)).unwrap();
-        let e = s.programs.put(record("framed", "0.1.0"), &files("framed", "0.1.0")).unwrap_err();
+        let e = s.programs.stage("framed").unwrap_err();
         assert!(e.code == Code::Io && e.to_string().contains("can be written by others (mode 777)"), "{e}");
         fs::set_permissions(&open, fs::Permissions::from_mode(0o755)).unwrap();
     }
@@ -82,7 +82,7 @@ fn a_profile_names_every_version_and_goes_with_the_program() {
     assert_eq!(s.programs.attachment("a", &["b".into(), "c".into()]).rsplit('/').next(), Some("{b,c}"));
     // It holds before the command leads anywhere.
     let command = s.root().join("usr/local/bin/flint");
-    s.programs.put_after(record("flint", "0.1.0"), &files("flint", "0.1.0"), || {
+    s.programs.put_after(record("flint", "0.1.0"), files(&s.programs, "flint", "0.1.0"), || {
         assert!(fs::symlink_metadata(&command).is_err());
         s.apparmor.give(&p)
     }).unwrap();
@@ -102,9 +102,9 @@ fn a_profile_that_is_refused_changes_nothing() {
     let s = system("system-refused");
     let good = s.apparmor.profile("flint", "/opt/x");
     s.apparmor.give(&good).unwrap();
-    s.programs.put(record("flint", "0.1.0"), &files("flint", "0.1.0")).unwrap();
+    s.programs.put(record("flint", "0.1.0"), files(&s.programs, "flint", "0.1.0")).unwrap();
     let bad = s.apparmor.profile("flint", "/no-such");
-    let e = s.programs.put_after(record("flint", "0.2.0"), &files("flint", "0.2.0"), || s.apparmor.give(&bad)).unwrap_err();
+    let e = s.programs.put_after(record("flint", "0.2.0"), files(&s.programs, "flint", "0.2.0"), || s.apparmor.give(&bad)).unwrap_err();
     assert!(e.to_string().contains("a line it does not know"), "{e}");
     assert_eq!(fs::read_to_string(&good.file).unwrap(), good.text);
     assert_eq!(s.programs.look("flint").unwrap().installed.unwrap().folder, "0.1.0");

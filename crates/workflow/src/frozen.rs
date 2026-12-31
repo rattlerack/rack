@@ -662,23 +662,24 @@ fn build_in(e: &Env, pr: &Prepared) -> Result<BuildResult> {
 /// The files that a program needs to start, by name, the program itself among them: on macOS its foreign code is in another.
 pub(crate) type Files = BTreeMap<String, Vec<u8>>;
 
-/// Those that the last build left of the program of this member.
-fn program_files(st: &Staged, p: &Project, name: &str) -> Result<Files> {
-    st.program_files(name).into_iter().map(|file| {
-        let at = p.state(OUT).join(&file);
-        fs::read(&at).map(|data| (file, data)).map_err(|err| Error::wrap(Code::Io, err, format!("cannot read {}", at.display())))
-    }).collect()
+/// Where the last build left those of the program of this member.
+fn program_paths(st: &Staged, p: &Project, name: &str) -> crate::laid::Paths {
+    st.program_files(name).into_iter().map(|file| (file.clone(), p.state(OUT).join(file))).collect()
 }
 
-/// Builds the programs of one package for [`crate::install`], those picked, and gives what was built, the files to install and the project's lock. It uses
-/// what the last build left, as [`build`] does; with `prove`, it takes no proof result, and builds whatever is there.
-pub(crate) fn build_program(e: &Env, dir: &Path, package: &str, pick: &Pick, offline: bool, prove: bool) -> Result<(BuildResult, crate::laid::Laid, Lock)> {
+fn program_files(st: &Staged, p: &Project, name: &str) -> Result<Files> {
+    program_paths(st, p, name).into_iter().map(|(file, at)| fs::read(&at).map(|data| (file, data)).map_err(|err| Error::wrap(Code::Io, err, format!("cannot read {}", at.display())))).collect()
+}
+
+/// Builds the programs of one package for [`crate::install`], those picked, and gives what was built, what `take` makes of the files to install and the
+/// project's lock. It uses what the last build left, as [`build`] does; with `prove`, it takes no proof result, and builds whatever is there.
+pub(crate) fn build_program<T>(e: &Env, dir: &Path, package: &str, pick: &Pick, (offline, prove): (bool, bool), take: impl FnOnce(crate::laid::Laid) -> Result<T>) -> Result<(BuildResult, T, Lock)> {
     with_scripts(e, dir, pick, offline, prove, |pr| {
         let r = if prove { build_prepared(e, pr, pr.picked.clone(), Purpose::Verify)? } else { build_in(e, pr)? };
         // While the project is held, so that no other build replaces them.
         let st = frozen_staged(e, pr);
-        let programs = pr.picked.iter().map(|name| Ok((st.member(name).program().to_string(), program_files(&st, &pr.p, name)?))).collect::<Result<_>>()?;
-        Ok((r, crate::laid::lay(package, &programs, pr.scripts.get(package))?, pr.l.clone()))
+        let programs = pr.picked.iter().map(|name| (st.member(name).program().to_string(), program_paths(&st, &pr.p, name))).collect();
+        Ok((r, take(crate::laid::lay(package, &programs, pr.scripts.get(package))?)?, pr.l.clone()))
     })
 }
 
@@ -838,12 +839,12 @@ fn build_round(e: &Env, pr: &Prepared, s: &dyn rack_bazel::Confine, order: Order
         let base = a.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         // Bazel names a program by its crate.
         let base = if base == *name { st.first_artifact(name) } else { base };
-        let data = fs::read(a).map_err(|err| Error::wrap(Code::Io, err, format!("cannot read the built {base}")))?;
+        let mut from = fs::File::open(a).map_err(|err| Error::wrap(Code::Io, err, format!("cannot read the built {base}")))?;
         let mode = if st.member(name).manifest.kind == "bin" { 0o755 } else { 0o644 };
         let target = dest.join(&base);
-        rack_project::write_file_atomic(&target, &data, mode)?;
+        let (_, sha256) = rack_project::copy_file_atomic(&target, &mut from, mode)?;
         let files = made.entry(name.clone()).or_default();
-        files.insert(base.clone(), rack_project::sha256(&data));
+        files.insert(base.clone(), sha256);
         match built.last_mut().filter(|b| b.name == *name) {
             None => {
                 let reach = run.reach.get(name).cloned();
@@ -1451,11 +1452,15 @@ fn program_to_run(e: &Env, pr: &Prepared, name: &str) -> Result<Files> {
     }
     let (_, found) = built_already(e, pr, &st)?.remove(0);
     match found {
-        Found::Built { data, at, reach, without } => {
+        Found::Built { files, at, reach, without } => {
             e.progress.note(format!("uses the program built at {}", clock(at)));
             say_reach(e, name, reach.as_ref());
             say_not_whole(not_proved.into_iter().filter(|can| without.contains(&can.name)).collect());
-            Ok(data.into_iter().filter(|(file, _)| st.program_files(name).contains(file)).collect())
+            let program = program_files(&st, &pr.p, name)?;
+            match program.iter().find(|(file, data)| files.get(*file) != Some(&rack_project::sha256(data))) {
+                Some((file, _)) => Err(Error::new(Code::Integrity, format!("{file} was changed while rack started it")).with("file", file.clone())),
+                None => Ok(program),
+            }
         }
         Found::Build { why } => {
             why.iter().for_each(|why| e.progress.note(format!("builds again: {why}")));
@@ -1507,7 +1512,7 @@ pub fn run(e: &Env, dir: &Path, pick: &Pick, offline: bool, args: &[String], std
     let ready = (|| {
         pr.scripts = crate::scripts::ready(e, &pr, false, &|| Ok(()))?;
         ask_again(e, &mut pr)?;
-        // The bytes that were compared with what was built, or read after the build: not read again.
+        // The bytes that have the digest of what was built, or read after the build: not read again.
         let program = program_to_run(e, &pr, &name)?;
         let s = (e.sandbox)()?;
         Ok((s, stage_program(&pr.p, &program)?))

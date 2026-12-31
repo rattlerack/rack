@@ -143,9 +143,9 @@ impl Record {
 
 /// What there is of the last build.
 pub(crate) enum Found {
-    /// What a build now would make is there. `data` are the bytes of its files, by name, the very ones that were checked.
+    /// What a build now would make is there. `files` are the digests of its files, by name, which they were found to have.
     /// `without` are the cans whose proofs it left out.
-    Built { data: BTreeMap<String, Vec<u8>>, at: Time, reach: Option<Reach>, without: BTreeSet<String> },
+    Built { files: BTreeMap<String, String>, at: Time, reach: Option<Reach>, without: BTreeSet<String> },
     /// It has to be built, and why, when the user would not expect it.
     Build { why: Option<String> },
 }
@@ -268,23 +268,21 @@ impl Records {
     pub fn look(&self, now: &Inputs, imported: impl Fn(&str) -> Option<String>) -> Result<Found> {
         self.check_dir()?;
         let Some((record, made)) = self.last_build() else { return Ok(Found::Build { why: self.why(decide_built(&Need::Artifact, &NOTHING), None, now) }) };
-        let mut there: BTreeMap<&str, Vec<u8>> = BTreeMap::new();
+        let mut there: BTreeMap<&str, PathBuf> = BTreeMap::new();
         for (name, sha256) in &made.files {
             let path = self.out.join(name);
             // Never a pipe, which would be waited for.
             if fs::symlink_metadata(&path).is_ok_and(|m| m.is_file())
-                && let Ok(data) = fs::read(&path)
-                && rack_project::sha256(&data) == *sha256
+                && crate::kept::hash(&path).is_ok_and(|found| found == *sha256)
             {
-                there.insert(name, data);
+                there.insert(name, path);
             }
         }
         let action = decide_built(&Need::Artifact, &self.compare(&record, now, imported, RecordKind::Build, there.len() == made.files.len()));
         match (action, there.contains_key(self.first.as_str())) {
             (BuiltAction::Use, true) => {
-                let reach = there.get(Reach::file_name(&self.member).as_str()).map(|data| Reach::parse(&self.member, data)).transpose()?;
-                let data = there.into_iter().map(|(name, data)| (name.to_string(), data)).collect();
-                Ok(Found::Built { data, at: Time::from_unix(record.at), reach, without: record.inputs.without })
+                let reach = there.get(Reach::file_name(&self.member).as_str()).map(|at| fs::read(at).map_err(io_err("cannot read", at)).and_then(|data| Reach::parse(&self.member, &data))).transpose()?;
+                Ok(Found::Built { files: made.files, at: Time::from_unix(record.at), reach, without: record.inputs.without })
             }
             (action, _) => Ok(Found::Build { why: self.why(action, Some(&record), now) }),
         }

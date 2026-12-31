@@ -185,10 +185,14 @@ fn with_apparmor(s: &Scripted, restricts: bool) -> PathBuf {
 /// What the person's rack writes, and what root makes of it.
 fn install_for_everybody(s: &Scripted, namespaces: bool) -> Result<(InstallResult, LeaveGiven)> {
     let built = s.on(|e, dir| install_project(e, dir, ".", None, InstallOptions { hand_over: true, ..Default::default() })).0?;
-    let mut data = vec![];
-    hand_over(&mut data, &built)?;
-    let taken = take_over(&mut &data[..])?;
-    s.on(|e, _| install_for_all(e, taken, namespaces)).0
+    let (mut from, mut to) = std::io::pipe().unwrap();
+    std::thread::scope(|threads| {
+        threads.spawn(move || {
+            hand_over(&mut to, &built).unwrap();
+        });
+        let taken = s.on(|e, _| Ok(take_over(e, &mut from))).0?.unwrap();
+        s.on(|e, _| install_for_all(e, taken, namespaces)).0
+    })
 }
 
 // Built for everybody, a program lies where root alone can write. Whoever installs it may let it make user namespaces: on a system that keeps
@@ -258,7 +262,14 @@ fn what_is_handed_over_is_held_to_its_folder() {
     let built = s.on(|e, dir| install_project(e, dir, ".", None, InstallOptions { hand_over: true, ..Default::default() })).0.unwrap();
     let mut good = vec![];
     hand_over(&mut good, &built).unwrap();
-    assert_eq!(take_over(&mut &good[..]).unwrap().parcel.unwrap().files, built.parcel.unwrap().files);
+    let root = with_apparmor(&s, false);
+    let taken = |data: &[u8]| s.on(|e, _| Ok(take_over(e, &mut &data[..]))).0.unwrap();
+    let own = root.join("opt/rattlerack/programs/app");
+    let there = |r: InstallResult| -> Vec<(String, bool, Vec<u8>)> { r.parcel.unwrap().files.files().into_iter().map(|(path, (f, _))| (path, f.executable, fs::read(&f.from).unwrap())).collect() };
+    let r = taken(&good).unwrap();
+    assert!(own.exists());
+    assert_eq!(there(r), there(built));
+    assert!(!own.exists(), "what is not installed goes");
     let with = |old: &str, new: &str| {
         let size = u64::from_le_bytes(good[..8].try_into().unwrap()) as usize;
         let head = String::from_utf8(good[8..8 + size].to_vec()).unwrap();
@@ -281,14 +292,47 @@ fn what_is_handed_over_is_held_to_its_folder() {
         ("nothing", vec![]),
         ("no program", vec![0xff; 64]),
     ] {
-        let e = take_over(&mut &data[..]).expect_err(what);
+        let Err(NotTakenOver::Sent(e)) = taken(&data) else { panic!("{what}") };
         assert_eq!(e.code, Code::Integrity, "{what}: {e}");
+        assert!(!own.exists(), "{what}: something stays");
     }
     // Why nothing was built is told as it was.
     let mut data = vec![];
     hand_over_failure(&mut data, &rack_failure::Error::new(Code::ProofFailed, "a proof fails").hint("mend it")).unwrap();
-    let e = take_over(&mut &data[..]).unwrap_err();
+    let Err(NotTakenOver::Sent(e)) = taken(&data) else { panic!("it was built") };
     assert_eq!((e.code, e.to_string().as_str(), e.hinted()), (Code::ProofFailed, "a proof fails", Some("mend it")));
+}
+
+// The files of a package may be more than there is memory: two of them here, and one alone. The limit is that of a process of this test's own. A Linux
+// test: macOS holds no process to such a limit, and what is tried is the same code there.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_package_larger_than_the_memory_is_installed() {
+    const INSIDE: &str = "RACK_TEST_IN_LITTLE_MEMORY";
+    if std::env::var_os(INSIDE).is_none() {
+        let out = Command::new(std::env::current_exe().unwrap()).args(["--exact", "install_test::a_package_larger_than_the_memory_is_installed", "--nocapture"]).env(INSIDE, "1").env("MALLOC_ARENA_MAX", "1").output().unwrap();
+        assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        return;
+    }
+    const ROOM: u64 = 64 << 20;
+    let s = several();
+    s.script(&format!("{LEAVES}\nhead -c {} /dev/zero > \"$to/share/large\"; head -c {} /dev/zero > \"$to/share/larger\"", ROOM / 2, 2 * ROOM));
+    let has: u64 = fs::read_to_string("/proc/self/statm").unwrap().split(' ').next().unwrap().parse::<u64>().unwrap() * 4096;
+    let limit = libc::rlimit { rlim_cur: has + ROOM, rlim_max: has + ROOM };
+    // SAFETY: the limit is a live value, and the call changes nothing else.
+    assert_eq!(unsafe { libc::setrlimit(libc::RLIMIT_AS, &limit) }, 0);
+    assert!(Vec::<u8>::new().try_reserve_exact(2 * ROOM as usize).is_err(), "the limit does not hold");
+
+    let r = install(&s).unwrap();
+    let sizes = |own: &Path| ["large", "larger"].map(|name| fs::metadata(own.join("share").join(name)).unwrap().len());
+    assert_eq!((says(&r.command).as_str(), sizes(&s.f.manager.dirs.programs().join("app/0.1.0")), state(&s)), ("builtone\n", [ROOM / 2, 2 * ROOM], State::Whole));
+    s.on(|e, _| uninstall(e, "app")).0.unwrap();
+
+    let root = with_apparmor(&s, false);
+    let (r, _) = install_for_everybody(&s, false).unwrap();
+    assert_eq!((says(&r.command).as_str(), sizes(&root.join("opt/rattlerack/programs/app/0.1.0")), state(&s)), ("builtone\n", [ROOM / 2, 2 * ROOM], State::Whole));
+    // Nothing of what was handed over stays with whoever built it.
+    assert!(!s.f.manager.dirs.installing().join("app").exists());
 }
 
 // A package of several programs is a can as it is: each is proved and tested on its own, one report has them all, and by its name the package is

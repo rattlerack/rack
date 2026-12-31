@@ -70,11 +70,74 @@ impl Record {
     }
 }
 
-/// A file to install.
+/// A file to install, which is read when it is staged.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct File {
-    pub data: Vec<u8>,
+    pub from: PathBuf,
     pub executable: bool,
+}
+
+/// A file that is staged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct StagedFile {
+    size: u64,
+    sha256: String,
+    executable: bool,
+}
+
+/// The files of a version that is to be installed, in a folder of their own on the disk, so that what they were made in can go before they are put
+/// in place. Those that are not put in place are removed with this.
+#[derive(Debug)]
+pub struct Staged {
+    dir: PathBuf,
+    /// Everybody may read them, whatever the umask is.
+    shared: bool,
+    files: BTreeMap<String, StagedFile>,
+}
+
+impl Staged {
+    /// None yet, in the folder `dir`, which is made anew.
+    fn empty(dir: PathBuf, shared: bool) -> Result<Staged> {
+        rack_project::remove_tree(&dir).map_err(io_err("cannot replace", &dir))?;
+        Ok(Staged { dir, shared, files: BTreeMap::new() })
+    }
+
+    /// These files, copied to the folder `dir` of this user's own, which is made anew.
+    pub fn aside(dir: PathBuf, files: &BTreeMap<String, File>) -> Result<Staged> {
+        Staged::empty(dir, false)?.with(files)
+    }
+
+    fn with(mut self, files: &BTreeMap<String, File>) -> Result<Staged> {
+        for (rel, file) in files {
+            self.add(rel, &mut fs::File::open(&file.from).map_err(io_err("cannot read", &file.from))?, file.executable)?;
+        }
+        Ok(self)
+    }
+
+    /// Adds a file with all that `from` gives, of which only a part is in memory at a time, and returns its size. Its path was found to stay in the
+    /// folder.
+    pub fn add(&mut self, rel: &str, from: &mut dyn io::Read, executable: bool) -> Result<u64> {
+        let to = self.dir.join(rel);
+        let parent = to.parent().expect("a file lies in a folder");
+        if self.shared { rack_project::make_shared_dir(parent)? } else { fs::create_dir_all(parent).map_err(io_err("cannot make", parent))? }
+        let (size, sha256) = rack_project::copy_file_atomic(&to, from, if executable { 0o755 } else { 0o644 })?;
+        self.files.insert(rel.into(), StagedFile { size, sha256, executable });
+        Ok(size)
+    }
+
+    /// Where each of them is, by its path in the folder, and its size.
+    pub fn files(&self) -> BTreeMap<String, (File, u64)> {
+        self.files.iter().map(|(rel, f)| (rel.clone(), (File { from: self.dir.join(rel), executable: f.executable }, f.size))).collect()
+    }
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        // One that was put in place is there no more. What cannot be removed goes with the next install.
+        let _ = rack_project::remove_tree(&self.dir);
+        // The program's own, where nothing else is in it.
+        let _ = self.dir.parent().map(fs::remove_dir);
+    }
 }
 
 /// The version of a program that its command leads to.
@@ -305,7 +368,7 @@ impl Programs {
         let dir = self.folder(name).join(&installed.folder);
         let same = |(rel, sha256): (&String, &String)| {
             let file = dir.join(rel);
-            fs::symlink_metadata(&file).is_ok_and(|m| m.is_file()) && fs::read(&file).is_ok_and(|data| rack_project::sha256(&data) == *sha256)
+            fs::symlink_metadata(&file).is_ok_and(|m| m.is_file()) && fs::File::open(&file).and_then(rack_project::sha256_of).is_ok_and(|found| found == *sha256)
         };
         let runs = |rel: &str| fs::metadata(dir.join(rel)).is_ok_and(|m| m.permissions().mode() & 0o100 != 0);
         let more = files_in(&dir).is_none_or(|there| there.iter().any(|rel| !record.files.contains_key(rel)));
@@ -314,41 +377,53 @@ impl Programs {
         commands.iter().all(|c| leads(c) && runs(c)) && record.executables.iter().all(|rel| runs(rel)) && record.files.iter().all(same) && !more
     }
 
-    /// Installs a version: its files and its record in a folder of their own, and then, in one step, its command. `record`
-    /// lists no files yet. The program is held.
-    pub fn put(&self, record: Record, files: &BTreeMap<String, File>) -> Result<Program> {
-        self.put_after(record, files, || Ok(()))
-    }
-
-    /// [`Programs::put`], with something done once the files are there and before the command leads to them. Where that fails, the command is as it was.
-    pub fn put_after(&self, mut record: Record, files: &BTreeMap<String, File>, before: impl FnOnce() -> Result<()>) -> Result<Program> {
-        let name = record.name.clone();
-        let (dir, bin) = (self.folder(&name), self.place.bin.clone());
+    /// None yet of the files of a version of the program `name`, beside its others, where [`Programs::put`] needs only to rename their folder. The
+    /// program is held.
+    pub fn stage(&self, name: &str) -> Result<Staged> {
+        let dir = self.folder(name);
         for d in [&self.place.programs, &dir] {
             self.ensure(d)?;
         }
+        rack_project::clean_temp(&dir)?;
+        Staged::empty(dir.join(format!("{TEMP_PREFIX}new")), self.place.system)
+    }
+
+    /// [`Programs::stage`], with these files.
+    pub fn stage_files(&self, name: &str, files: &BTreeMap<String, File>) -> Result<Staged> {
+        self.stage(name)?.with(files)
+    }
+
+    /// Whether these files are staged beside the other versions of the program `name`.
+    pub fn has_staged(&self, name: &str, staged: &Staged) -> bool {
+        staged.dir.parent() == Some(&self.folder(name))
+    }
+
+    /// Installs a version: its files and its record in a folder of their own, and then, in one step, its command. `record`
+    /// lists no files yet. The program is held.
+    pub fn put(&self, record: Record, staged: Staged) -> Result<Program> {
+        self.put_after(record, staged, || Ok(()))
+    }
+
+    /// [`Programs::put`], with something done once the files are there and before the command leads to them. Where that fails, the command is as it was.
+    pub fn put_after(&self, mut record: Record, staged: Staged, before: impl FnOnce() -> Result<()>) -> Result<Program> {
+        let name = record.name.clone();
+        let (dir, bin) = (self.folder(&name), self.place.bin.clone());
+        // Another disk may be between here and where they lie.
+        let staged = if self.has_staged(&name, &staged) { staged } else { self.stage_files(&name, &staged.files().into_iter().map(|(rel, (file, _))| (rel, file)).collect())? };
         // The system's own is its to look after: on Debian a group may write there.
         if self.place.system { fs::create_dir_all(&bin).map_err(io_err("cannot make", &bin))? } else { self.ensure(&bin)? }
-        rack_project::clean_temp(&dir)?;
         // A version that is there stays as it is, since a program may run from it.
         let taken = |f: &String| dir.join(f).exists();
         let folder = std::iter::once(record.version.clone()).chain((2..).map(|n| format!("{}.{n}", record.version))).find(|f| !taken(f)).expect("the numbers do not end");
-        let staged = dir.join(format!("{TEMP_PREFIX}{folder}"));
-        for (rel, file) in files {
-            let to = staged.join(rel);
-            let parent = to.parent().expect("a file lies in a folder");
-            if self.place.system { rack_project::make_shared_dir(parent)? } else { fs::create_dir_all(parent).map_err(io_err("cannot make", parent))? }
-            rack_project::write_file_atomic(&to, &file.data, if file.executable { 0o755 } else { 0o644 })?;
-            record.files.insert(rel.clone(), rack_project::sha256(&file.data));
+        record.files = staged.files.iter().map(|(rel, file)| (rel.clone(), file.sha256.clone())).collect();
+        if staged.files.len() > 1 {
+            record.executables = staged.files.iter().filter(|(_, file)| file.executable).map(|(rel, _)| rel.clone()).collect();
         }
-        if files.len() > 1 {
-            record.executables = files.iter().filter(|(_, file)| file.executable).map(|(rel, _)| rel.clone()).collect();
-        }
-        rack_project::sync_dir(&staged)?;
+        rack_project::sync_dir(&staged.dir)?;
         let data = serde_json::to_vec_pretty(&record).map_err(|e| Error::wrap(Code::Internal, e, "cannot write a program's record"))?;
         rack_project::write_file_atomic(&dir.join(format!("{folder}.json")), &data, 0o644)?;
         let at = dir.join(&folder);
-        fs::rename(&staged, &at).map_err(io_err("cannot put in place", &at))?;
+        fs::rename(&staged.dir, &at).map_err(io_err("cannot put in place", &at))?;
         rack_project::sync_dir(&dir)?;
         let commands = record.commands();
         commands.iter().try_for_each(|command| self.refuse_other(&name, command))?;

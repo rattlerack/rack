@@ -8,7 +8,7 @@ mod store;
 
 pub use decide::{Act, Asked, At, Builder, Caller, Choice, Folder, Leave, Release, Signs, Standing, Toolchain, Used, Why, act, builder, commands, goes, pick, profiled, revoked, tell, used};
 pub use apparmor::{AppArmor, Profile};
-pub use store::{in_the_way, File, Installed, Program, Programs, Record, RecordedCan, Removed};
+pub use store::{in_the_way, File, Installed, Program, Programs, Record, RecordedCan, Removed, Staged};
 
 #[cfg(test)]
 mod store_test;

@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 
 use rack_progress::Progress;
 use rack_failure::{Code, Error, Result};
+use sha2::{Digest, Sha256};
 
 pub mod ask;
 mod attributes;
@@ -65,7 +66,7 @@ pub use generate::{
 pub use home::{EDITOR, HELD, Home, Homes, OUT, PROJECT_NAME, REPORTS};
 pub use init::{INITIAL_VERSION, InitResult, TEMPLATES, check_new, init, init_with_skills, left_as_made, rename_no_replace};
 pub use links::{Owner, Speaker, Told, clash, links_without_script, told};
-pub use manifest::{LOCK_FILE, MANIFEST_FILE, edit_manifest, encode_lock, manifest_sha256, read_bounded, read_lock, read_manifest, read_manifest_file, sha256};
+pub use manifest::{LOCK_FILE, MANIFEST_FILE, edit_manifest, encode_lock, manifest_sha256, read_bounded, read_lock, read_manifest, read_manifest_file, sha256, sha256_of};
 pub use members::{MemberInfo, Refusal, below, decide_workspace, unpublished};
 pub use said::{Fate, Verdict, verdict};
 pub use scripts::{ScriptAction, ScriptFacts, ScriptWhy, decide_script};
@@ -185,6 +186,30 @@ fn random_suffix() -> u64 {
 /// renamed over `path`, and the directory synced, so that `path` holds either its old bytes or
 /// all of the new ones.
 pub fn write_file_atomic(path: &Path, data: &[u8], perm: u32) -> Result<()> {
+    write_atomic(path, perm, |file| file.write_all(data).map_err(|e| Error::wrap(Code::Io, e, format!("cannot write {}", path.display()))))
+}
+
+/// [`write_file_atomic`] with all that `from` gives, of which only a part is in memory at a time. It returns how many bytes that were, and their
+/// SHA-256.
+pub fn copy_file_atomic(path: &Path, from: &mut dyn io::Read, perm: u32) -> Result<(u64, String)> {
+    let (mut hash, mut size) = (Sha256::new(), 0);
+    write_atomic(path, perm, |file| {
+        let mut part = vec![0; 1 << 18];
+        loop {
+            let n = match from.read(&mut part) {
+                Ok(0) => return Ok(()),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                read => read.map_err(|e| Error::wrap(Code::Io, e, format!("cannot read what goes to {}", path.display())))?,
+            };
+            hash.update(&part[..n]);
+            size += n as u64;
+            file.write_all(&part[..n]).map_err(|e| Error::wrap(Code::Io, e, format!("cannot write {}", path.display())))?;
+        }
+    })?;
+    Ok((size, manifest::hex(hash.finalize().as_slice())))
+}
+
+fn write_atomic(path: &Path, perm: u32, write: impl FnOnce(&mut File) -> Result<()>) -> Result<()> {
     let shown = path.display();
     let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
     let base = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -198,7 +223,7 @@ pub fn write_file_atomic(path: &Path, data: &[u8], perm: u32) -> Result<()> {
     };
     let written = (|| -> Result<()> {
         file.set_permissions(fs::Permissions::from_mode(perm)).map_err(|e| Error::wrap(Code::Io, e, format!("cannot write {shown}")))?;
-        file.write_all(data).map_err(|e| Error::wrap(Code::Io, e, format!("cannot write {shown}")))?;
+        write(&mut file)?;
         file.sync_all().map_err(|e| Error::wrap(Code::Io, e, format!("cannot sync {shown}")))?;
         drop(file);
         fs::rename(&temp, path).map_err(|e| Error::wrap(Code::Io, e, format!("cannot replace {shown}")))

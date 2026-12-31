@@ -17,7 +17,18 @@ pub const LOCK_FILE: &str = "rack.lock";
 
 /// The lowercase hex SHA-256 of `data`.
 pub fn sha256(data: &[u8]) -> String {
-    Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
+    hex(Sha256::digest(data).as_slice())
+}
+
+/// The SHA-256 of everything `r` gives, in hexadecimal, of which only a part is in memory at a time.
+pub fn sha256_of(mut r: impl io::Read) -> io::Result<String> {
+    let mut h = Sha256::new();
+    io::copy(&mut r, &mut h)?;
+    Ok(hex(h.finalize().as_slice()))
+}
+
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// The hex SHA-256 of the RFC 8785 canonical form of the manifest's content but its version (section

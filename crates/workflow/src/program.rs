@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rack_failure::{Code, Error, Result};
-use rack_programs::{Act, Asked, At, Choice, File, Installed, Program, Programs, Record, RecordedCan, Release, Standing, Toolchain, Why, act, pick, revoked};
+use rack_programs::{Act, Asked, At, Choice, Installed, Program, Programs, Record, RecordedCan, Release, Staged as Files, Standing, Toolchain, Why, act, pick, revoked};
 use rack_project::{Project, Purpose, Wait, Workspace};
 use rack_registry::{Catalogs, Mode, key};
 use rack_schema::{CanRecord, Lock, LockedCan, Manifest, Time, Version, compare_versions};
@@ -40,7 +40,7 @@ pub struct InstallOptions {
 }
 
 /// What rack install did.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct InstallResult {
     pub name: String,
     pub version: String,
@@ -220,9 +220,17 @@ fn check_program(m: &Manifest, hint: impl FnOnce() -> String) -> Result<()> {
     Err(Error::new(Code::InvalidArgument, format!("{} is a library, and only a program is installed", m.name)).hint(hint()))
 }
 
+/// The files that a build gave to install, on the disk apart from what they were made in.
+struct ToPut {
+    files: Files,
+    commands: Vec<String>,
+    foreign: Vec<String>,
+    step: rack_progress::Step,
+}
+
 /// What a build gave to install.
 struct Made {
-    laid: Laid,
+    taken: ToPut,
     toolchain: String,
     cans: Vec<LockedCan>,
     proved: bool,
@@ -235,15 +243,15 @@ struct Held<'a> {
     e: &'a Env<'a>,
     programs: Programs,
     before: Program,
-    /// None where it is handed over: root holds it then.
-    _lock: Option<rack_project::Lock>,
+    /// Of the program in this user's own place, where that is not what is installed: what is handed over lies in this user's cache until root has it.
+    lock: rack_project::Lock,
 }
 
 impl<'a> Held<'a> {
     fn new(e: &'a Env<'a>, name: &str, hand_over: bool) -> Result<Held<'a>> {
         let programs = if hand_over { system(e) } else { Programs::new(&e.manager.dirs) };
-        let lock = if hand_over { None } else { Some(programs.hold(name, Wait { limit: e.lock_wait, progress: &e.progress, stop: &|| e.cancel.is_cancelled() })?) };
-        Ok(Held { e, before: programs.look(name)?, programs, _lock: lock })
+        let lock = Programs::new(&e.manager.dirs).hold(name, Wait { limit: e.lock_wait, progress: &e.progress, stop: &|| e.cancel.is_cancelled() })?;
+        Ok(Held { e, before: programs.look(name)?, programs, lock })
     }
 
     fn record(&self) -> Option<&Record> {
@@ -267,9 +275,25 @@ impl<'a> Held<'a> {
         InstallResult { name: r.name.clone(), version: r.version.clone(), toolchain: r.toolchain.clone(), command: self.programs.command(&r.commands()[0]), other_commands: r.commands().split_off(1), installed: false, replaced: None, proved: r.proved, not_proved, foreign: r.foreign.clone(), results: None, parcel: None }
     }
 
+    /// Copies what is to be installed to where it is put in place from, while the project that it was made in is still there. For whom it is handed
+    /// over to, that is in this user's cache.
+    fn take(&self, laid: Laid) -> Result<ToPut> {
+        let step = self.e.progress.begin("install");
+        let name = &self.before.name;
+        let files = if self.programs.is_system() {
+            let own = self.e.manager.dirs.installing();
+            let of = own.join(name);
+            [&own, &of].into_iter().try_for_each(|dir| rack_project::ensure_private_dir(dir))?;
+            Files::aside(of.join("parcel"), &laid.files)?
+        } else {
+            self.programs.stage_files(name, &laid.files)?
+        };
+        Ok(ToPut { files, commands: laid.commands, foreign: laid.foreign, step })
+    }
+
     /// Puts what was built in place of what was there.
     fn put(self, m: &Manifest, made: Made, from: (Option<String>, Option<&Path>)) -> Result<InstallResult> {
-        let step = self.e.progress.begin("install");
+        let ToPut { files, commands, foreign, step } = made.taken;
         let record = Record {
             schema: 1,
             name: m.name.clone(),
@@ -280,28 +304,28 @@ impl<'a> Held<'a> {
             cans: made.cans.into_iter().map(|c| RecordedCan { name: c.name, version: c.version }).collect(),
             files: BTreeMap::new(),
             executables: vec![],
-            foreign: made.laid.foreign.clone(),
-            commands: if made.laid.commands == [m.name.clone()] { vec![] } else { made.laid.commands.clone() },
+            foreign: foreign.clone(),
+            commands: if commands == [m.name.clone()] { vec![] } else { commands.clone() },
             proved: made.proved,
             not_proved: made.not_proved.iter().map(|c| RecordedCan { name: c.name.clone(), version: c.version.clone() }).collect(),
             installed_at: rack_schema::format_time(Time::now()),
         };
         let (toolchain, proved, results) = (record.toolchain.clone(), record.proved, made.results);
         let replaced = self.record().map(|r| r.version.clone()).filter(|v| *v != m.version);
-        let (command, other_commands) = (self.programs.command(&made.laid.commands[0]), made.laid.commands[1..].to_vec());
-        let done = InstallResult { name: m.name.clone(), version: m.version.clone(), toolchain, command, other_commands, installed: true, replaced, proved, not_proved: made.not_proved, foreign: made.laid.foreign, results, parcel: None };
+        let (command, other_commands) = (self.programs.command(&commands[0]), commands[1..].to_vec());
+        let done = InstallResult { name: m.name.clone(), version: m.version.clone(), toolchain, command, other_commands, installed: true, replaced, proved, not_proved: made.not_proved, foreign, results, parcel: None };
         if self.programs.is_system() {
             step.done("handed over");
-            return Ok(InstallResult { parcel: Some(Parcel { record, files: made.laid.files }), ..done });
+            return Ok(InstallResult { parcel: Some(Parcel { record, files, held: self.lock }), ..done });
         }
-        place(self.e, &self.programs, record, &made.laid.files, || Ok(()))?;
+        place(self.e, &self.programs, record, files, || Ok(()))?;
         step.done(done.command.display().to_string());
         Ok(done)
     }
 }
 
 /// Puts a program in its place, and clears what is left of others. `before` is done once its files are there, before its command leads to them.
-pub(crate) fn place(e: &Env, programs: &Programs, record: Record, files: &BTreeMap<String, File>, before: impl FnOnce() -> Result<()>) -> Result<()> {
+pub(crate) fn place(e: &Env, programs: &Programs, record: Record, files: Files, before: impl FnOnce() -> Result<()>) -> Result<()> {
     let name = record.name.clone();
     programs.put_after(record, files, before)?;
     // The program is installed by now: what is left of another is no reason to say that it is not.
@@ -329,11 +353,13 @@ pub fn install(e: &Env, name: &str, asked: Option<&str>, opts: InstallOptions) -
         rack_project::ensure_private_dir(dir)?;
     }
     let (project, logs) = (work.join("project"), work.join(rack_project::REPORTS));
-    let made = build_apart(e, &cat, record, &toolchain, &project, opts);
+    let made = build_apart(&held, &cat, record, &toolchain, &project, opts);
     let kept = if made.is_err() { keep_logs(&project, &logs) } else { Ok(()) };
     rack_project::remove_tree(&project).map_err(failed)?;
-    if made.is_ok() || !logs.exists() {
-        rack_project::remove_tree(&work).map_err(failed)?;
+    // It stays while there is something in it: the logs of a build that failed, or what is handed over.
+    match fs::remove_dir(&work) {
+        Err(err) if err.kind() != std::io::ErrorKind::DirectoryNotEmpty => return Err(failed(err)),
+        _ => {}
     }
     let (m, made) = made.map_err(|err| relocated(err, &project, &logs))?;
     kept?;
@@ -341,8 +367,8 @@ pub fn install(e: &Env, name: &str, asked: Option<&str>, opts: InstallOptions) -
 }
 
 /// Fetches a program's can, unpacks it as a project in `dir` and builds it there with the toolchain.
-fn build_apart(e: &Env, cat: &Catalog, record: &CanRecord, toolchain: &str, dir: &Path, opts: InstallOptions) -> Result<(Manifest, Made)> {
-    let key = key(&record.name, &record.version);
+fn build_apart(held: &Held, cat: &Catalog, record: &CanRecord, toolchain: &str, dir: &Path, opts: InstallOptions) -> Result<(Manifest, Made)> {
+    let (e, key) = (held.e, key(&record.name, &record.version));
     let step = e.progress.begin("source");
     let m = unpack_can(fetch(e, record, opts.offline)?, record, dir)?.manifest;
     check_program(&m, || format!("add it to a project: `rack add {key}`"))?;
@@ -354,7 +380,7 @@ fn build_apart(e: &Env, cat: &Catalog, record: &CanRecord, toolchain: &str, dir:
         let m = rack_publish::select_toolchain(dir, &inst.manifest)?;
         let (m, without_tests) = spare_tests(dir, m, &inst.manifest)?;
         let p = Project::open_within(dir, Wait { limit: e.lock_wait, progress: &e.progress, stop: &|| e.cancel.is_cancelled() })?;
-        let made = build_here(e, cat, record, &m, &p, &inst, (opts, without_tests));
+        let made = build_here(held, cat, record, &m, &p, &inst, (opts, without_tests));
         p.close()?;
         made.map(|made| (m, made))
     })();
@@ -400,7 +426,8 @@ fn fetch(e: &Env, r: &CanRecord, offline: bool) -> Result<fs::File> {
     }
 }
 
-fn build_here(e: &Env, cat: &Catalog, record: &CanRecord, m: &Manifest, p: &Project, inst: &rack_toolchain::Installed, (opts, without_tests): (InstallOptions, bool)) -> Result<Made> {
+fn build_here(program: &Held, cat: &Catalog, record: &CanRecord, m: &Manifest, p: &Project, inst: &rack_toolchain::Installed, (opts, without_tests): (InstallOptions, bool)) -> Result<Made> {
+    let e = program.e;
     let text = fs::read(p.dir.join(rack_project::MANIFEST_FILE)).map_err(|err| Error::wrap(Code::Io, err, "cannot read the program's rack.toml"))?;
     let w = Workspace::alone(m.clone(), text)?.unrolled(&p.dir)?;
     let mut st = e.staged(p, &w, w.crates_of(&m.name), inst, vec![], BTreeMap::new());
@@ -428,13 +455,13 @@ fn build_here(e: &Env, cat: &Catalog, record: &CanRecord, m: &Manifest, p: &Proj
     crate::links::check_owners(&st.workspace, &facts)?;
     st.cans = facts;
     st.scripts = crate::scripts::ready_for(e, &st, &inst.record.archive_sha256, opts.verify, &|| Ok(()), &|run, result| crate::frozen::SCRIPT_REPORTS.keep(p, run, result))?;
-    let made = build_frozen(e, &mut st, p, inst, cat, cans.into_iter().chain([record]), opts);
+    let made = build_frozen(program, &mut st, p, inst, cat, cans.into_iter().chain([record]), opts);
     held.release();
     made
 }
 
-fn build_frozen<'c>(e: &Env, st: &mut Staged, p: &Project, inst: &rack_toolchain::Installed, cat: &Catalog, cans: impl Iterator<Item = &'c CanRecord>, opts: InstallOptions) -> Result<Made> {
-    let archive = &inst.record.archive_sha256;
+fn build_frozen<'c>(program: &Held, st: &mut Staged, p: &Project, inst: &rack_toolchain::Installed, cat: &Catalog, cans: impl Iterator<Item = &'c CanRecord>, opts: InstallOptions) -> Result<Made> {
+    let (e, archive) = (program.e, &inst.record.archive_sha256);
     let graph = st.expect.clone().unwrap_or_default();
     let by_registry = proved_by(e, cat, &inst.id, cans.map(|c| (c.name.as_str(), c.version.as_str())));
     let reusing = if opts.verify {
@@ -476,8 +503,8 @@ fn build_frozen<'c>(e: &Env, st: &mut Staged, p: &Project, inst: &rack_toolchain
         say_reach(e, name, Some(reach));
     }
     let every = not_proved.is_empty() && counts.is_none_or(|c| c.taken == 0);
-    let laid = crate::laid::laid_of(st, &run)?;
-    Ok(Made { laid, toolchain: inst.id.clone(), cans: run.graph, proved: every, not_proved, results: counts })
+    let taken = program.take(crate::laid::laid_of(st, &run)?)?;
+    Ok(Made { taken, toolchain: inst.id.clone(), cans: run.graph, proved: every, not_proved, results: counts })
 }
 
 /// The refusal to install a workspace, which its author wrote as `written`: one package is installed, by its own folder.
@@ -502,7 +529,7 @@ pub fn install_project(e: &Env, dir: &Path, written: &str, bin: Option<&str>, op
     let held = Held::new(e, &name, opts.hand_over)?;
     let pick = bin.map_or(Pick::Here, |bin| Pick::Bin(Box::new(Pick::Here), bin.into()));
     held.builds(None, Asked { version: version(&m.version)?, project: true, prove: opts.verify, anew: opts.force })?;
-    let (mut r, laid, lock): (_, _, Lock) = build_program(e, dir, &name, &pick, opts.offline, opts.verify)?;
+    let (mut r, taken, lock): (_, _, Lock) = build_program(e, dir, &name, &pick, (opts.offline, opts.verify), |laid| held.take(laid))?;
     for b in r.built.iter().filter(|b| b.over_foreign) {
         e.progress.note(crate::foreign::not_whole_over_foreign(&b.name));
     }
@@ -510,7 +537,7 @@ pub fn install_project(e: &Env, dir: &Path, written: &str, bin: Option<&str>, op
     r.not_proved.retain(|c| !c.tests_alone);
     // Where nothing was built, how the last build came to its proofs is not known here.
     let proved = opts.verify || (r.not_proved.is_empty() && r.built.iter().all(|b| b.unchanged_since.is_none()) && r.results.is_none_or(|c| c.taken == 0));
-    held.put(&m, Made { laid, toolchain: r.toolchain, cans: lock.cans, proved, not_proved: r.not_proved, results: r.results }, (None, Some(&place.top)))
+    held.put(&m, Made { taken, toolchain: r.toolchain, cans: lock.cans, proved, not_proved: r.not_proved, results: r.results }, (None, Some(&place.top)))
 }
 
 /// Uninstalls a program (rack uninstall NAME).

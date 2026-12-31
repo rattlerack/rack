@@ -43,15 +43,24 @@ pub(crate) fn record(name: &str, version: &str) -> Record {
     }
 }
 
+/// These files of the program `name`, staged: each with its path, what it holds and whether it can be started.
+fn staged(programs: &Programs, name: &str, files: &[(&str, &[u8], bool)]) -> Staged {
+    let mut all = programs.stage(name).unwrap();
+    for (rel, data, executable) in files {
+        assert_eq!(all.add(rel, &mut &data[..], *executable).unwrap(), data.len() as u64);
+    }
+    all
+}
+
 /// The files of a program that says its version, with a file that it reads.
-pub(crate) fn files(name: &str, version: &str) -> BTreeMap<String, File> {
+pub(crate) fn files(programs: &Programs, name: &str, version: &str) -> Staged {
     let script = format!("#!/bin/sh\necho {version} \"$1\"\n");
-    [(name.to_string(), File { data: script.into(), executable: true }), ("data/words.txt".to_string(), File { data: b"words\n".to_vec(), executable: false })].into()
+    staged(programs, name, &[(name, script.as_bytes(), true), ("data/words.txt", b"words\n", false)])
 }
 
 impl Fixture {
     fn put(&self, name: &str, version: &str) -> Program {
-        self.programs.put(record(name, version), &files(name, version)).unwrap()
+        self.programs.put(record(name, version), files(&self.programs, name, version)).unwrap()
     }
 
     fn says(&self, name: &str) -> String {
@@ -131,7 +140,7 @@ fn a_file_that_is_not_racks_stays() {
         put();
         let was = (fs::read(&command).unwrap(), fs::read_link(&command).ok());
         assert_eq!(f.programs.look("framed").unwrap().at, At::Other);
-        assert!(f.programs.put(record("framed", "0.1.0"), &files("framed", "0.1.0")).unwrap_err().to_string().contains("rack did not put it there"));
+        assert!(f.programs.put(record("framed", "0.1.0"), files(&f.programs, "framed", "0.1.0")).unwrap_err().to_string().contains("rack did not put it there"));
         assert_eq!(f.programs.remove("framed").unwrap().other.as_ref(), Some(&command));
         assert_eq!((fs::read(&command).unwrap(), fs::read_link(&command).ok()), was);
         assert!(!f.at("framed").exists());
@@ -170,13 +179,34 @@ fn an_install_that_was_cut_off_leaves_one_version() {
     assert!(f.programs.all().unwrap().is_empty());
 }
 
+// Files that are staged and not put in place go, with the program's folder where it has no version; those that lie elsewhere are copied from there.
+#[test]
+fn what_is_staged_is_put_in_place_or_goes() {
+    let f = fixture("programs-staged");
+    drop(files(&f.programs, "framed", "0.1.0"));
+    assert!(!f.at("framed").exists());
+    f.put("framed", "0.1.0");
+    drop(files(&f.programs, "framed", "0.2.0"));
+    assert_eq!(fs::read_dir(f.at("framed")).unwrap().count(), 2, "a folder and its record");
+
+    let from = f.home.path().join("made");
+    const SCRIPT: &str = "#!/bin/sh\necho 0.2.0 \"$1\"\n";
+    fs::write(&from, SCRIPT).unwrap();
+    let aside = f.home.path().join("aside/framed");
+    let all = Staged::aside(aside.clone(), &[("framed".to_string(), File { from: from.clone(), executable: true })].into()).unwrap();
+    fs::remove_file(&from).unwrap();
+    assert!(!f.programs.has_staged("framed", &all) && all.files()["framed"].1 == SCRIPT.len() as u64);
+    let p = f.programs.put(record("framed", "0.2.0"), all).unwrap();
+    assert!(f.programs.whole("framed", p.installed.as_ref().unwrap()) && f.says("framed") == "0.2.0 there\n" && !aside.exists());
+}
+
 // A version that a program runs from stays until it has ended, though its command is another's or gone.
 #[test]
 fn a_version_that_runs_stays() {
     let f = fixture("programs-runs");
     let sleep = |version: &str| {
         let data = fs::read(fs::canonicalize("/bin/sleep").unwrap()).unwrap();
-        f.programs.put(record("sleeper", version), &[("sleeper".to_string(), File { data, executable: true })].into()).unwrap()
+        f.programs.put(record("sleeper", version), staged(&f.programs, "sleeper", &[("sleeper", &data, true)])).unwrap()
     };
     sleep("1.0.0");
     let mut runs = Command::new(f.programs.command("sleeper")).arg("60").spawn().unwrap();
@@ -211,8 +241,7 @@ fn a_version_that_runs_hidden_stays() {
     let f = fixture("programs-runs-hidden");
     let sleep = |version: &str| {
         let data = fs::read(fs::canonicalize("/bin/sleep").unwrap()).unwrap();
-        let file = || File { data: data.clone(), executable: true };
-        f.programs.put(record("sleeper", version), &[("sleeper".to_string(), file()), ("libexec/helper".to_string(), file())].into()).unwrap()
+        f.programs.put(record("sleeper", version), staged(&f.programs, "sleeper", &[("sleeper", &data, true), ("libexec/helper", &data, true)])).unwrap()
     };
     sleep("1.0.0");
     let helper = f.at("sleeper/1.0.0/libexec/helper");
@@ -265,8 +294,9 @@ fn a_package_may_have_several_commands() {
     let f = fixture("commands");
     let put = |version: &str, commands: &[&str]| {
         let r = Record { commands: commands.iter().map(|c| c.to_string()).collect(), ..record("framed", version) };
-        let all = commands.iter().map(|c| (c.to_string(), File { data: format!("#!/bin/sh\necho {c} {version}\n").into_bytes(), executable: true })).collect();
-        f.programs.put(r, &all)
+        let scripts: Vec<String> = commands.iter().map(|c| format!("#!/bin/sh\necho {c} {version}\n")).collect();
+        let all: Vec<(&str, &[u8], bool)> = commands.iter().zip(&scripts).map(|(c, script)| (*c, script.as_bytes(), true)).collect();
+        f.programs.put(r, staged(&f.programs, "framed", &all))
     };
     let p = put("0.1.0", &["one", "two"]).unwrap();
     assert_eq!((version(&p), p.links.len(), f.says("one"), f.says("two")), (Some("0.1.0"), 2, "one 0.1.0\n".into(), "two 0.1.0\n".into()));

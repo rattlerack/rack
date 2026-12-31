@@ -46,14 +46,7 @@ pub fn sha256_hex(data: &[u8]) -> String {
     hex(&Sha256::digest(data))
 }
 
-/// The SHA-256 of everything `r` gives, in hexadecimal.
-pub fn sha256_of(mut r: impl io::Read) -> io::Result<String> {
-    let mut h = Sha256::new();
-    io::copy(&mut r, &mut h)?;
-    Ok(hex(&h.finalize()))
-}
-
-/// [`sha256_of`], or none once `cancel` is cancelled, for what can take long to read: a toolchain has files of close to a
+/// [`rack_project::sha256_of`], or none once `cancel` is cancelled, for what can take long to read: a toolchain has files of close to a
 /// gigabyte.
 pub fn sha256_unless(cancel: &Cancel, mut r: impl io::Read) -> io::Result<Option<String>> {
     let (mut h, mut part) = (Sha256::new(), vec![0; 1 << 20]);

@@ -4,17 +4,20 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::path::PathBuf;
 
 use rack_failure::{Code, Error, Result};
 use rack_programs::{File, commands};
 use rack_project::SCRIPT_FILE;
 
-use crate::frozen::Files;
 use crate::kept::io_err;
 use crate::script::{INSTALL_DIR, Script};
 use crate::staged::{Staged, StagedRun};
 
-/// The files of an installed package, by their paths there.
+/// Where the files lie that a program needs to start, by name, the program itself among them.
+pub(crate) type Paths = BTreeMap<String, PathBuf>;
+
+/// The files of a package that is to be installed, by their paths there.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct Laid {
     pub files: BTreeMap<String, File>,
@@ -45,12 +48,12 @@ fn other_case(spelled: &mut BTreeMap<String, String>, path: &str) -> Option<(Str
 
 /// Puts the files together of the package `name`, whose programs are these, each with the files that it starts with, and whose build script left the
 /// rest.
-pub(crate) fn lay(name: &str, programs: &BTreeMap<String, Files>, script: Option<&Script>) -> Result<Laid> {
+pub(crate) fn lay(name: &str, programs: &BTreeMap<String, Paths>, script: Option<&Script>) -> Result<Laid> {
     let (mut laid, mut spelled) = (Laid::default(), BTreeMap::new());
-    for (file, data) in programs.values().flatten() {
+    for (file, from) in programs.values().flatten() {
         // No two of them differ so: the name of a crate has no capital.
         other_case(&mut spelled, file);
-        laid.files.insert(file.clone(), File { data: data.clone(), executable: true });
+        laid.files.insert(file.clone(), File { from: from.clone(), executable: true });
     }
     let left = script.map(Script::installs).transpose()?.unwrap_or_default();
     for (path, from) in left {
@@ -66,7 +69,7 @@ pub(crate) fn lay(name: &str, programs: &BTreeMap<String, Files>, script: Option
         if executable {
             laid.foreign.push(path.clone());
         }
-        laid.files.insert(path, File { data: fs::read(&from).map_err(io_err("cannot read", &from))?, executable });
+        laid.files.insert(path, File { from, executable });
     }
     let started: Vec<&str> = laid.files.iter().filter(|(path, f)| f.executable && !path.contains('/')).map(|(path, _)| path.as_str()).collect();
     laid.commands = commands(name, &started, &programs.keys().map(String::as_str).collect::<Vec<_>>());
@@ -78,12 +81,12 @@ pub(crate) fn lay(name: &str, programs: &BTreeMap<String, Files>, script: Option
 
 /// The folder of the package that `st` stages alone, with all that `run`, a build of it, made.
 pub(crate) fn laid_of(st: &Staged, run: &StagedRun) -> Result<Laid> {
-    let mut programs: BTreeMap<String, Files> = BTreeMap::new();
+    let mut programs: BTreeMap<String, Paths> = BTreeMap::new();
     for (name, at) in &run.artifacts {
         let file = at.file_name().unwrap_or_default().to_string_lossy().into_owned();
         // Bazel names a program by its crate.
         let file = if file == *name { st.first_artifact(name) } else { file };
-        programs.entry(st.member(name).program().into()).or_default().insert(file, fs::read(at).map_err(io_err("cannot read", at))?);
+        programs.entry(st.member(name).program().into()).or_default().insert(file, at.clone());
     }
     if programs.is_empty() {
         return Err(Error::new(Code::Internal, "the build left no program"));

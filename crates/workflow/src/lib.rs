@@ -49,7 +49,7 @@ pub use built::clock;
 pub use foreign::{Assumed, not_whole_over_foreign};
 pub use frozen::{NOT_CHECKED, BuildResult, Built, ProgramEnd, CheckResult, Compiled, DepsEntry, DepsMember, DepsResult, FetchResult, TestResult, Tested, VerifyResult, build, check, compiled, deps, fetch, run, test, verify, without_tests_of};
 pub use can::{CanList, can_list, can_list_by_recipe, can_prepare, can_prepare_by_recipe, registry_prove, registry_shared, registry_test};
-pub use parcel::{LeaveGiven, Parcel, hand_over, hand_over_failure, install_for_all, take_over, uninstall_for_all};
+pub use parcel::{LeaveGiven, NotTakenOver, Parcel, hand_over, hand_over_failure, install_for_all, take_over, uninstall_for_all};
 pub use program::{InstallOptions, InstallResult, ListedProgram, RevokedProgram, State, Taken, UninstallResult, Withdrawn, can_kind, install, install_project, parse_release, programs_list, programs_revoked, uninstall};
 pub use rounds::NOT_BUILT;
 pub use proofs::{CAP, Counts, Moved, Origin, REPORT, Report, Reusing, Room, Step, Store, Using, proofs_export, proofs_import, proofs_remove};
