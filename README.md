@@ -63,7 +63,7 @@ qrust build
 
 on the Rust release `rust-toolchain.toml` names. `rack --version` prints the version
 that `version.txt` holds, which every commit raises: a released rack has the version of the commit it was
-built from. `crates/cli/toolchain.txt` names the toolchain it ships with, by the file name of the published
+built from, and `rack --version --json` names that commit, which `RACK_COMMIT` gives the build. `crates/cli/toolchain.txt` names the toolchain it ships with, by the file name of the published
 archive, which holds the toolchain's version and SHA-256. A build reads that line and fetches nothing, so it needs no
 network for it; `rack setup` installs that archive and no other. The line changes when a new toolchain has been published,
 to that toolchain's file name: neither part of it is ever made up.

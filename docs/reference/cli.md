@@ -28,7 +28,7 @@ Every command takes these flags, before its name or after it:
 | `-v` | Say more: digests, addresses and each action of a build. |
 | `-q` | Say only errors. |
 | `--help`, `-h` | Print the command's help, or rack's, and exit. With `--json` the help is a record: a command's arguments, flags, steps and result. |
-| `--version` | Print `rack VERSION` and exit. |
+| `--version` | Print `rack VERSION` and exit. With `--json` the result is `{version, commit}`: `commit` is [the commit that a released rack was built from](release.md#check-a-download-against-its-source), and null for one that you built yourself. |
 
 `-q` goes neither with `-v` nor with `--progress live` or `plain`, and `--json` not with those two either.
 

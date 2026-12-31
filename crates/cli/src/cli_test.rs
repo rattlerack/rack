@@ -139,7 +139,8 @@ fn test_help_flags_and_exit_statuses_are_the_recorded_ones() {
     }
 }
 
-// --version prints this rack's version, the one version.txt gives its commit.
+// --version prints this rack's version, the one version.txt gives its commit, and with --json the commit that a release was
+// built from too. This rack is built from source, and names none.
 #[test]
 fn test_version_prints_the_version() {
     let version = std::fs::read_to_string(testdata().join("../version.txt")).unwrap();
@@ -147,7 +148,7 @@ fn test_version_prints_the_version() {
     let ran = invoke(&["--version"]);
     assert!(ran.code == 0 && ran.stdout == format!("rack {version}\n") && ran.stderr.is_empty(), "{} {:?} {:?}", ran.code, ran.stdout, ran.stderr);
     let ran = invoke(&["--json", "--version"]);
-    assert_eq!(ran.stdout, format!("{{\"type\":\"result\",\"ok\":true,\"result\":{{\"version\":\"{version}\"}}}}\n"));
+    assert_eq!(ran.stdout, format!("{{\"type\":\"result\",\"ok\":true,\"result\":{{\"version\":\"{version}\",\"commit\":null}}}}\n"));
 }
 
 #[test]

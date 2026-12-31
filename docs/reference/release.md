@@ -1,6 +1,6 @@
 ---
 title: Platforms and limits of the Rattle toolchain
-description: The platforms rack supports, what is installed with the Rattle toolchain, and the limits rack holds to.
+description: The platforms rack supports, what is installed with the Rattle toolchain, the limits rack holds to, and how to check a download against its source.
 order: 2
 ---
 
@@ -71,3 +71,50 @@ rack keeps the toolchain's archive in its cache, so the two take about 4.4 GiB t
 | Catalog | 500 releases. It does not expire, and rack says so when it was issued more than 90 days ago |
 
 RattleRack guarantees no service level.
+
+## Check a download against its source
+
+Every archive and package of rack names the commit it was built from. With curl, jq and git, in an empty folder, you can check the newest
+release from the outside.
+
+1. Download its files, and compare each with the SHA-256 that the release's manifest gives. On a Mac, `shasum -a 256` stands for `sha256sum`:
+
+   ```sh
+   curl -fsSLO https://release.rattlerack.com/rack/manifest
+   jq '.channels.release | .versions[.latestVersion].platforms[].installers[]' manifest > files.json
+   jq -r .path files.json | xargs -n 1 curl -fsSLO
+   jq -r '"\(.sha256)  \(.name)"' files.json | sha256sum --check
+   ```
+
+2. Read the commit in the archive for Linux. The one for a Mac, `rack-*-darwin-arm64.tar.gz`, has the same file:
+
+   ```sh
+   tar -xzOf rack-*-linux-x86_64.tar.gz rack/sbom.spdx.json | jq -r '.packages[] | select(.name == "rack") | .sourceInfo'
+   ```
+
+3. Compare it with the branch `release` of rack's repository, which stands on the commit of the newest release, and the published source with
+   the files of that commit:
+
+   ```sh
+   git clone https://github.com/rattlerack/rack source
+   git -C source rev-parse origin/release
+   version=$(jq -r .channels.release.latestVersion manifest)
+   gzip -dc "rack-$version-source.tar.gz" > source.tar
+   git -C source archive --prefix="rack-$version/" origin/release | cmp - source.tar && echo "the same source"
+   ```
+
+A rack that is installed names its commit too: `rack --version --json` gives it as `commit`. If it gives none, that rack is an older one, or one
+that you built yourself. The file `sbom.spdx.json` is beside the program: apt puts both in `/opt/rack`.
+
+These steps show that you have the files RattleRack released, which commit they say they were built from, and what the source is at that commit. They do
+not build rack again, so they do not show that the program came from that source.
+
+### The compiler
+
+Each toolchain is a release of [github.com/rattlerack/rattle](https://github.com/rattlerack/rattle/releases), `toolchain-VERSION`, whose tag is on the
+commit that its compiler was built from. `PROOF-REPORT.md`, in the toolchain's archive and at the top of the installed toolchain, names that commit under
+"Source", and says what is proved on that platform, and what is trusted without a proof. In a project, this prints where it is:
+
+```sh
+echo "$(rack path toolchain)/PROOF-REPORT.md"
+```

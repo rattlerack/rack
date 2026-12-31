@@ -107,6 +107,8 @@ const TOOLCHAIN_ORIGIN: Option<&str> = option_env!("RACK_TOOLCHAIN_ORIGIN");
 
 /// This rack's version: the one its commit was given, which version.txt and the workspace's Cargo.toml hold.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The commit a released rack was built from, in full, set when it is built (build.rs checks it). A rack built from source has none.
+const COMMIT: Option<&str> = option_env!("RACK_COMMIT");
 
 /// A published toolchain, by its id and its archive's SHA-256.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -178,7 +180,7 @@ fn invoked(ctx: &Context, global: &Global, command: Option<&'static commands::Co
     };
     let mut line = match asks {
         Ok(Asks::Run(line)) => line,
-        Ok(Asks::Version) => return shown(J::obj([("version", J::str(VERSION))]), format!("rack {VERSION}\n")),
+        Ok(Asks::Version) => return shown(J::obj([("version", J::str(VERSION)), ("commit", J::opt(&COMMIT.map(String::from)))]), format!("rack {VERSION}\n")),
         Ok(Asks::Help(topic)) => return shown(topic.json(), topic.text()),
         Err(e) => return refused(e),
     };
