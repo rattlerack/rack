@@ -173,8 +173,8 @@ the limit is there to stop a program that starts others without end. On Linux wh
 [a large crate needs more memory for it](../how-to/troubleshoot.md#a-limit-that-stops-a-build).
 
 On Linux the memory is also bounded by what there is: the computer's memory less 1 GiB, or the limit of the cgroup that rack runs in, such as a container's, less 256 MiB.
-What is written may take all of that but 2 GiB. So on a computer of 12 GiB, which reports about 11.7, a build gets 10.7 GiB, and may write 8.7. With
-less than 2.5 GiB nothing is run, and the error is `UNSUPPORTED_HOST`. On a Mac these bounds stay 32 and 16 GiB, since what is written is on the disk, and macOS swaps memory.
+What is written may take all of that but 2 GiB. So on a computer of 12 GiB, which reports about 11.7, a build gets 10.7 GiB, and may write 8.7. Where
+less than 2.5 GiB is left for the sandbox, as on a computer with less than 3.5 GiB, nothing is run, and the error is `UNSUPPORTED_HOST`. On a Mac these bounds stay 32 and 16 GiB, since what is written is on the disk, and macOS swaps memory.
 
 A build or check that a limit stops [says which](../how-to/troubleshoot.md#a-limit-that-stops-a-build).
 Bazel starts only as many steps at once as fit in 12 GiB of memory, by an estimate of each. Where there is less, it is told less: the memory of the computer,
