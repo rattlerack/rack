@@ -66,7 +66,7 @@ fn texts(dir: &Path, shown: &str) -> Result<BTreeMap<String, String>> {
 }
 
 /// The same of a crate of the workspace at `top`: a program of `src/bin` has the README.md of its package.
-fn member_texts(top: &Path, m: &Member) -> Result<BTreeMap<String, String>> {
+pub(crate) fn member_texts(top: &Path, m: &Member) -> Result<BTreeMap<String, String>> {
     let mut out = texts(&top.join(&m.folder), &m.folder)?;
     if *m.sources() == *Member::new(m.folder.clone(), m.manifest.clone(), vec![]).sources() {
         return Ok(out);
@@ -111,7 +111,7 @@ fn can_subject(r: &CanRecord, files: BTreeMap<String, String>, dependencies: BTr
 }
 
 /// A crate whose source rack cannot read: the project's own is the user's to mend.
-fn unread(u: &Unshown, own: Option<&Member>) -> Error {
+pub(crate) fn unread(u: &Unshown, own: Option<&Member>) -> Error {
     let at = &u.unread.place;
     match own {
         Some(member) => {

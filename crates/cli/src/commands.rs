@@ -102,7 +102,7 @@ const LEDGER: &str = "Every change is a new event in the ledger; nothing is ever
 /// The headings that `rack --help` lists commands under, each with its commands in order.
 const SECTIONS: &[(&str, &[&str])] = &[
     ("Start", &["init", "setup", "doctor"]),
-    ("Work on a project", &["check", "test", "build", "run", "verify", "doc", "path", "lsp", "skills"]),
+    ("Work on a project", &["check", "test", "build", "run", "trace", "verify", "doc", "path", "lsp", "skills"]),
     ("Its cans", &["search", "info", "add", "remove", "update", "lock", "deps", "fetch"]),
     ("Programs", &["install", "uninstall"]),
     ("Submit a crate", &["can list", "can prepare"]),
@@ -251,6 +251,30 @@ cache, and nothing in the project.
 It waits for no other command, and makes and installs nothing: what is not there fails
 with status 3.",
         result: "{path, builtAt}, builtAt null but for what was built",
+        ..PLAIN
+    },
+    Command {
+        name: "trace",
+        confines: true,
+        flags: &[
+            MEMBER,
+            BIN,
+            switch("as-built", "trace a copy of the finished program, without the functions that were inlined"),
+            flag("probes", "FILE", false, "what to time and count, in the tracer's own lines; by default, each function of your crates"),
+            flag("rows", "N", false, "the most rows of each table; by default, 26"),
+            flag("viewer", "FILE", false, "write the trace to FILE too, for a viewer such as chrome://tracing"),
+        ],
+        offline: true,
+        rest: true,
+        steps: &["inputs", "proof results", "build", "result", "copy", "report"],
+        what: "run the program confined and show where its time goes",
+        more: "It builds the program with your functions kept apart, runs it with probes, and shows the
+time of each phase and function, what each thread waited for, and the longest chain of
+waits. No proof covers what runs, and the program that rack build made stays as it is.
+What the program writes goes to stderr. It is given none of your files, and has 60
+seconds and 1 GiB of trace; when either ends, or you press Ctrl-C, the report covers what
+ran until then.",
+        result: "{program, status, stopped, asBuilt, proved, notes, report, viewer}",
         ..PLAIN
     },
     Command {

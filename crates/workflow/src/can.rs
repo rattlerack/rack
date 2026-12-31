@@ -166,6 +166,7 @@ pub fn registry_shared(e: &Env, inst: &Installed, dir: &Path) -> Result<PathBuf>
             scripts: Default::default(),
             code: Default::default(),
             cans: Default::default(),
+            traced: None,
             whose: Default::default(),
         };
         fs::create_dir_all(&st.state).map_err(io("cannot make the shared code's project"))?;
@@ -240,6 +241,7 @@ fn registry_staged(e: &Env, inst: &Installed, shared: Option<&Path>, req: &Check
         scripts: Default::default(),
             code: Default::default(),
             cans: Default::default(),
+        traced: None,
         whose: crate::explain::Whose::Cans,
     };
     let mut st = st;

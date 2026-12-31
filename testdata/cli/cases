@@ -193,3 +193,6 @@ install --bogus
 registry news --help
 registry proved --help
 registry proved --archive /tmp/x
+trace --help
+--json trace --help
+trace x

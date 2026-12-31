@@ -257,6 +257,7 @@ fn dispatch(s: &Session) -> Result<Ended> {
             None => match name {
                 "init" => project::init(s),
                 "skills" => project::skills(s),
+                "trace" => project::trace(s),
                 "uninstall" => programs::uninstall(s),
                 "setup" => updates::setup_command(s),
                 "doctor" => doctor(s),

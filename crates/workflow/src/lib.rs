@@ -35,6 +35,7 @@ mod rounds;
 mod script;
 mod scripts;
 mod staged;
+mod trace;
 mod turns;
 mod without;
 
@@ -60,6 +61,7 @@ pub use scripts::Ran;
 pub use lacks::{Lack, lack, missing_libraries};
 pub use quick::{Quick, Trial, Written};
 pub use reach::Reach;
+pub use trace::{Asked, TRACER, Traced, trace};
 pub use without::{NotProved, PROVE_WHOLE, not_whole};
 pub use staged::{Resolution, Staged, StagedRun, build_staged, check_staged, library_outputs, resolve, test_staged};
 
@@ -91,6 +93,8 @@ mod recipe_test;
 mod install_test;
 #[cfg(test)]
 mod script_test;
+#[cfg(test)]
+mod trace_test;
 #[cfg(test)]
 mod untested_test;
 #[cfg(test)]

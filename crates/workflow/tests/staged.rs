@@ -132,6 +132,7 @@ fn staged(dir: &Path, m: &Manifest, toolchain_dir: &Path, toolchain: &ToolchainM
         memory_mb: 8000,
         limits: test_limits(),
         overrides: BTreeMap::new(),
+        traced: None,
         expect: None,
         progress: Default::default(),
         results: None,

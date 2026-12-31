@@ -1,0 +1,21 @@
+Usage: rack trace [--member MEMBER] [--bin NAME] [--as-built] [--probes FILE] [--rows N] [--viewer FILE] [-- ARGUMENTS...]
+
+Run the program confined and show where its time goes.
+
+It builds the program with your functions kept apart, runs it with probes, and shows the
+time of each phase and function, what each thread waited for, and the longest chain of
+waits. No proof covers what runs, and the program that rack build made stays as it is.
+What the program writes goes to stderr. It is given none of your files, and has 60
+seconds and 1 GiB of trace; when either ends, or you press Ctrl-C, the report covers what
+ran until then.
+
+  --member MEMBER  only the workspace's member of this name
+  --bin NAME       only the program of this name, of a package that has several
+  --as-built       trace a copy of the finished program, without the functions that were
+                   inlined
+  --probes FILE    what to time and count, in the tracer's own lines; by default, each
+                   function of your crates
+  --rows N         the most rows of each table; by default, 26
+  --viewer FILE    write the trace to FILE too, for a viewer such as chrome://tracing
+
+Every command also takes the flags that `rack --help` lists.

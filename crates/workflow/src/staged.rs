@@ -107,6 +107,9 @@ pub struct Staged {
     pub code: CrateCode,
     /// What was read of the cans, by name. One whose build script ran stands in `scripts` as a member does.
     pub cans: crate::archive::Cans,
+    /// The programs asked for are built for a trace ([`crate::trace`]): with no proof, and with these files in place of the project's, by path from
+    /// the top.
+    pub traced: Option<BTreeMap<String, Vec<u8>>>,
     /// Whose the crate asked for is: rack says of a can that it is broken, and of the user's own what to do.
     pub whose: crate::explain::Whose,
 }
@@ -363,6 +366,10 @@ impl Staged {
             return Ok(());
         }
         if meta.file_type().is_file() {
+            if let Some(data) = self.traced.as_ref().and_then(|files| files.get(shown)) {
+                // A program of src/bin that is one file comes with no folder.
+                return fs::create_dir_all(to.parent().expect("a file is staged in a folder")).and_then(|()| fs::write(to, data)).map_err(|e| Error::wrap(Code::Io, e, format!("cannot stage {shown}")));
+            }
             return copy_regular(from, to, true);
         }
         Err(Error::new(Code::Io, format!("{shown} is not a regular file or folder: a project's sources are its own files")).with("file", shown))
@@ -404,9 +411,9 @@ impl Staged {
         self.targets.iter().any(|n| self.cans_within(n).contains(can))
     }
 
-    /// Whether the proofs of a library that this member is made of are left out, so that it gets no verdict.
+    /// Whether the proofs of a library that this member is made of are left out, or its own as for a trace, so that it gets no verdict.
     pub(crate) fn lacks_proofs(&self, name: &str) -> bool {
-        self.lacks_any(name, &self.without)
+        self.is_traced(name) || self.lacks_any(name, &self.without)
     }
 
     /// Whether this member is made of any of these cans, whose proofs a build left out.
@@ -417,7 +424,11 @@ impl Staged {
     /// Whether the proofs of a library that this member or its tests use are left out, so that the harness of its tests gets no
     /// verdict. It holds wherever [`Staged::lacks_proofs`] does.
     fn tests_lack_proofs(&self, name: &str) -> bool {
-        !self.without_below(name).is_empty()
+        self.is_traced(name) || !self.without_below(name).is_empty()
+    }
+
+    fn is_traced(&self, name: &str) -> bool {
+        self.traced.is_some() && self.targets.iter().any(|n| n == name)
     }
 
     /// The cans that this member or its tests reach and whose proofs are left out.
@@ -598,6 +609,13 @@ impl Staged {
         let programs: Vec<String> = names.iter().map(|n| self.script_label(n)).collect();
         let results: Vec<String> = names.iter().flat_map(|n| self.script_results(n)).collect();
         self.build_these(cancel, s, |w| rack_bazel::Workspace { validations: false, results: None, ..w }, &programs, &results, export_dir)
+    }
+
+    /// Has Bazel build the program of a member for a trace ([`Staged::traced`]), and exports it to `export_dir`. No proof is asked of anything.
+    pub(crate) fn build_traced(&self, cancel: &Cancel, s: &dyn Confine, name: &str, export_dir: &Path) -> (Option<StagedRun>, Result<PathBuf>) {
+        let results = self.results(name);
+        let (run, built) = self.build_these(cancel, s, |w| rack_bazel::Workspace { validations: false, results: None, ..w }, &[self.label(name, &self.program_target(name))], &results, export_dir);
+        (run, built.map(|()| export_dir.join("results").join(&results[0])))
     }
 
     /// Has Bazel prove these cans, and what they use, as whoever uses them builds them: without their tests.

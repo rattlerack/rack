@@ -67,6 +67,7 @@ mod proofs ⦃this_target : ThisTarget⦄ where
 | To | Run |
 |---|---|
 | Run the program, confined | `rack run -- ARGUMENTS` |
+| Find what makes the program slow, on Linux | `rack trace -- ARGUMENTS`: read `The longest chain` and `Zones` in its report |
 | Get the program's file | `rack build` prints its path, and `rack path` prints it again |
 | Find the last failure's log | `rack path log` |
 | Read the library's sources, with their contracts | search below `TOOLCHAIN/rattle/library/`, where `rack path toolchain` prints `TOOLCHAIN` |

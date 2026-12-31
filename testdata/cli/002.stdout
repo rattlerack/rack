@@ -11,6 +11,7 @@ Work on a project:
   test    run the tests from the lock
   build   build from the lock
   run     run the program confined, built first if anything changed
+  trace   run the program confined and show where its time goes
   verify  check every proof again from scratch
   doc     write the reference pages of the project and its cans
   path    print where what was built is, or a log

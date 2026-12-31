@@ -73,6 +73,7 @@ impl Env<'_> {
             scripts: Default::default(),
             code: Default::default(),
             cans: Default::default(),
+            traced: None,
             whose: Default::default(),
         }
     }

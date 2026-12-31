@@ -41,7 +41,8 @@ fn files(dir: &Path, rel: &str, out: &mut BTreeMap<String, String>) {
 impl Confine for Machine {
     fn run(&self, cancel: &Cancel, spec: &Spec) -> Result<RunResult> {
         let programs: Vec<&String> = spec.results.iter().filter(|r| r.ends_with(".build_script.program")).collect();
-        let stage = spec.input.as_ref().unwrap();
+        // The toolchain's tracer, which this machine has not.
+        let Some(stage) = &spec.input else { return Ok(RunResult { exit_code: 1, ..RunResult::default() }) };
         if let Some(announce) = &spec.announce {
             let mut names: Vec<String> = fs::read_dir(stage).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
             names.sort();

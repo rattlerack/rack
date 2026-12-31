@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use rack_source::{Generics, Item, Kind, Lexed, Module, Seen, Source, Target, Unread, lex, lex_antt, read_crate, read_functions, spec_names};
+use rack_source::{Generics, Item, Kind, Lexed, Module, Seen, Source, Target, Unread, keep_apart, lex, lex_antt, read_crate, read_functions, spec_names};
 
 fn files(of: &[(&str, &str)]) -> BTreeMap<String, String> {
     of.iter().map(|(p, t)| (p.to_string(), t.to_string())).collect()
@@ -385,4 +385,53 @@ fn a_function_has_its_lines_and_no_name_that_is_not_settled() {
             ("s", None, 17, 17, 17),
         ]
     );
+}
+
+#[test]
+fn each_function_is_kept_apart_on_its_own_line() {
+    let written = r#"//! A program.
+#![dialect(Rust)]
+
+macro_rules! make { ($n:ident) => { fn $n() {} } }
+make!(written);
+
+/// Its documentation.
+#[total]
+pub(crate) const fn first(f: fn(u8) -> u8) -> u8 { f(1) }
+#[inline] fn asked() {}
+#[cfg_attr(test, inline(always))]
+fn sometimes() {}
+trait Area { fn area(&self) -> u8; fn twice(&self) -> u8 { fn inner() {} 2 } }
+impl<T: Copy> Area for Vec<T> {
+    fn area(&self) -> u8 { 1 }
+}
+extern "C" { fn foreign(); }
+mod inside { pub unsafe fn deep<T>(it: T) -> T where T: Copy { it } }
+fn main() { let s = "fn quoted() {}"; }
+"#;
+    let marked = r#"//! A program.
+#![dialect(Rust)]
+
+macro_rules! make { ($n:ident) => { fn $n() {} } }
+make!(written);
+
+/// Its documentation.
+#[total]
+#[inline(never)] pub(crate) const fn first(f: fn(u8) -> u8) -> u8 { f(1) }
+#[inline] fn asked() {}
+#[cfg_attr(test, inline(always))]
+fn sometimes() {}
+trait Area { fn area(&self) -> u8; #[inline(never)] fn twice(&self) -> u8 { fn inner() {} 2 } }
+impl<T: Copy> Area for Vec<T> {
+    #[inline(never)] fn area(&self) -> u8 { 1 }
+}
+extern "C" { fn foreign(); }
+mod inside { #[inline(never)] pub unsafe fn deep<T>(it: T) -> T where T: Copy { it } }
+#[inline(never)] fn main() { let s = "fn quoted() {}"; }
+"#;
+    let all = files(&[("src/main.rt", written), ("src/other.rt", "fn unused() {}")]);
+    let apart = keep_apart(Source { name: "x", files: &all, program: true, tests: true }).unwrap();
+    assert_eq!(apart.files["src/main.rt"], marked);
+    assert_eq!(apart.files["src/other.rt"], "fn unused() {}", "no module names it");
+    assert_eq!((apart.marked, apart.calls), (5, 1));
 }

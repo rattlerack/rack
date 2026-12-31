@@ -93,6 +93,24 @@ fn needed<'a>(e: &'a Env, offline: bool, take: fn(&Manager, &rack_transport::Can
     }
 }
 
+/// [`prepare`] for a command that starts one program. A library has nothing to start.
+pub(crate) fn prepare_program(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<Prepared> {
+    let picked = |o: &Open| {
+        let name = o.picked_program(pick)?;
+        if o.w.by_name(&name).is_some_and(|m| m.manifest.kind != "bin") {
+            return Err(Error::new(Code::InvalidArgument, format!("{name} is a library crate: only a program runs")));
+        }
+        Ok(vec![name])
+    };
+    prepare_with(e, dir, offline, picked, Some(needed(e, offline, Manager::use_toolchain)))
+}
+
+/// Has the build scripts of a prepared project run where they have to, and the crates given what the compiler asks for after that.
+pub(crate) fn run_scripts(e: &Env, pr: &mut Prepared) -> Result<()> {
+    pr.scripts = crate::scripts::ready(e, pr, false, &|| Ok(()))?;
+    ask_again(e, pr)
+}
+
 /// [`prepare`] for what reads the sources alone: it needs no toolchain, so none is installed or checked.
 pub(crate) fn prepare_sources(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result<Prepared> {
     prepare_with(e, dir, offline, |o| o.picked(pick), None::<fn(&str) -> Result<Installed>>)
@@ -373,7 +391,7 @@ pub fn fetch(e: &Env, dir: &Path) -> Result<FetchResult> {
 
 /// A fresh path under the project's state folder for a run's exports, and the folder that holds
 /// it, to remove afterwards.
-fn export_dir(p: &Project) -> Result<(PathBuf, PathBuf)> {
+pub(crate) fn export_dir(p: &Project) -> Result<(PathBuf, PathBuf)> {
     let parent = temp_dir(&p.state(""), "export-").map_err(|e| Error::wrap(Code::Io, e, "cannot make an export folder"))?;
     Ok((parent.join("out"), parent))
 }
@@ -392,6 +410,8 @@ pub(crate) const BUILD_REPORTS: Reports = Reports { command: "build", events: "b
 pub(crate) const TEST_REPORTS: Reports = Reports { command: "test", events: "test-events.json", build: "test-build.log", tests: Some("test.log") };
 /// Those of a build that compiles build scripts.
 pub(crate) const SCRIPT_REPORTS: Reports = Reports { command: "build", events: "build-script-events.json", build: "build-script.log", tests: None };
+/// Those of a build for a trace.
+pub(crate) const TRACE_REPORTS: Reports = Reports { command: "trace", events: "trace-events.json", build: "trace.log", tests: None };
 /// What rack verify says it checked, beside its log.
 pub(crate) const TRUST_REPORT: &str = "trust-report.md";
 const VERIFY_REPORTS: Reports = Reports { command: "verify", events: "verify-events.json", build: "verify.log", tests: None };
@@ -1439,7 +1459,7 @@ impl UntilStarted {
 
 /// The program that a run starts: the one that the last build left where a build now would be made from the same, and
 /// else the one that it builds.
-fn program_to_run(e: &Env, pr: &Prepared, name: &str) -> Result<Files> {
+pub(crate) fn program_to_run(e: &Env, pr: &Prepared, name: &str) -> Result<Files> {
     let mut st = frozen_staged(e, pr);
     let not_proved = without_here(e, pr, &mut st, Purpose::Build);
     let say_not_whole = |cans: Vec<NotProved>| {
@@ -1500,18 +1520,10 @@ pub struct ProgramEnd {
 /// from the same, and builds it first otherwise. A library has nothing to run. Once the program has started, the project is free
 /// for other commands.
 pub fn run(e: &Env, dir: &Path, pick: &Pick, offline: bool, args: &[String], stdout: rack_bazel::Sink, stderr: rack_bazel::Sink) -> Result<ProgramEnd> {
-    let picked = |o: &Open| {
-        let name = o.picked_program(pick)?;
-        if o.w.by_name(&name).is_some_and(|m| m.manifest.kind != "bin") {
-            return Err(Error::new(Code::InvalidArgument, format!("{name} is a library crate: only a program runs")));
-        }
-        Ok(vec![name])
-    };
-    let mut pr = prepare_with(e, dir, offline, picked, Some(needed(e, offline, Manager::use_toolchain)))?;
+    let mut pr = prepare_program(e, dir, pick, offline)?;
     let name = pr.picked[0].clone();
     let ready = (|| {
-        pr.scripts = crate::scripts::ready(e, &pr, false, &|| Ok(()))?;
-        ask_again(e, &mut pr)?;
+        run_scripts(e, &mut pr)?;
         // The bytes that have the digest of what was built, or read after the build: not read again.
         let program = program_to_run(e, &pr, &name)?;
         let s = (e.sandbox)()?;

@@ -165,7 +165,7 @@ with their name in `details.field`.
 ### Confinement
 
 Every command that runs Bazel, the compiler, a proof check or a program runs it in rack's sandbox, but for a [build script](#build-scripts)
-(on Linux bubblewrap with fresh namespaces, read-only inputs and bounded scratch, inside a cgroup v2 of its own;
+(on Linux bubblewrap with fresh namespaces, read-only inputs, bounded scratch and, for `trace`, one file of at most 1 GiB for the trace, inside a cgroup v2 of its own;
 on a Mac [the system's own](../explanation/trust-and-proofs.md#why-builds-are-confined)),
 with these limits: 32 GiB of memory, 1024 processes and threads, 12 cores,
 4 hours a build, 60 seconds a run, 16 GiB of output. A build on 12 cores needs about half of the 1024, on a machine of any size:
@@ -185,7 +185,7 @@ user session gives it. You have that session when you log in on the console, ove
 
 Without one, a command that confines fails with `UNSUPPORTED_HOST` (exit 3) and names what is
 missing. The commands that confine are `doctor` (its sandbox probe), `lock`, `update`, `check`, `build`, `test`,
-`verify`, `run`, `install` (not `--list`) and `can prepare`. `lsp` confines the AnTT that it starts, and its checks confine themselves.
+`verify`, `run`, `trace`, `install` (not `--list`) and `can prepare`. `lsp` confines the AnTT that it starts, and its checks confine themselves.
 
 ## Commands
 
@@ -213,6 +213,7 @@ missing. The commands that confine are `doctor` (its sandbox probe), `lock`, `up
 | `test [NAME] [--again]` | Builds the project from its lock, as it ships and with its tests, every proof checked or its kept result taken, then runs the tests, or only [those that NAME names](#tests-by-name), and says how many ran. Where [nothing has changed](#when-rack-builds) since they passed, it runs nothing and says when that was; `--again` runs them all the same. A project [without tests](#a-project-without-tests) is built, and rack says that it has none. It leaves out the proofs that `build` does. It keeps no result of a build in which tests run, and does keep what it proves of [large members](#large-members) before that. | `{target, tests, notRun, unchangedSince, passed, only, notProved, testsNotProved}`: `tests` names each that ran, `notRun` counts those that NAME left out, `unchangedSince` is when they passed if they did not run again, or null, `only` is NAME or null, and `notProved` and `testsNotProved` are as for `build`; for a project without tests, `target` is null and `tests` empty |
 | `verify [--proof-files DIR]` | Checks every proof again from scratch, those of every can too, taking no result that was kept, imported or published, compiles the standard library itself, writes the trust report, and prints its path. It keeps what it proved for later builds. Of a workspace with [large members](#large-members) it takes what it has itself just proved, and no other result. With `--proof-files` it also leaves [every step's proof files](#proof-files) in DIR. It names each [foreign function](#foreign-code) whose contract the proofs take on trust, and each [build script](#build-scripts) that ran. | `{toolchain, lockSha256, proofsChecked, testsNotProved, assumed: [{by, crate, function, symbol, declaration}], notWhole, buildScripts, trustReportPath, proofFilesPath}`; `testsNotProved` is as for `build`, and `proofFilesPath` is DIR, or null without the option. `assumed` has each foreign function on trust, `by` the member whose proofs rest on it; `notWhole` the programs that are not proved as a whole, for their foreign code; and `buildScripts` the crates whose scripts ran |
 | `run [-- ARGS...]` | Runs the program in the sandbox with ARGS. It starts the one that the last build made if nothing has changed since, and [builds it first](#when-rack-builds) otherwise. Its stdout and stderr are the program's; rack's exit status is the program's. | none |
+| `trace [--as-built] [--probes FILE] [--rows N] [--viewer FILE] [-- ARGS...]` | Runs the program in the sandbox with ARGS and probes added, and shows [where its time went](#a-trace). No proof covers what runs. What the program writes goes to stderr. | `{program, status, stopped, asBuilt, proved, notes, report, viewer}`: `stopped` is why the program was ended early, or null; `proved` is `false`; `report` is the text; `viewer` is FILE, or null |
 | `doc [--private] [--open] [--out DIR]` | Writes the [reference pages](#reference-pages) of the project and its locked cans to its folder in rack's cache, in place of those there, and prints the path of the first. `--private` shows the private items of the project's own crates too, and `--open` shows the pages in your browser. `--out` writes them to DIR and leaves those in the cache as they are. DIR is a new or empty folder, or one that `rack doc --out` wrote, whose pages are then replaced. rack knows them by `rack-pages.sha256` there, and touches nothing if the folder has any other file, or a page that was changed. | `{path, crates: [{name, version, own, tests, path}]}`: `path` is the first page, and of each crate its reference; `own` is false for a can, and `tests` true for one that only the tests use |
 | `path [WHAT] [--member NAME] [--bin NAME]` | Prints [where something is](#where-things-are): what was built, or `log`, `report`, `docs` or `toolchain`. | `{path, builtAt}`: `builtAt` is when it was built, such as `2026-12-27T14:02:11Z`, and null for all but what was built |
 | `lsp` | Serves an [editor](#the-language-server) on stdin and stdout until it says `exit` or closes its side. It takes no `--json`, and refuses a terminal. | none |
@@ -237,7 +238,7 @@ nothing re-locks on its own.
 
 ### A missing toolchain
 
-`init`, `lock`, `update`, `fetch`, `check`, `build`, `test`, `verify`, `run`, `install`, `can prepare` and `toolchain use` install the toolchain
+`init`, `lock`, `update`, `fetch`, `check`, `build`, `test`, `verify`, `run`, `trace`, `install`, `can prepare` and `toolchain use` install the toolchain
 they need when it is not installed, and then go on. rack says first which one it fetches, from where and how large the
 download is. It asks nothing, in scripts too. It takes exactly the toolchain that `rack.toml` and the lock name, never a newer one,
 and checks it as `toolchain install` does: one that the catalog revokes, yanks or does not list is refused before it is
@@ -380,18 +381,59 @@ and a program that does not fit it leaves no DIR.
 ### Which commands wait for each other
 
 One command at a time has a project, or a workspace with all its members. These take it, and wait for the one that has it:
-`add`, `remove`, `update`, `lock`, `deps`, `fetch`, `check`, `build`, `test`, `verify`, `run`, `doc`, `skills`, `toolchain use`,
+`add`, `remove`, `update`, `lock`, `deps`, `fetch`, `check`, `build`, `test`, `verify`, `run`, `trace`, `doc`, `skills`,
+`toolchain use`,
 `proofs export`, `can prepare` without `--recipe`, and `init` below a workspace. An editor's checks are `rack check`, and wait too.
 A command waits for up to 30 minutes, then fails with `LOCKED`. Commands in different projects do not wait for each other here.
 
 `rack run` has the project while it checks, builds and copies the program into the sandbox, and lets it go when the program
 starts. A running program holds nothing: every command here goes through beside it, another `rack run` too, and none of them changes
-or ends it. It is the program as it was when it started, whatever is built meanwhile.
+or ends it. It is the program as it was when it started, whatever is built meanwhile. `rack trace` has the project until its report is there.
 
 `toolchain remove`, `toolchain install` of a damaged toolchain and `self uninstall` do not wait: they are refused while a command uses the toolchain, and a program that
 `rack run` has started does not. `cache prune` keeps the archives that a command uses, and waits for nothing: a project that a command has is left, and
 named. `proofs remove` waits for the commands, in any
 project, that may take kept proof results.
+
+### A trace
+
+`rack trace` shows how long each phase and function took, what each thread did and waited for, and *the longest chain*: from
+the end of the run back, always along the thread that the others waited for. It needs a toolchain with the tracer,
+`bin/rattle-trace`, which is Linux's alone; with another it fails with `TOOLCHAIN_MISSING`.
+
+A finished program has few functions left, since most calls are inlined, and what was inlined cannot be timed. So rack
+builds the program once more for the trace: with every optimization, but with each function of your own crates kept apart, and
+with no proof checked. It is close to the finished program and not the same. A function with an `inline` attribute stays as
+you wrote it. Functions that a macro writes, or that stand inside another's body, are not kept apart, nor are those of cans, or
+of what a build script wrote.
+`--as-built` traces a copy of the program that `rack build` makes instead, which has the finished program's own code. The program that
+`rack path` names stays as it is in either case.
+
+| Part of the report | What it has |
+|---|---|
+| Phases | Wall time, split among the busy threads, for `main` and for the threads that it starts; the time that Linux ran them (`cpu`); system calls (`kernel`); and waits for a `Mutex` (`locks`) |
+| Threads | A timeline for each: a letter for a phase, `#` for a lock and `.` for a wait |
+| The longest chain | What to make faster for the whole run to end sooner |
+| Zones | For each function and system call, its time with (`total`) and without (`own`) those that it calls, its longest call and the number of calls |
+
+A timed call costs some 40 nanoseconds, so small functions that are called often look slower than they are.
+
+`--probes FILE` names what to time and count instead of your functions, a line for each: `KIND PATTERN [WORD] [as NAME]`. The
+pattern is a function's name with its crate and modules, and `*` stands for any text. `WORD` is one of the six registers for
+arguments, from 0, or `result`. A wrong one gives nonsense, or crashes the traced program.
+
+| Kind | What each call does |
+|---|---|
+| `zone`, `phase` | It is timed; a phase is a row of the first table too |
+| `count`, `sum` | It adds 1, or `WORD`, to a counter |
+| `label` | The `&str` at `WORD` labels the function's zone |
+| `allocate`, `free` | It takes or frees `WORD` bytes |
+
+`--viewer FILE` also writes the trace as Trace Event Format JSON, without what took under 10 microseconds, and replaces FILE.
+
+The program has 60 seconds, as with `rack run`, and is given none of your files. No file that it writes may pass 1 GiB, the trace among them, which is about 67 million
+timed calls. When it reaches either, or you press Ctrl-C, the report covers what ran until then and says why it ended. rack
+exits with 0 once there is a report, whatever the program's own status, which the report names.
 
 ### An agent's skills
 
@@ -541,7 +583,7 @@ one in the folder or above it. A project below a workspace that does not list it
 | Command | In a member's folder | At the top, when the top is no member |
 |---|---|---|
 | `check`, `build`, `test`, `verify`, `doc` | for that member | for every member |
-| `run`, `can list`, `can prepare`, `add`, `remove`, `update` | for that member | refused, but for `run --member NAME`, and `can prepare` with [`--all` or `--member`](registry.md#several-members-at-once) |
+| `run`, `trace`, `can list`, `can prepare`, `add`, `remove`, `update` | for that member | refused, but for `run` and `trace` with `--member NAME`, and `can prepare` with [`--all` or `--member`](registry.md#several-members-at-once) |
 | `lock`, `deps`, `fetch`, `toolchain use` | for the whole workspace | for the whole workspace |
 
 | Flag | Meaning |
@@ -777,7 +819,8 @@ Each command replaces its own files there, whether it succeeds or fails. `can pr
 | `test.log` | `test`, `can prepare` | all that the tests and their runner wrote; absent when the tests did not run, or there are none. In a workspace, `test.NAME.log` for each member NAME that `test` tested |
 | `verify.log` | `verify` | all that Bazel and the compiler wrote |
 | `check.log` | `check` | all that the compiler wrote; absent when the check passed |
-| `build-events.json`, `test-events.json`, `verify-events.json` | the same commands | Bazel's build events |
+| `trace.log` | `trace` | the same, for the build of the trace |
+| `build-events.json`, `test-events.json`, `verify-events.json`, `trace-events.json` | the same commands | Bazel's build events |
 
 The logs hold what was written as it was, so they name files by their paths inside rack's sandbox: there,
 `/scratch/workspace` is the project, or holds each member NAME of a workspace in `.rack/members/NAME` there, which Bazel calls
@@ -1047,7 +1090,7 @@ and `cargo::rustc-link-arg-bin=NAME=FLAG` to the program NAME alone.
 | Command | Programs |
 |---|---|
 | `check`, `build`, `test`, `verify`, `doc` | all of the package, or the one that `--bin NAME` names |
-| `run`, `path` | the one that `--bin NAME` names, which may be left out where there is only one |
+| `run`, `trace`, `path` | the one that `--bin NAME` names, which may be left out where there is only one |
 
 `rack.lock` and the generated Bazel files are the package's. Its `BUILD.bazel` has the rules of `src/main.rt` and the build script alone, and in the value `PROGRAMS` [the libraries](#rattles-libraries) of each other program,
 which rack lays out in a folder of its own as it builds. With `large = true` each has [a build of its own](#large-members), one after another, so that they never need their memory at once.

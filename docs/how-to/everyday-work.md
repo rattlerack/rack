@@ -138,6 +138,28 @@ rack build
 On a Mac, rack builds with a can whose proofs are not published for a Mac, and warns you of it in this way. A can whose author names Linux alone does not build on
 a Mac, and rack says so before it builds: use a version that names `aarch64-macos`, or ask its author for one.
 
+## Find what makes a program slow
+
+```sh
+rack trace -- ARGUMENTS
+```
+
+rack runs the program with a probe on each of your functions and shows where the time went. No proof covers what runs here;
+the program that `rack build` made stays as it is. Read the report from the top:
+
+1. **Phases** says how busy the threads were. Much time in `locks` means that they wait for each other.
+2. **The longest chain** names what the whole run waited for. Only work on it makes the program end sooner.
+3. **Zones** lists your functions, the one with the most time of its own first.
+
+To see each call on a time line, write the trace to a file and open that in `chrome://tracing` or a viewer like it:
+
+```sh
+rack trace --viewer trace.json -- ARGUMENTS
+```
+
+A program that runs long is ended after 60 seconds, or by you with Ctrl-C, and the report covers what ran until then. The
+[reference](../reference/cli.md#a-trace) says what each part of the report means and how to choose what is timed.
+
 ## Take proof results to another machine
 
 With a toolchain newer than 0.3.58, a build keeps what it proved, and your other projects on this machine take it by themselves. With 0.3.58

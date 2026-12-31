@@ -82,6 +82,11 @@ impl Fixture {
         Fixture::made(issued, flags, &[])
     }
 
+    /// The fixture whose toolchain 0.1.0 has a tracer; 0.9.0, as those before there was one, has none.
+    pub fn that_traces() -> Fixture {
+        Fixture::with_files(&[(crate::TRACER.into(), Entry::exe("#!/bin/sh\nexit 1\n"))])
+    }
+
     fn made(issued: Time, flags: &[&str], files: &[(String, Entry)]) -> Fixture {
         let origin = Origin::new();
         let home = Home::new("workflow");
@@ -1187,6 +1192,7 @@ fn test_stage_copies_the_managed_files_and_the_registry() {
         scripts: Default::default(),
             code: Default::default(),
             cans: Default::default(),
+        traced: None,
         whose: Default::default(),
     };
     let staged = st.stage("").unwrap();

@@ -206,6 +206,7 @@ pub(crate) fn staged(top: &Path, targets: &[&str]) -> Staged {
         scripts: Default::default(),
             code: Default::default(),
             cans: Default::default(),
+            traced: None,
             whose: Default::default(),
     }
 }
