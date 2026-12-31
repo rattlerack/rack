@@ -94,6 +94,31 @@ impl Drop for Users {
     }
 }
 
+/// Processes of the user's that have ended and that nobody has collected, until dropped.
+struct Ended(Vec<Child>);
+
+impl Ended {
+    fn new(count: usize) -> Ended {
+        let ended = Ended((0..count).map(|_| Command::new("/usr/bin/true").stdin(Stdio::null()).spawn().unwrap()).collect());
+        for child in &ended.0 {
+            // SAFETY: all zeroes is a value of this plain structure.
+            let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+            // SAFETY: info is a siginfo_t. WNOWAIT leaves the process to be collected.
+            let waited = unsafe { libc::waitid(libc::P_PID, child.id(), &mut info, libc::WEXITED | libc::WNOWAIT) };
+            assert_eq!(waited, 0, "{}", std::io::Error::last_os_error());
+        }
+        ended
+    }
+}
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        for child in &mut self.0 {
+            let _ = child.wait();
+        }
+    }
+}
+
 fn init_refuses_outside_the_sandbox() -> Outcome {
     let s = Scratch::new("outside");
     let marker = s.path().join("ran");
@@ -365,6 +390,8 @@ fn limits_hold() -> Outcome {
         ("output", |l| l.output_bytes = 64 << 10, "yes rack", |r, out, _| (!r.output_exceeded || out.len() > 64 << 10).then_some("endless output was not cut at its limit")),
     ];
     let s = sandbox()?;
+    // macOS counts these for the user too, and a limit is met no sooner for them.
+    let _ended = Ended::new(64);
     for (name, limits, script, check) in cases {
         let mut l = test_limits();
         limits(&mut l);

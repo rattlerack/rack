@@ -90,25 +90,35 @@ fn about<T>(pid: pid_t, flavor: c_int) -> std::result::Result<T, c_int> {
     if n == size { Ok(info) } else { Err(std::io::Error::last_os_error().raw_os_error().unwrap_or(0)) }
 }
 
-fn all_processes() -> Result<Vec<pid_t>> {
-    // SAFETY: without a buffer, the call returns how many processes there are.
-    let n = unsafe { libc::proc_listallpids(std::ptr::null_mut(), 0) };
-    let mut pids = vec![0 as pid_t; usize::try_from(n).unwrap_or(0) + 256];
+/// proc_listpids' selections, of <sys/proc_info.h>: every process, and those of a real user.
+const PROC_ALL_PIDS: u32 = 1;
+const PROC_RUID_ONLY: u32 = 5;
+
+/// The processes that macOS lists for a selection, with those that have ended and that nobody has collected.
+fn listed(selection: u32, of: u32) -> Result<Vec<pid_t>> {
+    // SAFETY: without a buffer, the call returns how many bytes the list of every process takes.
+    let bytes = unsafe { libc::proc_listpids(selection, of, std::ptr::null_mut(), 0) };
+    let mut pids = vec![0 as pid_t; usize::try_from(bytes).unwrap_or(0) / size_of::<pid_t>() + 256];
     // SAFETY: pids has the size given.
-    let n = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), (pids.len() * size_of::<pid_t>()) as c_int) };
-    if n <= 0 {
+    let bytes = unsafe { libc::proc_listpids(selection, of, pids.as_mut_ptr().cast(), (pids.len() * size_of::<pid_t>()) as c_int) };
+    if bytes <= 0 {
         return Err(Error::wrap(Code::UnsupportedHost, std::io::Error::last_os_error(), "macOS does not list its processes").with("check", "sandbox"));
     }
-    pids.truncate(n as usize);
+    pids.truncate(bytes as usize / size_of::<pid_t>());
+    Ok(pids)
+}
+
+fn all_processes() -> Result<Vec<pid_t>> {
+    let mut pids = listed(PROC_ALL_PIDS, 0)?;
     pids.retain(|p| *p > 1);
     Ok(pids)
 }
 
-/// How many processes this user has.
+/// How many processes macOS counts for this user against RLIMIT_NPROC: by the real user, and one that has
+/// ended until it is collected.
 pub(crate) fn users_processes() -> Result<usize> {
     // SAFETY: getuid has no preconditions and cannot fail.
-    let uid = unsafe { libc::getuid() };
-    Ok(all_processes()?.into_iter().filter(|p| about::<libc::proc_bsdinfo>(*p, libc::PROC_PIDTBSDINFO).is_ok_and(|i| i.pbi_uid == uid)).count())
+    Ok(listed(PROC_RUID_ONLY, unsafe { libc::getuid() })?.len())
 }
 
 fn signal(pid: pid_t, sig: c_int) {

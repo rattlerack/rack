@@ -135,7 +135,7 @@ fn a_file_that_is_not_racks_stays() {
     let f = fixture("programs-other");
     f.put("other", "1.0.0");
     let command = f.programs.command("framed");
-    let puts: [&dyn Fn(); 3] = [&|| fs::write(&command, "mine\n").unwrap(), &|| symlink("/bin/true", &command).unwrap(), &|| symlink("../programs/other/1.0.0/other", &command).unwrap()];
+    let puts: [&dyn Fn(); 3] = [&|| fs::write(&command, "mine\n").unwrap(), &|| symlink("/bin/sh", &command).unwrap(), &|| symlink("../programs/other/1.0.0/other", &command).unwrap()];
     for put in puts {
         put();
         let was = (fs::read(&command).unwrap(), fs::read_link(&command).ok());

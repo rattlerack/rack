@@ -25,7 +25,7 @@ fn system(name: &str) -> System {
         rack_project::make_shared_dir(&root.join(dir)).unwrap();
     }
     let parser = root.join("usr/sbin/apparmor_parser");
-    fs::write(&parser, format!("#!/bin/sh\necho \"$1 ${{2##*/}}\" >> {}\nif read -r a < \"$2\" && ! /bin/grep -q no-such \"$2\"; then exit 0; fi\necho 'a line it does not know' >&2\nexit 1\n", home.path().join("told").display())).unwrap();
+    fs::write(&parser, format!("#!/bin/sh\necho \"$1 ${{2##*/}}\" >> {}\nif read -r a < \"$2\" && ! grep -q no-such \"$2\"; then exit 0; fi\necho 'a line it does not know' >&2\nexit 1\n", home.path().join("told").display())).unwrap();
     fs::set_permissions(&parser, fs::Permissions::from_mode(0o755)).unwrap();
     System { programs: Programs::system(&root), apparmor: AppArmor::new(&root), home }
 }
