@@ -96,7 +96,7 @@ pub fn a_build_script_writes_source_that_is_proved() -> Outcome {
 }
 
 /// Compiles sum.c by the computer's C compiler.
-const COMPILES: &str = r#"#![dialect(Rust)]
+pub const COMPILES: &str = r#"#![dialect(Rust)]
 use process::Command;
 use std::env;
 
@@ -114,7 +114,7 @@ fn main() {
     println!("cargo::rerun-if-changed=sum.c");
 }
 "#;
-const SUM: &str = "#include <stddef.h>\nunsigned sum(const unsigned char *all, size_t n) {\n    unsigned s = 0;\n    while (n--) s += all[n];\n    return s;\n}\n";
+pub const SUM: &str = "#include <stddef.h>\nunsigned sum(const unsigned char *all, size_t n) {\n    unsigned s = 0;\n    while (n--) s += all[n];\n    return s;\n}\n";
 const CALLS_C: &str = "//! Ends with a sum that C makes.\n\nmod ffi {\n    unsafe extern \"C\" {\n        #[total]\n        pub safe fn sum(all: &[u8]) -> u32;\n    }\n}\n\nfn main() -> u8 {\n    if ffi::sum(&[20, 20, 2]) == 42 { 42 } else { 1 }\n}\n\n#[test]\nfn sums() {\n    assert!(ffi::sum(&[1, 2]) == 3);\n}\n";
 /// A function that C can call, which it does as the program ends.
 const CALLED_BACK: &str = "\nmod called {\n    unsafe extern \"C\" {\n        pub safe fn atexit(last: extern \"C\" fn()) -> i32;\n    }\n    pub extern \"C\" fn last() {}\n}\n";

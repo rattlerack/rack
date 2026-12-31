@@ -50,7 +50,7 @@ fn main() {
             std::process::exit(rack_bazel::init(&args[2..]));
         }
     }
-    let tests: [Test; 36] = [
+    let tests: [Test; 37] = [
         ("embeds_the_fixture_root", consumer::embeds_the_fixture_root),
         ("consumer_over_https", consumer::consumer_over_https),
         ("a_toolchains_rules_and_libraries_are_those_rack_knows", rules::a_toolchains_rules_and_libraries_are_those_rack_knows),
@@ -84,6 +84,7 @@ fn main() {
         ("older_racks_build_as_before", older_racks::older_racks_build_as_before),
         ("t07_publication", publication::t07_publication),
         ("a_program_is_published_and_installed", programs::a_program_is_published_and_installed),
+        ("a_library_with_c_is_published_and_used", programs::a_library_with_c_is_published_and_used),
         ("seeds_and_the_example", seeds::seeds_and_the_example),
         ("published_cans_take_another_toolchain", seeds::published_cans_take_another_toolchain),
         ("measures", measures::measures),

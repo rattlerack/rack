@@ -13,6 +13,7 @@ use rack_publish::Built;
 use rack_registrytest::{Origin, Outcome};
 use serde_json::Value;
 
+use crate::build_scripts::{COMPILES, SUM};
 use crate::publication::{Registry, commit_project};
 use crate::several;
 
@@ -282,5 +283,44 @@ pub fn a_package_of_several_programs_is_published_and_installed() -> Outcome {
         assert_eq!((several::files(&programs), Command::new(programs.join("viewer/0.2.0/page-worker")).env_clear().status().unwrap().code()), (there("0.2.0"), Some(6)));
         user.rack(rack, 0, &["uninstall", "viewer"]);
         assert!(several::files(&programs).is_empty() && fs::symlink_metadata(command(&user, "viewer")).is_err());
+    })
+}
+
+/// A sum that C makes, which the build script compiles, and a test of it.
+const SUMS: &str = "\nmod ffi {\n    unsafe extern \"C\" {\n        #[total]\n        pub safe fn sum(all: &[u8]) -> u32;\n    }\n}\n\n/// The sum of these bytes.\n#[total]\npub fn sum(all: &[u8]) -> u32 {\n    ffi::sum(all)\n}\n\n#[test]\nfn sums() {\n    assert!(sum(&[1, 2]) == 3);\n}\n";
+
+/// A library that brings C and the build script that compiles it goes the whole way: its author prepares it, the maintainer reviews, builds, tests,
+/// publishes and signs it, and somebody who has neither its source nor a build of it uses it in a program, which calls the C.
+pub fn a_library_with_c_is_published_and_used() -> Outcome {
+    with_maker("e2e-published-c", |rack, id, maker| {
+        let work = maker.a.work();
+        maker.a.cli(rack, &work, 0, &["init", "sums", "--kind", "lib"]);
+        let sums = work.join("sums");
+        rack_registrytest::fill_in(&sums);
+        for (file, text) in [("build.rt", COMPILES), ("sum.c", SUM)] {
+            fs::write(sums.join(file), text).unwrap();
+        }
+        let source = fs::read_to_string(sums.join("src/lib.rt")).unwrap();
+        fs::write(sums.join("src/lib.rt"), source + SUMS).unwrap();
+        // Nobody proves what C does, so a function that calls it may do anything, and rack init's library lets its functions do nothing.
+        edit(&sums.join("specs/Allows.antt"), "(\"\", no_more)", "(\"\", unrestricted)");
+        maker.a.cli(rack, &sums, 0, &["lock"]);
+        commit_project(&sums);
+        let (_, b) = maker.publish(&sums, "0.1.0", "");
+        assert!(b.parsed.tests.len() == 1 && b.parsed.graph.is_empty(), "{:?}", b.parsed);
+
+        let user = maker.site.place("user");
+        user.rack(rack, 0, &["toolchain", "install", id]);
+        user.rack(rack, 0, &["toolchain", "default", id]);
+        user.cli(rack, &user.work(), 0, &["init", "app", "--kind", "bin"]);
+        let app = user.work().join("app");
+        fs::write(app.join("src/main.rt"), "//! Ends with a sum that the C of a can makes.\n\nfn main() -> u8 {\n    if sums::sum(&[20, 20, 2]) == 42 { 42 } else { 1 }\n}\n").unwrap();
+        user.cli(rack, &app, 0, &["add", "sums@0.1.0"]);
+        user.cli(rack, &app, 0, &["lock"]);
+        let built = user.cli(rack, &app, 0, &["build"]);
+        assert!(built["verdict"] == true && built["proofsChecked"] == true && built["proofResults"]["published"].as_u64() > Some(0), "{built}");
+        assert_eq!(user.raw(rack, &app, &["run"]).code, 42);
+        let verified = user.cli(rack, &app, 0, &["verify"]);
+        assert!(verified["buildScripts"] == serde_json::json!(["sums"]) && verified["assumed"][0]["function"] == "sums::ffi::sum", "{verified}");
     })
 }
