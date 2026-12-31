@@ -302,6 +302,12 @@ error: can snakebyte@1.0.0 has a BUILD.bazel that is not what rack generates fro
 The can is as it was published: [update rack](../how-to/install-rack.md#update-and-remove), and it is taken. The project needs a toolchain that can run a build script too, one that the can was checked with.
 Where it selects another, each rack says so before it fetches anything.
 
+### A can with large proof results
+
+The registry publishes what it proved of a can, and a build takes that in place of proving it again. Where these proof results take more than 256 MiB, whoever
+uses the crate or installs the program needs rack 0.458 or newer, also where another can of the project needs it. The catalog does not say so, and an older
+rack picks the can as any other; it refuses it with `INTEGRITY` (exit 4), and uses every other can as before. [Update rack](../how-to/install-rack.md#update-and-remove), and the can is taken.
+
 ### A can that an older rack does not list
 
 Some cans are of a kind that a rack from before it does not know. They stand in a list beside the catalog, and so does each can that needs such a can. They are:
