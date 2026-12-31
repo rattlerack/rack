@@ -1,6 +1,6 @@
 {
   "name": "rattlerack",
-  "displayName": "Rattle Language Server",
+  "displayName": "Rattle Language Server by RattleRack",
   "description": "Independent extension for Rattle, not by its authors: errors and unproved goals on their lines, a panel of the goals at the cursor, and colors for Rattle, AnTT and rack.toml",
   "publisher": "BahramJoharshamshiri",
   "version": "0.0.0",
@@ -48,7 +48,7 @@
   },
   "contributes": {
     "configuration": {
-      "title": "Rattle Language Server",
+      "title": "Rattle Language Server by RattleRack",
       "properties": {
         "rack.path": {
           "type": "string",
@@ -62,7 +62,7 @@
       "secondarySidebar": [
         {
           "id": "rack",
-          "title": "Rattle Language Server",
+          "title": "RattleRack",
           "icon": "resources/goals.svg"
         }
       ]
