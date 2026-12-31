@@ -1108,8 +1108,21 @@ A `build.rt` beside `rack.toml` is the crate's build script. rack compiles it an
 can run one: `rack lock` refuses another by its name. **An older rack does not know of the file:** yours does if `rack add --help` names `--build`. An older one's `rack lock` writes a `BUILD.bazel` without the
 script, and the build then fails where the crate needs what the script makes. Run `rack lock` with a newer one to put that right.
 
-**It is not confined.** It runs with your rights, your variables and the network, and may start any program of the computer. Only its compiling and the
+**It is not confined as you build.** It runs with your rights, your variables and the network, and may start any program of the computer. Only its compiling and the
 rest of the build are in [the sandbox](../explanation/trust-and-proofs.md#why-builds-are-confined). It is not proved.
+
+**In `rack can prepare` and at the registry it is confined.** There each script, the crate's own and those of the cans below it, runs in the sandbox:
+
+| It has | It has not |
+|---|---|
+| the files of its can, in a copy that it may change | any other file of yours |
+| the system's programs, libraries and headers, those in `/usr` or, on a Mac, Apple's Command Line Tools | what lies elsewhere, such as in `/opt` or your home folder |
+| the variables below, and `PATH`, `HOME` and `TMPDIR` of the sandbox's own | your variables, `CC` among them |
+| what the scripts of the crates that it uses left, to read | the network |
+| what was [downloaded for it](#downloads-of-a-confined-script) | |
+
+rack takes what it wrote to `OUT_DIR` and `RACK_INSTALL_DIR`: files and links among them, at most 16384 and 1 GiB together, with no two names that differ in case alone. It has 2 hours. A library is
+looked for in its can's folder, `OUT_DIR` and the system's folders, and a `cargo::rustc-link-search` of any other is refused. What such a run left is kept for no other command.
 
 **When it runs.** `check`, `test`, `build`, `run`, `verify` and `install --path` run it, and so does [an editor](../how-to/use-an-editor.md) that checks
 the project. `add`, `lock` and `fetch` do not. It runs again when its text, a crate that it uses or the toolchain has changed, or something that it named:
@@ -1157,6 +1170,12 @@ serve as for any can.
 **Libraries.** A static library that the script made lies in `OUT_DIR`. One that it found elsewhere on the computer is copied in, since the build does not see
 your files. C++'s library is linked only if a line asks for it: `cargo::rustc-link-lib=stdc++`. A script that links something needs [an `extern "C"` block](#foreign-code)
 in its crate.
+
+#### Downloads of a confined script
+
+The can `fetch` finds a file that was downloaded before in the folder that `FETCH_DIR` names. `rack can prepare --downloads DIR` gives a script the files of DIR, each as
+`DIR/SHA256/NAME`, with the last part of its address for NAME: the layout in which `fetch` keeps them, in `~/.cache/rattle-fetch` after a build. `FETCH_OFFLINE` is `1`, so `fetch` names the address of a file that
+is not there.
 
 #### One crate for each C library
 

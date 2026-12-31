@@ -87,6 +87,7 @@ const ALL: Flag = switch("all", "every member of the workspace, each after those
 const RECIPE: Flag = flag("recipe", "FILE", false, "the rack.toml that packages a crate whose author does not: a recipe of the index");
 const LEAVE_OUT: Flag = flag("leave-out", "NAME[,NAME]", false, "what the can goes without: licence files that no licence's text is in, by their paths in the repository, and with --recipe attributes of the author's BUILD.bazel");
 const SHARED: Flag = flag("shared", "DIR", false, "take the toolchain's own libraries compiled from DIR, where the first check puts them");
+const DOWNLOADS: Flag = flag("downloads", "DIR", false, "what the build scripts may take of the network, downloaded before: each file as DIR/SHA256/NAME");
 const REPO: Flag = flag("repo", "DIR", true, "the registry's folder");
 const NAME: Flag = flag("name", "NAME", true, "the can");
 const VERSION: Flag = flag("version", "V", true, "its version");
@@ -494,7 +495,7 @@ a clone of its author's repository, as the commit has it.",
     Command {
         name: "can prepare",
         confines: true,
-        flags: &[flag("out", "DIR", true, "a folder outside the project, new or empty"), ALL, flag("member", "NAMES", false, "these members of the workspace and those that they use, with commas between them"), RECIPE, LEAVE_OUT],
+        flags: &[flag("out", "DIR", true, "a folder outside the project, new or empty"), ALL, flag("member", "NAMES", false, "these members of the workspace and those that they use, with commas between them"), RECIPE, LEAVE_OUT, DOWNLOADS],
         steps: &["inputs", "files", "resolve", "libraries", "build", "tests", "pack"],
         what: "check, build and test this crate and write its archive and its table for the index",
         more: "Needs a fresh lock and, in a git repository, every file of the can as the commit has it,
@@ -523,6 +524,11 @@ can's rack.toml, and rack makes both Bazel files; the author's own are left out.
 and the licence files are taken from the repository's root when the folder has none. A
 build script for it lies beside the recipe, VERSION.build.rt by VERSION.toml. It needs no
 lock, and writes nothing in the clone: the logs are in DIR/reports.
+
+A build script, the crate's own or that of a can below it, runs in rack's sandbox here, as
+it does at the registry: with the can's files and the system's programs and libraries,
+and without a network, your other files and your variables. rack build and the other
+commands give it all of these. What it downloads by the can fetch it finds in --downloads.
 
 What the author says in a BUILD.bazel of their own is compared with the recipe before
 anything is built. What only concerns Bazel or speed is told as a note. What changes how
@@ -712,12 +718,13 @@ library's of the same repository otherwise.",
     Command {
         name: "registry build",
         confines: true,
-        flags: &[REPO, INDEX, NAME, VERSION, SOURCE, flag("toolchain", "ID", true, "the installed toolchain to check it with"), flag("out", "DIR", true, "where the build output goes"), SHARED, flag("results", "DIR", false, "leave every proof result in DIR, a new folder, for rack registry test")],
+        flags: &[REPO, INDEX, NAME, VERSION, SOURCE, flag("toolchain", "ID", true, "the installed toolchain to check it with"), flag("out", "DIR", true, "where the build output goes"), SHARED, DOWNLOADS, flag("results", "DIR", false, "leave every proof result in DIR, a new folder, for rack registry test")],
         steps: &["build"],
         what: "review a version again and build it with every proof checked",
         more: "Writes its archive, proof report, proof results where the toolchain's rules can record
-them, release record and build evidence to DIR. None of the can's code runs. A can with
-tests is published only once `rack registry test` has run them.
+them, release record and build evidence to DIR. None of the can's code runs but its build
+script and those of the cans below it, in rack's sandbox. A can with tests is published
+only once `rack registry test` has run them.
 
 It checks every proof, those of the cans below too, and takes no result that it did not
 prove itself. A can below whose rack.toml says that it is large has a build of its own
@@ -728,7 +735,7 @@ first.",
     Command {
         name: "registry test",
         confines: true,
-        flags: &[REPO, INDEX, SOURCE, flag("build", "DIR", true, "the output of rack registry build"), SHARED, flag("results", "DIR", false, "the proof results that rack registry build left, taken in place of proving them again")],
+        flags: &[REPO, INDEX, SOURCE, flag("build", "DIR", true, "the output of rack registry build"), SHARED, DOWNLOADS, flag("results", "DIR", false, "the proof results that rack registry build left, taken in place of proving them again")],
         steps: &["tests"],
         what: "run the tests of a version that was built",
         more: "Reviews the version again, runs its tests, and adds the run to the proof report in DIR and
@@ -773,7 +780,7 @@ byte for byte. The index's entry must be the one the build was made from.",
     Command {
         name: "registry prove",
         confines: true,
-        flags: &[REPO, NAME, VERSION, flag("toolchain", "ID", true, "the installed toolchain to check it with"), flag("out", "DIR", true, "where the build output goes"), SHARED],
+        flags: &[REPO, NAME, VERSION, flag("toolchain", "ID", true, "the installed toolchain to check it with"), flag("out", "DIR", true, "where the build output goes"), SHARED, DOWNLOADS],
         steps: &["build", "tests"],
         what: "check a published version on this platform, with every proof checked, and test it",
         more: "For a platform other than Linux, whose proofs registry build checks. It builds the

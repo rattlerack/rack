@@ -21,6 +21,7 @@ use crate::frozen::{BUILD_REPORTS, TEST_REPORTS, frozen_staged, prepare, take_ba
 use crate::pick::Pick;
 use crate::staged::{Staged, StagedRun, check_staged, graph_text, same_graph};
 use crate::rounds::{self, Round, SoFar};
+use crate::script::How;
 use crate::turns::{self, Records};
 
 /// What the step of the tests comes to for a crate without any.
@@ -182,7 +183,8 @@ pub fn registry_shared(e: &Env, inst: &Installed, dir: &Path) -> Result<PathBuf>
 }
 
 /// A can to check for the registry: its project, staged for the sandbox, with the archive of each
-/// dependency checked against its signed record (section 8.5 and S06), and a new folder for what a run exports.
+/// dependency checked against its signed record (section 8.5 and S06), and a new folder for what a run exports. The build scripts, its own and
+/// those of the cans below it, run in the sandbox.
 fn registry_staged(e: &Env, inst: &Installed, shared: Option<&Path>, req: &CheckRequest) -> Result<(Staged, PathBuf)> {
     if req.toolchain.id != inst.id {
         return Err(Error::new(Code::Internal, format!("the check is for toolchain {}, but toolchain {} is held", req.toolchain.id, inst.id)));
@@ -258,7 +260,7 @@ fn registry_staged(e: &Env, inst: &Installed, shared: Option<&Path>, req: &Check
     crate::scripts::check_toolchain_for_cans(&st.cans, inst)?;
     crate::links::check_owners(&st.workspace, &st.cans)?;
     if rack_project::project_has_script(&st.top)? || st.cans.values().any(|can| can.shown.script) {
-        st.scripts = crate::scripts::ready_for(e, &st, &inst.record.archive_sha256, true, &|| Ok(()), &|_, result| result)?;
+        st.scripts = crate::scripts::ready_for(e, &st, &inst.record.archive_sha256, true, How::Confined { files: None }, &|| Ok(()), &|_, result| result)?;
     }
     Ok((st, exports))
 }
@@ -669,7 +671,7 @@ fn check_apart(e: &Env, dir: &Path, mut tree: rack_publish::Tree, make: &dyn Fn(
             fs::write(&build, want).map_err(|err| Error::wrap(Code::Io, err, format!("cannot write {}", build.display())))
         })?;
         c.st.whose = crate::explain::Whose::Recipes;
-        let checked = check_candidate(e, &p, &c, inst, None, &mut |given| {
+        let checked = check_candidate(e, &p, &c, None, inst, None, &mut |given| {
             asked.borrow_mut().extend(given.clone());
             tree = make(&foreign, &asked.borrow())?;
             let build = tree.get(rack_project::BUILD_FILE).expect("a can has it");
@@ -709,13 +711,15 @@ pub(crate) fn relocated(mut err: Error, dir: &Path, to: &Path) -> Error {
 
 /// Builds a candidate with every proof checked and runs its tests, keeping the reports of both in the project. `other` is told what its crates are given
 /// where that is not what their BUILD.bazel has on record, and refuses it or writes it there.
-/// `earlier` is what the command proved before this.
-fn check_candidate(e: &Env, p: &Project, candidate: &Candidate, inst: &Installed, earlier: Option<&mut Proving>, other: &mut dyn FnMut(&BTreeMap<String, Given>) -> Result<()>) -> Result<()> {
+/// `earlier` is what the command proved before this. Build scripts run in the sandbox, as at the registry: `files` are the can's own, where the
+/// project's folder has others too.
+#[allow(clippy::too_many_arguments)]
+fn check_candidate(e: &Env, p: &Project, candidate: &Candidate, files: Option<&rack_publish::Tree>, inst: &Installed, earlier: Option<&mut Proving>, other: &mut dyn FnMut(&BTreeMap<String, Given>) -> Result<()>) -> Result<()> {
     let s = (e.sandbox)()?;
     let parent = temp_dir(&p.state(""), "export-").map_err(|err| Error::wrap(Code::Io, err, "cannot make an export folder"))?;
     let lock = &candidate.lock_bytes;
     let mut ready = candidate.st.clone();
-    ready.scripts = crate::scripts::ready_for(e, &ready, &inst.record.archive_sha256, true, &|| Ok(()), &|run, result| crate::frozen::SCRIPT_REPORTS.keep(p, run, result))?;
+    ready.scripts = crate::scripts::ready_for(e, &ready, &inst.record.archive_sha256, true, How::Confined { files }, &|| Ok(()), &|run, result| crate::frozen::SCRIPT_REPORTS.keep(p, run, result))?;
     // A project's own lock may be from before its last change, and what a script wrote is there only now.
     let given = crate::asking::asked_now(e, &*s, &ready, inst)?;
     if !given.is_empty() {
@@ -788,7 +792,7 @@ fn can_prepare_with(e: &Env, p: &Project, m: &Member, inst: &Installed, cat: &Ca
     }
     step.done(count_of(tree.files.len(), "file"));
     let c = candidate()?;
-    let checked = check_candidate(e, p, &c, inst, earlier, &mut |given| Err(crate::asking::another_on_record(given)));
+    let checked = check_candidate(e, p, &c, Some(&tree), inst, earlier, &mut |given| Err(crate::asking::another_on_record(given)));
     if let Some(held) = c.held {
         held.release();
     }

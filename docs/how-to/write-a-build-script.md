@@ -176,7 +176,14 @@ A crate with a build script can be [published](publish-a-can.md). Its can then h
 the script on their computer, so look there for what you need, and say by `cargo::error` what is missing. They do not see a
 `cargo::warning` of your can: put what they should know in its description or its README.
 
+The registry runs the script in rack's sandbox, and so does `rack can prepare`, which shows you beforehand what the registry will see:
+
+- **It has no network.** If yours downloads something, take the can `fetch`, which refuses a file with another SHA-256. Build once, and prepare with what that kept:
+  `rack can prepare --out DIR --downloads ~/.cache/rattle-fetch`. Write each address with its SHA-256 in your pull request: the registry gives the script those files and no others.
+- **It sees the files of the can and the system's own folders alone.** Your variables are not there: a script that reads `CC` needs a value for when there is none, such as `cc`.
+- **It leaves plain files** in `OUT_DIR` and `RACK_INSTALL_DIR`. [The reference](../reference/cli.md#build-scripts) has the bounds.
+
 ## Before you build another's project
 
-**A build script runs with your rights, outside rack's sandbox.** Read the `build.rt` of a project that you do not trust before you build it. VS Code runs
+**As you build, a build script runs with your rights, outside rack's sandbox.** Read the `build.rt` of a project that you do not trust before you build it. VS Code runs
 none until you trust the folder.

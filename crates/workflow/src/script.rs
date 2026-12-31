@@ -1,6 +1,6 @@
 //! A crate's build script, build.rt, run as Cargo runs build.rs (sections 8.2 and 8.3): outside the sandbox, in the crate's folder, with
-//! the rights of the user, their variables and the network. This is the run itself, what is kept of it, and whether it still
-//! holds; [`crate::scripts`] has the scripts of a command run in their order, and `rack_project::decide_script` decides when.
+//! the rights of the user, their variables and the network. What is checked for the registry has its scripts run in the sandbox instead ([`How`]).
+//! This is the run itself, what is kept of it, and whether it still holds; [`crate::scripts`] has the scripts of a command run in their order, and `rack_project::decide_script` decides when.
 //!
 //! What a script wrote and said is kept in the project's home, never in the project. A build in the sandbox reads a copy.
 
@@ -10,10 +10,11 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
+use rack_bazel::{Confine, GIVEN_PATH, INIT_SAID, Limits, SCRATCH_PATH, Sink, Spec, Tree, WORKSPACE_PATH, env_name, read_links};
 use rack_failure::{Code, Error, Result};
 use rack_project::{MANIFEST_FILE, RAN_OUT, RAN_SAID, SCRIPT_FILE, ScriptFacts, sha256};
 use rack_schema::{MACOS_ARM64, Manifest};
@@ -41,6 +42,42 @@ const FOUND: &str = "libraries";
 const SAID: &str = "said";
 const RECORD: &str = "record.json";
 const PROGRAM: &str = "program";
+const SOURCE: &str = "source";
+
+/// The folders of the scratch that a confined script is given, beside the workspace, which has its crate's files.
+const ITS_PROGRAM: &str = "script";
+const ITS_OUT: &str = "script-out";
+const ITS_INSTALLS: &str = "script-install";
+const ITS_DOWNLOADS: &str = "script-downloads";
+
+/// The variables by which a confined script finds what was downloaded for it, and that nothing more can be: those of the can `fetch`.
+const DOWNLOADS: &str = "FETCH_DIR";
+const OFFLINE: &str = "FETCH_OFFLINE";
+
+/// The most that a confined script may leave, in all its files together. How many they may be, the sandbox bounds.
+const MOST_LEFT: i64 = 1 << 30;
+
+/// The most that the variables of a confined script may take together: the sandbox is given them in one argument, which Linux bounds at 128 KiB.
+const MOST_TOLD: usize = 48 << 10;
+
+/// The longest that a confined script may run.
+const LONGEST: Duration = Duration::from_secs(2 * 60 * 60);
+
+/// What is said of every confined script that fails, since its author has seen it pass without the sandbox.
+const CONFINED: &str = "It ran in rack's sandbox, without a network and without your files, as it does at the registry";
+
+/// How the build scripts of a command run.
+#[derive(Clone, Copy)]
+pub(crate) enum How<'a> {
+    /// As under Cargo, with all that the user may do: for whoever builds, tests, runs or installs.
+    AsTheUser,
+    /// In rack's sandbox: for all that is checked for the registry, where a script is not to reach a login, another crate's files or what is
+    /// said of any crate.
+    Confined {
+        /// The files that the crate's own script gets, where they are not all that lie in its folder.
+        files: Option<&'a rack_publish::Tree>,
+    },
+}
 
 /// A script's folder in the project's home, with what its last run left.
 #[derive(Debug, Clone)]
@@ -69,6 +106,8 @@ struct Record {
     left: String,
     /// That of what it left to be installed, which no build reads.
     installs: String,
+    /// It ran in the sandbox. Outside it, it may do something else, so no other command takes what it left.
+    confined: bool,
 }
 
 /// Where a script runs, and with what.
@@ -92,6 +131,11 @@ pub(crate) struct Place<'a> {
 impl Place<'_> {
     /// What Cargo sets for a build script, but for OUT_DIR.
     fn variables(&self) -> BTreeMap<String, String> {
+        self.variables_in(&self.folder.to_string_lossy())
+    }
+
+    /// Those of a script that finds the crate in `folder`.
+    fn variables_in(&self, folder: &str) -> BTreeMap<String, String> {
         let m = self.manifest;
         let (arch, os, vendor, env, triple) = match self.target {
             MACOS_ARM64 => ("aarch64", "macos", "apple", "", "aarch64-apple-darwin"),
@@ -100,7 +144,6 @@ impl Place<'_> {
         let version = rack_schema::Version::of(&m.version);
         // Cargo has the numbers apart, and what makes a version a pre-release.
         let pre = rack_schema::version::bare(&m.version).split_once('-').map_or("", |(_, pre)| pre);
-        let folder = self.folder.to_string_lossy();
         let fixed = [
             ("CARGO_CFG_PANIC", "abort"),
             ("CARGO_CFG_TARGET_ARCH", arch),
@@ -111,7 +154,7 @@ impl Place<'_> {
             ("CARGO_CFG_TARGET_POINTER_WIDTH", "64"),
             ("CARGO_CFG_TARGET_VENDOR", vendor),
             ("CARGO_CFG_UNIX", ""),
-            ("CARGO_MANIFEST_DIR", &folder),
+            ("CARGO_MANIFEST_DIR", folder),
             ("CARGO_PKG_NAME", &m.name),
             ("CARGO_PKG_VERSION", &m.version),
             ("CARGO_PKG_VERSION_PRE", pre),
@@ -368,7 +411,7 @@ impl Script {
 
     /// Where the files of a can lie for its script: always the same path, since a script may print it.
     pub(crate) fn source(&self) -> PathBuf {
-        self.at("source")
+        self.at(SOURCE)
     }
 
     pub(crate) fn clear_source(&self) -> Result<()> {
@@ -455,7 +498,7 @@ impl Script {
 
     /// How its last run compares with one now, of a script that is made from `program`.
     pub(crate) fn facts(&self, place: &Place, program: &str) -> Result<ScriptFacts> {
-        let Some(r) = self.record() else {
+        let Some(r) = self.record().filter(|r| !r.confined) else {
             return Ok(ScriptFacts { recorded: false, rack: false, program: false, environment: false, named: false, files: false, variables: false, crate_files: false, intact: false });
         };
         let named = !r.files.is_empty() || !r.variables.is_empty();
@@ -476,25 +519,15 @@ impl Script {
     /// Runs the script `program` here, and keeps what it wrote and said. What was on record of it is gone before it starts, so
     /// that a run which fails or is ended leaves none.
     pub(crate) fn run(&self, cancel: &Cancel, place: &Place, made_from: &str, program: &Path, empties: bool) -> Result<()> {
-        rack_project::ensure_private_dir(&self.dir)?;
-        let gone = |path: PathBuf| rack_project::remove_tree(&path).map_err(io_err("cannot replace", &path));
-        gone(self.at(RECORD))?;
-        gone(self.at(FOUND))?;
-        // All that is in it is installed: a file of an earlier run is not to be.
-        gone(self.at(INSTALLS))?;
-        if empties {
-            gone(self.at(OUT))?;
-        }
-        for dir in [OUT, FOUND, INSTALLS] {
-            rack_project::ensure_private_dir(&self.at(dir))?;
-        }
+        self.clear(empties)?;
         // Its real path, since a script may print that.
         let out = fs::canonicalize(self.at(OUT)).map_err(io_err("cannot read", &self.at(OUT)))?;
         let (crate_files, started) = (crate_files(&place.folder)?, SystemTime::now());
         let said = self.start(cancel, place, program, &out)?;
         files_below(&self.name, "OUT_DIR", &out)?;
         self.installs()?;
-        let said = self.find_libraries(place, &in_plain_words(place.manifest, &place.programs, &said)?)?;
+        let elsewhere = |folder: &str| Ok(fs::canonicalize(place.path(folder)).ok().filter(|dir| !lies_in_the_system(dir, place.target)));
+        let said = self.find_libraries(&elsewhere, &in_plain_words(place.manifest, &place.programs, &said)?)?;
         rack_project::write_file_atomic(&self.at(SAID), said.as_bytes(), 0o600)?;
         // What changed while it ran may have changed after it was read. A file system marks changes by a clock that runs behind by up to
         // a tick, so what seems to have changed within one before the start may have changed after it.
@@ -515,9 +548,228 @@ impl Script {
             crate_files,
             left: self.left()?,
             installs: self.installs_digest()?,
+            confined: false,
         };
-        let data = serde_json::to_vec(&record).map_err(|e| Error::wrap(Code::Internal, e, "cannot write what a build script ran with"))?;
+        self.keep_record(&record)
+    }
+
+    fn keep_record(&self, record: &Record) -> Result<()> {
+        let data = serde_json::to_vec(record).map_err(|e| Error::wrap(Code::Internal, e, "cannot write what a build script ran with"))?;
         rack_project::write_file_atomic(&self.at(RECORD), &data, 0o600)
+    }
+
+    /// Takes away what the last run left, before another: what is in OUT_DIR only where that is to be emptied.
+    fn clear(&self, empties: bool) -> Result<()> {
+        rack_project::ensure_private_dir(&self.dir)?;
+        let gone = |path: PathBuf| rack_project::remove_tree(&path).map_err(io_err("cannot replace", &path));
+        gone(self.at(RECORD))?;
+        gone(self.at(FOUND))?;
+        // All that is in it is installed: a file of an earlier run is not to be.
+        gone(self.at(INSTALLS))?;
+        if empties {
+            gone(self.at(OUT))?;
+        }
+        for dir in [OUT, FOUND, INSTALLS] {
+            rack_project::ensure_private_dir(&self.at(dir))?;
+        }
+        Ok(())
+    }
+
+    /// Lays the crate's files where a confined script takes them from: those of `files`, or all of the crate in `folder`, but for what is hidden
+    /// and other crates.
+    pub(crate) fn lay_source(&self, folder: &Path, files: Option<&rack_publish::Tree>) -> Result<()> {
+        fn copy(from: &Path, to: &Path) -> Result<()> {
+            fs::create_dir_all(to).map_err(io_err("cannot make", to))?;
+            for e in fs::read_dir(from).map_err(io_err("cannot read", from))? {
+                let e = e.map_err(io_err("cannot read", from))?;
+                let (path, kind) = (e.path(), e.file_type().map_err(io_err("cannot read", &e.path()))?);
+                if e.file_name().as_bytes().starts_with(b".") || kind.is_dir() && path.join(MANIFEST_FILE).exists() {
+                    continue;
+                }
+                if kind.is_dir() {
+                    copy(&path, &to.join(e.file_name()))?;
+                } else if kind.is_file() {
+                    fs::copy(&path, to.join(e.file_name())).map_err(io_err("cannot copy", &path))?;
+                }
+            }
+            Ok(())
+        }
+        self.clear_source()?;
+        let Some(tree) = files else { return copy(folder, &self.source()) };
+        for f in &tree.files {
+            let to = self.source().join(&f.path);
+            let parent = to.parent().expect("a file lies in a folder");
+            fs::create_dir_all(parent).map_err(io_err("cannot make", parent))?;
+            fs::write(&to, &f.data).map_err(io_err("cannot write", &to))?;
+        }
+        Ok(())
+    }
+
+    /// Runs the script `program` in the sandbox `s`, among the files that lie in [`Script::source`], and keeps what it wrote and said as
+    /// [`Script::run`] does. It sees the system's programs and libraries, those files, what was downloaded for it, and what the scripts `below` left,
+    /// whose crates its own uses. It writes to the sandbox's scratch alone, of which its OUT_DIR and what is to be installed are taken: plain files, so
+    /// many and so large at the most.
+    pub(crate) fn run_confined(&self, e: &crate::Env, s: &dyn Confine, place: &Place, made_from: &str, program: &Path, below: &[&Script]) -> Result<()> {
+        self.clear(true)?;
+        let work = crate::archive::temp_dir(&self.dir, "confined-")?;
+        let ran = self.run_in(e, s, place, made_from, program, below, &work);
+        rack_project::remove_tree(&work).map_err(io_err("cannot remove", &work))?;
+        ran
+    }
+
+    /// [`Script::run_confined`], with a new folder for what is there only while it runs.
+    #[allow(clippy::too_many_arguments)]
+    fn run_in(&self, e: &crate::Env, s: &dyn Confine, place: &Place, made_from: &str, program: &Path, below: &[&Script], work: &Path) -> Result<()> {
+        let inside = |path: &str| format!("{}{path}", s.root());
+        let (its_crate, out) = (inside(WORKSPACE_PATH), inside(&format!("{SCRATCH_PATH}/{ITS_OUT}")));
+        let (empty, export) = (work.join("empty"), work.join("export"));
+        rack_project::ensure_private_dir(&empty)?;
+        let whole = |path: &Path| fs::canonicalize(path).map_err(io_err("cannot read", path));
+
+        let mut env = place.variables_in(&its_crate);
+        env.extend([
+            ("NUM_JOBS".to_string(), place.jobs.to_string()),
+            ("OUT_DIR".into(), out.clone()),
+            (INSTALL_DIR.into(), inside(&format!("{SCRATCH_PATH}/{ITS_INSTALLS}"))),
+            (DOWNLOADS.into(), inside(&format!("{SCRATCH_PATH}/{ITS_DOWNLOADS}"))),
+            (OFFLINE.into(), "1".into()),
+        ]);
+        if let Some(name) = env.keys().find(|name| !env_name(name)) {
+            return Err(self.refused_confined(format!("cannot be given the variable {name:?}, by which a script below tells it something: a name has at most 64 characters, of A to Z, 0 to 9 and _")));
+        }
+        if serde_json::to_string(&env).map_or(usize::MAX, |text| text.len()) > MOST_TOLD {
+            return Err(self.refused_confined(format!("is told more than {} KiB by the scripts below it", MOST_TOLD >> 10)));
+        }
+        let given = |name: &str| format!("{GIVEN_PATH}/{name}");
+        let mut folders = BTreeMap::from([
+            ("empty".to_string(), whole(&empty)?),
+            ("program".into(), whole(program.parent().expect("a program lies in a folder"))?),
+        ]);
+        let mut copies = BTreeMap::from([(ITS_PROGRAM, "program"), (ITS_OUT, "empty"), (ITS_INSTALLS, "empty"), (ITS_DOWNLOADS, "empty")]);
+        if let Some(dir) = e.downloads {
+            folders.insert("downloads".into(), whole(dir)?);
+            copies.insert(ITS_DOWNLOADS, "downloads");
+        }
+        // Where a path of the script's leads on this computer.
+        let mut hosts = vec![(its_crate, whole(&self.source())?)];
+        for other in below {
+            for (name, dir) in [(other.left_given(), other.at(OUT)), (other.source_given(), other.source())] {
+                hosts.push((inside(&given(&name)), whole(&dir)?));
+                folders.insert(name, whole(&dir)?);
+            }
+        }
+        let (printed, errors) = (Arc::new(Mutex::new(Vec::<u8>::new())), Arc::new(Mutex::new(Vec::<u8>::new())));
+        let limits = Limits { timeout: e.limits.timeout.min(LONGEST), ..e.limits };
+        let spec = Spec {
+            input: Some(whole(&self.source())?),
+            given: folders,
+            copies: copies.into_iter().map(|(to, from)| (to.to_string(), given(from))).collect(),
+            command: vec![inside(&format!("{SCRATCH_PATH}/{ITS_PROGRAM}/{PROGRAM}"))],
+            env,
+            trees: [ITS_OUT, ITS_INSTALLS].map(|path| Tree { path: path.into(), always: false }).into(),
+            export_dir: Some(export.clone()),
+            export_bytes: Some(MOST_LEFT),
+            stdout: Some(printed.clone() as Sink),
+            stderr: Some(errors.clone() as Sink),
+            limits,
+            watch_room: true,
+            ..Spec::default()
+        };
+        let ran = s.run(e.cancel, &spec);
+        let text = |sink: &Arc<Mutex<Vec<u8>>>| String::from_utf8_lossy(&sink.lock().expect("a sink never panics")).into_owned();
+        let (printed, errors) = (text(&printed), text(&errors));
+        let ran = match ran {
+            Err(why) if why.code == Code::Integrity => return Err(self.refused_confined(format!("left files that rack does not take: {why}"))),
+            ran => ran?,
+        };
+        let what = format!("the build script of {}", self.name);
+        if ran.cancelled {
+            return Err(Error::new(Code::Cancelled, format!("{what} was cancelled")));
+        }
+        // How long it runs and how much it prints is its own; what memory there is, is the computer's.
+        if ran.timed_out || ran.output_exceeded {
+            return Err(self.refused_confined(format!("was ended: {}", ran.ended().unwrap_or_default())));
+        }
+        if let Some(err) = ran.watchdog_ended(&what, &limits).or_else(|| ran.limit_reached(&what, &limits, place.jobs, &errors)) {
+            return Err(err);
+        }
+        if ran.init_failed {
+            let why = errors.lines().rev().find_map(|line| line.strip_prefix(INIT_SAID)).unwrap_or("its sandbox does not say why");
+            return Err(match why.strip_prefix("cannot export: ") {
+                Some(why) => self.refused_confined(format!("left files that rack does not take: {why}")),
+                None => Error::new(Code::Io, format!("{what} was not run: {why}")),
+            });
+        }
+        let end = if ran.exit_code > 128 { (None, Some(ran.exit_code - 128)) } else { (Some(ran.exit_code), None) };
+        let said = self.judged(end, &printed, &errors, &out).map_err(|err| Error { message: format!("{}. {CONFINED}", err.message.trim_end_matches('.')), ..err })?;
+        for (from, to, place) in [(ITS_OUT, OUT, "OUT_DIR"), (ITS_INSTALLS, INSTALLS, INSTALL_DIR)] {
+            // In the scratch a link is followed as rack takes the files. One to the crate's own files is told apart, and is none that it wrote.
+            if let Some(at) = read_links(&export, from)?.keys().next() {
+                return Err(self.refused_confined(format!("left a link in {place} that leads out of it: {at}. Copy the file instead")));
+            }
+            let (left, to) = (export.join("trees").join(from), self.at(to));
+            if left.exists() {
+                rack_project::remove_tree(&to).map_err(io_err("cannot replace", &to))?;
+                fs::rename(&left, &to).map_err(io_err("cannot keep", &to))?;
+            }
+        }
+        files_below(&self.name, "OUT_DIR", &whole(&self.at(OUT))?)?;
+        self.installs()?;
+        let said = self.find_libraries(&|folder| self.within(&hosts, place, folder), &in_plain_words(place.manifest, &place.programs, &said)?)?;
+        rack_project::write_file_atomic(&self.at(SAID), said.as_bytes(), 0o600)?;
+        // No later run is spared by this one, so what it named is not compared.
+        self.keep_record(&Record {
+            rack: RACK.into(),
+            program: made_from.into(),
+            environment: environment(place),
+            files: BTreeMap::new(),
+            variables: BTreeMap::new(),
+            crate_files: String::new(),
+            left: self.left()?,
+            installs: self.installs_digest()?,
+            confined: true,
+        })
+    }
+
+    /// The folder of this computer that a confined script means by one that it has libraries looked for in; none where a build finds it itself.
+    /// rack copies from there with the user's rights, so it takes only what the script itself could read: any other is refused.
+    fn within(&self, hosts: &[(String, PathBuf)], place: &Place, folder: &str) -> Result<Option<PathBuf>> {
+        let refuse = || self.refused_confined(format!("has libraries looked for in {folder}, which is no folder of its crate, of its OUT_DIR or of the system"));
+        // Relative to the crate's own folder, which is the first.
+        let named = Path::new(&hosts[0].0).join(folder);
+        let climbs = named.components().any(|c| c == std::path::Component::ParentDir);
+        for (its, host) in hosts {
+            let Ok(rest) = named.strip_prefix(its) else { continue };
+            return match fs::canonicalize(host.join(rest)) {
+                Ok(real) if real.starts_with(host) => Ok(Some(real)),
+                Err(_) if !climbs => Ok(None),
+                _ => Err(refuse()),
+            };
+        }
+        let real = fs::canonicalize(&named).ok();
+        let in_the_system = real.as_deref().map_or(!climbs && lies_in_the_system(&named, place.target), |real| lies_in_the_system(real, place.target));
+        if in_the_system { Ok(None) } else { Err(refuse()) }
+    }
+
+    /// Why a confined script is refused.
+    fn refused_confined(&self, why: impl std::fmt::Display) -> Error {
+        refused(&self.name, format!("{why}. {CONFINED}"))
+    }
+
+    /// The name of the folder by which a confined script above finds this one's OUT_DIR, and of that with its crate's files.
+    fn left_given(&self) -> String {
+        format!("left-{}", self.name)
+    }
+
+    fn source_given(&self) -> String {
+        format!("crate-{}", self.name)
+    }
+
+    /// What it said for the scripts above its crate, which run confined in a sandbox with this root as it did: each path as they find it.
+    pub(crate) fn words_confined(&self, root: &str) -> Result<Vec<(String, String)>> {
+        let given = |name: String| format!("{root}{GIVEN_PATH}/{name}");
+        let of_crate = format!("{root}{WORKSPACE_PATH}");
+        Ok(self.words_with(&given(self.left_given()))?.into_iter().map(|(key, value)| (key, value.replace(&of_crate, &given(self.source_given())))).collect())
     }
 
     /// Starts it and waits for its end. It returns what it said, with [`OUT_DIR`] for the path of `out`. Its output goes to files,
@@ -573,9 +825,13 @@ impl Script {
             return Err(cancelled());
         }
         let read = |at: &Path| fs::read(at).map_err(io_err("cannot read", at)).map(|data| String::from_utf8_lossy(&data).into_owned());
-        let (printed, errors) = (read(&printed)?, read(&errors)?);
-        let said = printed.replace(&*out.to_string_lossy(), OUT_DIR);
-        let how = match (status.code(), status.signal()) {
+        self.judged((status.code(), status.signal()), &read(&printed)?, &read(&errors)?, &out.to_string_lossy())
+    }
+
+    /// What a script said, with [`OUT_DIR`] for the path `out`, if it ended well: with this status, or by this signal.
+    fn judged(&self, end: (Option<i32>, Option<i32>), printed: &str, errors: &str, out: &str) -> Result<String> {
+        let said = printed.replace(out, OUT_DIR);
+        let how = match end {
             (Some(0), _) => values(&said, "error").next().map(|_| "says that it cannot go on".to_string()).or_else(|| unknown(&said).map(|line| format!("printed a line that rack does not know: {line}"))),
             (Some(code), _) => Some(format!("failed, with status {code}")),
             // How a program of Rattle's ends itself: Rattle's runner of tests has the same words for these.
@@ -591,8 +847,9 @@ impl Script {
     }
 
     /// Copies the libraries that it names and that lie elsewhere on the computer, where a build in the sandbox does not see them, and
-    /// has what it said lead to the copies. Those of the system are there too.
-    fn find_libraries(&self, place: &Place, said: &str) -> Result<String> {
+    /// has what it said lead to the copies. Those of the system are there too. `elsewhere` gives the folder to copy from by the one that it named, or
+    /// none where the build is to look for itself.
+    fn find_libraries(&self, elsewhere: &dyn Fn(&str) -> Result<Option<PathBuf>>, said: &str) -> Result<String> {
         let wanted = libraries(said);
         let mut lines = Vec::new();
         for (i, line) in said.lines().enumerate() {
@@ -601,8 +858,8 @@ impl Script {
                 continue;
             };
             let (kind, folder) = value.split_once('=').unwrap_or(("all", value));
-            let there = if folder.starts_with(OUT_DIR) || matches!(kind, "framework" | "crate" | "dependency") { None } else { fs::canonicalize(place.path(folder)).ok() };
-            let Some(there) = there.filter(|dir| !lies_in_the_system(dir, place.target)) else {
+            let there = if folder.starts_with(OUT_DIR) || matches!(kind, "framework" | "crate" | "dependency") { None } else { elsewhere(folder)? };
+            let Some(there) = there else {
                 lines.push(line.to_string());
                 continue;
             };
@@ -662,9 +919,12 @@ impl Script {
 
     /// What its last run said for the scripts above its crate.
     pub(crate) fn words(&self) -> Result<Vec<(String, String)>> {
-        let said = self.said()?;
-        let out = fs::canonicalize(self.at(OUT)).map_err(io_err("cannot read", &self.at(OUT)))?;
-        Ok(said.lines().filter_map(metadata).map(|(key, value)| (key.to_string(), value.replace(OUT_DIR, &out.to_string_lossy()))).collect())
+        self.words_with(&fs::canonicalize(self.at(OUT)).map_err(io_err("cannot read", &self.at(OUT)))?.to_string_lossy())
+    }
+
+    /// Those, with `out` for the path of its OUT_DIR.
+    fn words_with(&self, out: &str) -> Result<Vec<(String, String)>> {
+        Ok(self.said()?.lines().filter_map(metadata).map(|(key, value)| (key.to_string(), value.replace(OUT_DIR, out))).collect())
     }
 
     /// The static libraries that it has linked, by name, each with the digest of its file. One that is nowhere is left to the build, which says so.

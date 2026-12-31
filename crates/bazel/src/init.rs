@@ -479,11 +479,12 @@ fn append_file<W: Write>(at: &Inside, tw: &mut tar::Builder<W>, p: &str, resolve
     if !at.in_scratch(resolved) {
         return Err(io::Error::other(format!("{p} resolves to {}, outside {SCRATCH_PATH}", resolved.display())));
     }
-    let f = File::open(resolved)?;
-    let info = f.metadata()?;
-    if !info.is_file() {
+    // Looked at before it is opened: to open a pipe waits for whoever writes to it.
+    if !fs::metadata(resolved)?.is_file() {
         return Err(io::Error::other(format!("{p} is not a regular file")));
     }
+    let f = File::open(resolved)?;
+    let info = f.metadata()?;
     let mut h = tar::Header::new_gnu();
     h.set_entry_type(tar::EntryType::Regular);
     h.set_size(info.len());

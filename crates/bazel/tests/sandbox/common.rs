@@ -14,7 +14,8 @@ use rack_transport::Cancel;
 use crate::Scratch;
 use crate::platform::{nothing_left, sandbox};
 
-pub const TESTS: [Test; 10] = [
+pub const TESTS: [Test; 11] = [
+    ("an_export_is_held_to_its_bytes_and_to_files", an_export_is_held_to_its_bytes_and_to_files),
     ("a_full_scratch_is_told_by_its_room_alone", a_full_scratch_is_told_by_its_room_alone),
     ("watchdog_ends_timed_out_and_cancelled_runs", watchdog_ends_timed_out_and_cancelled_runs),
     ("an_interrupt_is_the_programs", an_interrupt_is_the_programs),
@@ -50,9 +51,7 @@ pub fn run(s: &Sandbox, mut spec: Spec) -> (RunResult, String, String) {
     if let [shell, _, script] = &mut spec.command[..]
         && shell == "bash" {
             // A script names the sandbox's paths as they are without its root.
-            for path in [SCRATCH_PATH, TOOLCHAIN_PATH, GIVEN_PATH] {
-                *script = script.replace(path, &format!("{}{path}", s.root()));
-            }
+            *script = script_under(s, script);
         }
     let out = Arc::new(Mutex::new(Vec::<u8>::new()));
     let err = Arc::new(Mutex::new(Vec::<u8>::new()));
@@ -358,6 +357,37 @@ fn export_of_a_folder() -> Outcome {
         assert!(!dir.path().join(name).exists(), "{name}: something was exported");
     }
     Ok(())
+}
+
+// More than the export may hold, its list of links among it, is refused as what cannot be taken, and a pipe is told and not waited for.
+fn an_export_is_held_to_its_bytes_and_to_files() -> Outcome {
+    let s = sandbox()?;
+    let dir = Scratch::new("bytes");
+    let spec = |script: &str, out: &str| Spec {
+        command: cmd(&format!("mkdir /scratch/t && {script}")),
+        trees: vec![Tree { path: "t".into(), always: false }],
+        export_dir: Some(dir.path().join(out)),
+        export_bytes: Some(1 << 20),
+        limits: test_limits(),
+        ..Spec::default()
+    };
+    let (res, _, stderr) = run(&s, spec("head -c 1048574 /dev/zero > /scratch/t/a", "fits"));
+    assert!(res.exit_code == 0 && dir.path().join("fits/trees/t/a").exists(), "{stderr}");
+    // A little more is seen as it is unpacked, and much more as it is read.
+    for (out, bytes) in [("over", 1048578u64), ("far", 200 << 20)] {
+        let script = format!("for n in 1 2; do head -c {} /dev/zero > /scratch/t/$n; done", bytes.div_ceil(2));
+        let e = s.run(&Cancel::new(), &Spec { command: cmd(&script_under(&s, &format!("mkdir /scratch/t && {script}"))), ..spec("true", out) }).unwrap_err();
+        assert!(e.code == rack_failure::Code::Integrity && !dir.path().join(out).exists(), "{out}: {e}");
+    }
+    let (res, _, stderr) = run(&s, spec("mkfifo /scratch/t/pipe", "pipe"));
+    assert!(res.exit_code == 125 && stderr.contains("t/pipe is not a regular file"), "exit {}, {stderr}", res.exit_code);
+    nothing_left(&s);
+    Ok(())
+}
+
+/// A script that names the sandbox's paths as they are without its root, as this sandbox has them.
+fn script_under(s: &Sandbox, script: &str) -> String {
+    [SCRATCH_PATH, TOOLCHAIN_PATH, GIVEN_PATH].iter().fold(script.to_string(), |script, path| script.replace(path, &format!("{}{path}", s.root())))
 }
 
 // The folders with a suffix are exported wherever they lie, by a command that fails too; no link is

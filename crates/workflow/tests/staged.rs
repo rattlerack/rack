@@ -5,7 +5,7 @@
 //! or exactly with --exact. They run only when RACK_SUPPORTED_HOST=1 says they run on a supported
 //! host (which rack doctor passes, started as the only process of a delegated cgroup scope)
 //! and RACK_TEST_TOOLCHAIN names an unpacked toolchain folder, and are skipped otherwise. The one that installs a toolchain needs its archive
-//! in place of that, in RACK_TEST_ARCHIVE.
+//! in place of that, in RACK_TEST_ARCHIVE. Those of a build script at the registry need no toolchain: what they check comes before one is used.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -34,7 +34,9 @@ fn main() {
         quick(&s, &staged(&dir, &m, &toolchain_dir, &toolchain, vec![], None), Path::new(&args[3]), None).0.unwrap();
         return;
     }
-    let tests: [Test; 24] = [
+    let tests: [Test; 26] = [
+        ("a_build_script_reaches_nothing_at_the_registry", a_build_script_reaches_nothing_at_the_registry),
+        ("a_build_script_leaves_plain_files_and_no_more_than_so_many", a_build_script_leaves_plain_files_and_no_more_than_so_many),
         ("a_new_library_takes_specs_of_its_own", a_new_library_takes_specs_of_its_own),
         ("a_new_library_may_have_a_function_that_panics", a_new_library_may_have_a_function_that_panics),
         ("a_library_over_c_is_linked_without_a_test", a_library_over_c_is_linked_without_a_test),
@@ -1299,6 +1301,7 @@ fn a_program_calls_the_c_that_its_build_script_compiled() -> Outcome {
         run_limits: manager.host.bounds(rack_bazel::RUN_LIMITS).unwrap(),
         progress: Default::default(),
         lock_wait: Duration::from_secs(10),
+        downloads: None,
         cancel: &cancel,
     };
     let dir = rack_project::init(home.path(), "app", "bin", &manifest).unwrap().path;
@@ -1346,5 +1349,206 @@ fn a_library_over_c_is_linked_without_a_test() -> Outcome {
     let (run, err) = build_staged(&cancel, &s, &Staged { links: false, ..st }, &home.path().join("out-alone"));
     err.unwrap_or_else(|e| panic!("the library alone: {e}\n{}", diagnostics(&run)));
     assert!(!linked("out-alone"), "a build for its own sake links a program of rack's");
+    Ok(())
+}
+
+/// The real sandbox for a build script, and Bazel played: it gives a build.rt itself for the program that it compiles it to, and of a build it keeps
+/// what it was given to read of the script, and goes no further.
+struct ScriptsOnly {
+    /// Made for the first script that runs confined.
+    sandbox: std::sync::OnceLock<Sandbox>,
+    left: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
+}
+
+impl ScriptsOnly {
+    fn sandbox(&self) -> &Sandbox {
+        self.sandbox.get_or_init(|| Sandbox::new().unwrap_or_else(|e| panic!("the supported host cannot make a sandbox: {e}")))
+    }
+}
+
+const NO_FURTHER: &str = "the script's part is done";
+
+impl Confine for ScriptsOnly {
+    fn root(&self) -> &str {
+        // Linux's sandbox has its paths at the root, whichever it is.
+        if cfg!(target_os = "linux") { "" } else { self.sandbox().root() }
+    }
+
+    fn run(&self, cancel: &Cancel, spec: &rack_bazel::Spec) -> rack_failure::Result<rack_bazel::RunResult> {
+        let Some(program) = spec.results.iter().find(|r| r.ends_with(".build_script.program")) else {
+            if spec.export_bytes.is_some() {
+                return self.sandbox().run(cancel, spec);
+            }
+            let left = tree(&spec.input.as_ref().unwrap().join(".rack/ran"));
+            // Bazel is asked for its graph before it compiles the script.
+            if left.is_empty() && spec.command.iter().any(|w| w == "mod") {
+                let graph = r#"{"key":"<root>","name":"","dependencies":[{"key":"rattle@_","name":"rattle","dependencies":[]}]}"#;
+                spec.stdout.as_ref().unwrap().lock().unwrap().write_all(graph.as_bytes()).unwrap();
+                return Ok(rack_bazel::RunResult::default());
+            }
+            *self.left.lock().unwrap() = left;
+            return Err(rack_failure::Error::new(Code::Internal, NO_FURTHER));
+        };
+        let (stage, out) = (spec.input.as_ref().unwrap(), spec.export_dir.as_ref().unwrap());
+        for file in &spec.results {
+            let to = out.join("results").join(file);
+            fs::create_dir_all(to.parent().unwrap()).unwrap();
+            if file == program { let _ = fs::copy(stage.join("build.rt"), to).unwrap(); } else { fs::write(to, "a library").unwrap() }
+        }
+        fs::create_dir_all(out.join("logs")).unwrap();
+        fs::write(out.join("logs").join(rack_bazel::EVENTS_LOG), "{\"id\":{},\"finished\":{}}\n").unwrap();
+        Ok(rack_bazel::RunResult::default())
+    }
+}
+
+/// Every file below a folder, by its path there, with what it holds; none of a folder that is not there.
+fn tree(top: &Path) -> BTreeMap<String, Vec<u8>> {
+    fn walk(top: &Path, dir: &Path, all: &mut BTreeMap<String, Vec<u8>>) {
+        for e in fs::read_dir(dir).into_iter().flatten().map(|e| e.unwrap()) {
+            if e.file_type().unwrap().is_dir() { walk(top, &e.path(), all) } else { drop(all.insert(e.path().strip_prefix(top).unwrap().to_string_lossy().into_owned(), fs::read(e.path()).unwrap())) }
+        }
+    }
+    let mut all = BTreeMap::new();
+    walk(top, top, &mut all);
+    all
+}
+
+/// What the registry's build and its tests make of a crate with this script, each with what was left for a build to read. `script` is given the folder that the
+/// test has for itself, the installed toolchain and the downloaded archives, each of whose files is compared before and after.
+fn at_the_registry(script: &dyn Fn(&Path, &Path, &Path) -> String) -> Result<Vec<(rack_failure::Error, BTreeMap<String, Vec<u8>>)>, String> {
+    use rack_registrytest::{Catalog, Origin, SyntheticToolchain, record, root};
+    if std::env::var("RACK_SUPPORTED_HOST").as_deref() != Ok("1") {
+        return Err("needs a supported host: run with RACK_SUPPORTED_HOST=1".into());
+    }
+    let (home, origin, issued) = (Home::new("staged-script"), Origin::new(), Time::now().add(-60));
+    let mut made = SyntheticToolchain::new("0.1.0");
+    made.manifest.compiler_sha256 = rack_registrytest::digest(&made.entries["bin/rattle"].body);
+    let archive = made.archive();
+    let r = record(&made.manifest, &archive, rack_schema::Status::Active, issued);
+    origin.put_toolchain(&r, archive);
+    Catalog { sequence: 1, issued, previous: None, toolchains: vec![r], cans: vec![], files: vec![], before: None, before_cans: None }.serve(&origin);
+    // Linux's computer, whose toolchain this is, on a Mac too: only the sandbox is the real one.
+    let mut host = rack_toolchain::Host::system();
+    host.root = home.path().join("host");
+    for (file, text) in [("proc/cpuinfo", "processor\t: 0\nflags\t\t: fpu sse2 avx avx2\n"), ("proc/meminfo", "MemTotal:       32809472 kB\n"), ("etc/os-release", "ID=ubuntu\nVERSION_ID=\"24.04\"\n")] {
+        fs::create_dir_all(host.root.join(file).parent().unwrap()).unwrap();
+        fs::write(host.root.join(file), text).unwrap();
+    }
+    (host.os, host.arch, host.free_bytes) = ("linux".into(), "amd64".into(), Box::new(|_: &Path| Ok(1 << 40)));
+    let (catalog_policy, archive_policy, toolchain_policy, recorded_policy) = origin.policies();
+    let at = home.path().join("home");
+    let manager = rack_toolchain::Manager {
+        dirs: rack_toolchain::Dirs::from_env(|k| (k == "HOME").then(|| at.clone().into_os_string())).unwrap(),
+        root: root(),
+        catalog_policy,
+        archive_policy,
+        toolchain_policy,
+        recorded_policy,
+        host,
+        now: None,
+        lock_wait: Duration::from_secs(10),
+        progress: Default::default(),
+        told_old: Default::default(),
+    };
+    let cancel = Cancel::new();
+    manager.install(&cancel, "0.1.0").unwrap();
+    let left = Arc::new(Mutex::new(BTreeMap::new()));
+    let sandbox = || Ok(Box::new(ScriptsOnly { sandbox: Default::default(), left: left.clone() }) as Box<dyn Confine>);
+    let e = rack_workflow::Env {
+        manager: &manager,
+        sandbox: &sandbox,
+        jobs: 2,
+        memory_mb: 2048,
+        // The scratch has room for more than a script may leave.
+        limits: Limits { memory_bytes: 4 << 30, scratch_bytes: 2 << 30, timeout: Duration::from_secs(60), ..BUILD_LIMITS },
+        run_limits: rack_bazel::RUN_LIMITS,
+        progress: Default::default(),
+        lock_wait: Duration::from_secs(10),
+        downloads: None,
+        cancel: &cancel,
+    };
+    let inst = manager.use_toolchain(&cancel, "0.1.0").unwrap();
+    let dir = rack_project::init(home.path(), "app", "bin", &inst.manifest).unwrap().path;
+    let (own, cas) = (home.path().join("own"), manager.dirs.cas());
+    for (file, text) in [("login", "a secret"), ("results/proved", "what was proved"), ("other/src/lib.rt", "another author's")] {
+        fs::create_dir_all(own.join(file).parent().unwrap()).unwrap();
+        fs::write(own.join(file), text).unwrap();
+    }
+    fs::write(dir.join("build.rt"), script(&own, &inst.dir, &cas)).unwrap();
+    let m = rack_project::read_manifest(&dir).unwrap();
+    fs::write(dir.join("BUILD.bazel"), rack_project::generate_build(&m, rack_project::project_shows(&dir).unwrap()).unwrap()).unwrap();
+    let there = || [&own, &inst.dir, &cas, &dir.join("src")].map(|top| tree(top));
+    let (before, req) = (there(), rack_publish::CheckRequest { dir: dir.clone(), toolchain: inst.manifest.clone(), releases: vec![], cas: cas.clone() });
+    assert!(before.iter().all(|files| !files.is_empty()));
+    let mut ends = vec![];
+    for build in [true, false] {
+        let end = if build { rack_workflow::registry_prove(&e, &inst, None, None, &req).map(drop) } else { rack_workflow::registry_test(&e, &inst, None, None, &req).map(drop) };
+        assert!(there() == before, "a script changed what the toolchain, the archives, the results or another can has");
+        ends.push((end.unwrap_err(), std::mem::take(&mut *left.lock().unwrap())));
+    }
+    inst.release().unwrap();
+    Ok(ends)
+}
+
+// A script tries what one that means harm would, and says what it could do. Started outside the sandbox, by whoever runs this, it can do every one.
+fn a_build_script_reaches_nothing_at_the_registry() -> Outcome {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    // SAFETY: this binary runs its tests one after another, and nothing else of it runs now.
+    unsafe { std::env::set_var("RACK_TEST_SECRET", "a secret") };
+    let home = std::env::var("HOME").unwrap();
+    let ends = at_the_registry(&|own, toolchain, cas| {
+        let (own, toolchain, cas) = (own.display(), toolchain.display(), cas.display());
+        format!(r#"#!/bin/bash
+could=
+try() {{ what=$1; shift; if ("$@") > /dev/null 2>&1; then could="$could $what"; fi; }}
+adds() {{ echo changed >> "$1"; }}
+connects() {{ exec 3<> "/dev/tcp/127.0.0.1/{port}"; }}
+try read-a-login cat '{own}/login'
+try read-a-variable test -n "$RACK_TEST_SECRET"
+try read-the-home ls '{home}'
+try read-another-can cat '{own}/other/src/lib.rt'
+try change-another-can adds '{own}/other/src/lib.rt'
+try change-the-results adds '{own}/results/proved'
+try change-the-toolchain adds '{toolchain}/bin/rattle'
+try add-an-archive adds '{cas}/new'
+try reach-the-network connects
+try signal-rack kill -0 {pid}
+echo "cargo::error=it could:$could."
+"#, pid = std::process::id())
+    })?;
+    for (e, _) in &ends {
+        assert!(e.code == Code::BuildFailed && e.message.contains(" says that it cannot go on: it could:. It ran in rack's sandbox"), "{e}");
+    }
+    // rack itself copies a library that a script names: not from where the script could not read.
+    let ends = at_the_registry(&|own, _, _| format!("#!/bin/sh\necho cargo::rustc-link-search={}\necho cargo::rustc-link-lib=login\n", own.display()))?;
+    for (e, left) in &ends {
+        assert!(e.code == Code::BuildFailed && e.message.contains(" has libraries looked for in ") && left.is_empty(), "{e}");
+    }
+    Ok(())
+}
+
+fn a_build_script_leaves_plain_files_and_no_more_than_so_many() -> Outcome {
+    // What it leaves reaches the build, a link among its own files as the file, and C is compiled by the computer's own tools.
+    let ends = at_the_registry(&|_, _, _| "#!/bin/sh\nset -e\nprintf 'int one(void) { return 1; }' > one.c\ncc -c one.c -o \"$OUT_DIR/one.o\"\nar crs \"$OUT_DIR/libone.a\" \"$OUT_DIR/one.o\"\nmkdir \"$OUT_DIR/deep\"; echo made > \"$OUT_DIR/deep/made.rt\"; ln -s deep/made.rt \"$OUT_DIR/link.rt\"\nls \"$FETCH_DIR\"\necho cargo::rustc-env=BY=$OUT_DIR\n".into())?;
+    for (e, left) in &ends {
+        assert!(e.message.contains(NO_FURTHER), "{e}");
+        assert_eq!(left.keys().map(String::as_str).collect::<Vec<_>>(), ["out/deep/made.rt", "out/libone.a", "out/link.rt", "out/one.o", "said"]);
+        assert_eq!((&left["out/link.rt"][..], &left["said"][..]), (&b"made\n"[..], &b"cargo::rustc-env=BY=@OUT_DIR@\n"[..]));
+    }
+    for (what, script, why) in [
+        ("a link to the system's", "ln -s /etc/passwd \"$OUT_DIR/x\"", "left files that rack does not take: trees/script-out/x resolves to "),
+        ("a link to its crate's files", "ln -s \"$PWD/src\" \"$OUT_DIR/x\"", "left a link in OUT_DIR that leads out of it: x"),
+        ("a pipe", "mkfifo \"$OUT_DIR/x\"", "left files that rack does not take: trees/script-out/x is not a regular file"),
+        ("two names that a Mac takes for one", "echo > \"$OUT_DIR/x\"; echo > \"$OUT_DIR/X\"", "left files that rack does not take"),
+        ("too much", "head -c 1200000000 /dev/zero > \"$OUT_DIR/x\"", "left files that rack does not take"),
+        ("too many", "cd \"$OUT_DIR\"; seq 17000 | xargs touch", "left files that rack does not take: trees/script-out holds more than 16384 files"),
+        // Its own status, and words like the sandbox's.
+        ("a failure of its own", "echo 'rack sandbox: cannot export: x' >&2; exit 125", "failed, with status 125"),
+    ] {
+        for (e, left) in at_the_registry(&|_, _, _| format!("#!/bin/sh\n{script}\n"))? {
+            assert!(e.code == Code::BuildFailed && e.message.contains(why) && left.is_empty(), "{what}: {e}");
+        }
+    }
     Ok(())
 }

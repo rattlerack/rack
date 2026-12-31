@@ -36,7 +36,7 @@ mod watch;
 pub use bazel::{Chosen, EVENTS_LOG, FailedAction, KEEPS_PROOF_FILES, KeptResults, LINUX_LOGIC, LibraryProofs, Listed, Outcome, PROOF_FILES_SUFFIX, PROOF_MNEMONICS, RECORD_SUFFIX, Shared, Workspace, build, build_tree, can_repo, mod_graph, step_name, test};
 #[cfg(target_os = "linux")]
 pub use cgroup::{CONTROLLERS, Cgroups, Op, delegated, enter_scope, memory_cap, prepare};
-pub use confine::INIT_COMMAND;
+pub use confine::{INIT_COMMAND, env_name};
 pub use init::{init, init_with};
 pub use inside::Facts;
 #[cfg(target_os = "macos")]
@@ -48,5 +48,5 @@ pub use sandbox::{Sandbox, find_bwrap};
 #[cfg(target_os = "linux")]
 pub use seccomp::user_namespace_filter;
 pub use spec::{
-    BUILD_LIMITS, CAS_PATH, Confine, GATHERED, GIVEN_PATH, Gather, HOME_PATH, INPUT_PATH, KEPT_PATH, Limits, MemoryBy, Over, PROBE_LIMITS, PROGRAMS_PATH, RUN_LIMITS, RunResult, SCRATCH, SCRATCH_PATH, SIZES, Sink, Spec, Started, TEMP_PATH, TOOLCHAIN_PATH, Tree, WORKSPACE_PATH, look_path, read_links, unfinished, without_root,
+    BUILD_LIMITS, CAS_PATH, Confine, GATHERED, GIVEN_PATH, Gather, HOME_PATH, INIT_SAID, INPUT_PATH, KEPT_PATH, Limits, MemoryBy, Over, PROBE_LIMITS, PROGRAMS_PATH, RUN_LIMITS, RunResult, SCRATCH, SCRATCH_PATH, SIZES, Sink, Spec, Started, TEMP_PATH, TOOLCHAIN_PATH, Tree, WORKSPACE_PATH, look_path, read_links, unfinished, without_root,
 };

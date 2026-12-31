@@ -495,7 +495,7 @@ fn build_here(program: &Held, cat: &Catalog, record: &CanRecord, m: &Manifest, p
     crate::scripts::check_toolchain_for_cans(&facts, inst)?;
     crate::links::check_owners(&st.workspace, &facts)?;
     st.cans = facts;
-    st.scripts = crate::scripts::ready_for(e, &st, &inst.record.archive_sha256, opts.verify, &|| Ok(()), &|run, result| crate::frozen::SCRIPT_REPORTS.keep(p, run, result))?;
+    st.scripts = crate::scripts::ready_for(e, &st, &inst.record.archive_sha256, opts.verify, crate::script::How::AsTheUser, &|| Ok(()), &|run, result| crate::frozen::SCRIPT_REPORTS.keep(p, run, result))?;
     let made = build_frozen(program, &mut st, p, inst, cat, cans.into_iter().chain([record]), opts);
     held.release();
     made

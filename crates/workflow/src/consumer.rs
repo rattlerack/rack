@@ -35,6 +35,8 @@ pub struct Env<'a> {
     pub progress: Progress,
     /// Bounds the wait for another operation on the project.
     pub lock_wait: Duration,
+    /// What was downloaded for the build scripts that run in the sandbox, which has no network: each file as SHA256/NAME, as the can `fetch` keeps it.
+    pub downloads: Option<&'a Path>,
     pub cancel: &'a Cancel,
 }
 

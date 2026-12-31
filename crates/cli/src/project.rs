@@ -47,6 +47,7 @@ pub(crate) fn workflow_env<'a>(ctx: &'a Context, m: &'a Manager) -> Result<Env<'
         run_limits: m.host.bounds(rack_bazel::RUN_LIMITS)?,
         progress: m.progress.clone(),
         lock_wait: m.lock_wait,
+        downloads: None,
         cancel: ctx.cancel,
     })
 }
@@ -936,7 +937,8 @@ pub(crate) fn can_prepare(s: &Session) -> Result<Answer> {
     let out = s.typed("out", "The folder for the can's archive and its table for the index", "outside the project, new or empty")?;
     let out = s.path("out", &out)?;
     let m = s.manager()?;
-    let (e, dir) = (workflow_env(s.ctx, m)?, s.ctx.cwd()?);
+    let downloads = s.line.one("downloads").map(|dir| s.path("downloads", dir)).transpose()?;
+    let (e, dir) = (Env { downloads: downloads.as_deref(), ..workflow_env(s.ctx, m)? }, s.ctx.cwd()?);
     if let Some(which) = which {
         return prepare_together(s, &e, &dir, &which, &out);
     }

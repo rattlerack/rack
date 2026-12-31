@@ -135,6 +135,9 @@ your rights and the network, as `build.rs` does under Cargo: what it is for, suc
 project that has one trusts its author as running their program does, and so does building one that uses a can with one: `rack verify` names each that ran. The proofs trust it too, for it could change the toolchain or the kept results that a
 verdict rests on. What it writes for the crate is compiled and proved in the sandbox as the crate's own source is.
 
+At the registry, and in `rack can prepare`, build scripts run in the sandbox too, [with no network and none of your files](../reference/cli.md#build-scripts). So no
+author's script can change what the registry says of another's can, or of its own. That says nothing of what the script does on your computer.
+
 On a Mac the system's own sandbox does this. A build reads the system's programs and libraries, Apple's Command Line Tools and what it is
 given; it writes a disk of a fixed size that is gone when it ends; and it reaches none of your files, no network, no keychain, clipboard or
 settings, and no program or process of yours. Three things are weaker than on Linux:

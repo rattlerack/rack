@@ -179,7 +179,7 @@ fn test_help_lists_commands() {
         ("--help", "can prepare "),
         ("--help", "--no-input"),
         ("registry --help", "registry add-toolchain"),
-        ("registry build --help", "rack registry build --repo DIR --index INDEX --name NAME --version V --source CLONE --toolchain ID --out DIR [--shared DIR] [--results DIR]"),
+        ("registry build --help", "rack registry build --repo DIR --index INDEX --name NAME --version V --source CLONE --toolchain ID --out DIR [--shared DIR] [--downloads DIR] [--results DIR]"),
         ("toolchain --help", "toolchain remove   remove"),
         ("doctor --help", "delegated"),
         ("lock --help", "--regenerate"),

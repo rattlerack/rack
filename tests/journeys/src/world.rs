@@ -222,6 +222,7 @@ impl World {
             run_limits: rack_bazel::RUN_LIMITS,
             progress: Progress::default(),
             lock_wait: Duration::from_secs(5),
+            downloads: None,
             cancel,
         };
         rack_workflow::lock(&e, &self.at(project), &LockOptions { regenerate: false, update: vec![] }).unwrap_or_else(|e| panic!("lock {project}: {e}"));

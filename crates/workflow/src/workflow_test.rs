@@ -153,6 +153,7 @@ impl Fixture {
             run_limits: rack_bazel::RUN_LIMITS,
             progress: self.manager.progress.clone(),
             lock_wait: Duration::from_secs(2),
+            downloads: None,
             cancel: &self.cancel,
         }
     }

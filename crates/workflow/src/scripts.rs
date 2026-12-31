@@ -1,8 +1,10 @@
 //! The build scripts of what a command builds, those of its members and of the cans below them: each compiled in the sandbox, run outside
-//! it after those that it rests on, and only where its last run does not hold any more ([`crate::script`]).
+//! it after those that it rests on, and only where its last run does not hold any more ([`crate::script`]). What is checked for the registry has
+//! them run in the sandbox too, each time ([`How`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use rack_bazel::Confine;
 use rack_failure::{Code, Error, Result};
 use rack_project::{SCRIPT_FILE, ScriptAction, ScriptWhy, Speaker, Workspace, decide_script, member_path, project_has_script, told};
 use rack_schema::{Manifest, in_variable};
@@ -11,7 +13,7 @@ use rack_toolchain::Installed;
 use crate::archive::Cans;
 use crate::consumer::Env;
 use crate::frozen::{Prepared, frozen_staged};
-use crate::script::{self, Place, Script};
+use crate::script::{self, How, Place, Script};
 use crate::staged::{Staged, StagedRun};
 use crate::without::reached_from;
 
@@ -106,9 +108,10 @@ fn is_member(st: &Staged, name: &str) -> bool {
     st.workspace.by_name(name).is_some()
 }
 
-fn place<'a>(e: &Env, st: &'a Staged, script: &Script) -> Result<Place<'a>> {
+/// Where a script runs. `confined` is the root of the sandbox that it runs in, if it runs in one.
+fn place<'a>(e: &Env, st: &'a Staged, script: &Script, confined: Option<&str>) -> Result<Place<'a>> {
     let (target, jobs) = (st.toolchain.target.as_str(), e.jobs);
-    let (told, rests_on) = told_to(st, &script.name)?;
+    let (told, rests_on) = told_to(st, &script.name, confined)?;
     let Some(m) = st.workspace.by_name(&script.name) else {
         return Ok(Place { manifest: &st.can(&script.name)?.manifest, programs: vec![], folder: script.source(), target, jobs, told, rests_on, unpacked: true });
     };
@@ -135,12 +138,12 @@ fn tell(st: &Staged, name: &str) -> Result<Vec<String>> {
 }
 
 /// What the script of a crate is told by those below, whose last runs hold: the variables, and what stands for all that they left.
-fn told_to(st: &Staged, name: &str) -> Result<(BTreeMap<String, String>, String)> {
+fn told_to(st: &Staged, name: &str, confined: Option<&str>) -> Result<(BTreeMap<String, String>, String)> {
     let (mut speakers, mut rests_on) = (vec![], String::new());
     let below = tell(st, name)?;
     for used in &below {
         if let Some(script) = st.scripts.get(used) {
-            speakers.push(Speaker { name: used.clone(), links: manifest_of(st, used)?.links.clone(), words: script.words()? });
+            speakers.push(Speaker { name: used.clone(), links: manifest_of(st, used)?.links.clone(), words: confined.map_or_else(|| script.words(), |root| script.words_confined(root))? });
             rests_on.push_str(&format!("{used} left {}\n", script.left()?));
         }
     }
@@ -149,13 +152,24 @@ fn told_to(st: &Staged, name: &str) -> Result<(BTreeMap<String, String>, String)
     Ok((told.collect(), rests_on))
 }
 
+/// The scripts below this one that a word which it is told may come from: those of the crates that tell it, and of those that tell theirs.
+fn speak_below<'a>(st: &'a Staged, name: &str) -> Result<Vec<&'a Script>> {
+    let (mut left, mut met) = (tell(st, name)?, BTreeSet::new());
+    while let Some(used) = left.pop() {
+        if met.insert(used.clone()) {
+            left.extend(tell(st, &used)?);
+        }
+    }
+    Ok(met.iter().filter_map(|used| st.scripts.get(used)).collect())
+}
+
 /// What the last runs left of all the scripts that the members picked need, if every one of them still holds. It runs none.
 pub(crate) fn there(e: &Env, pr: &Prepared) -> Result<Option<Ran>> {
     let mut st = Staged { targets: pr.picked.clone(), ..frozen_staged(e, pr) };
     for name in with_scripts(&st)? {
         let script = script::of(&st.state, &name);
         let made_from = st.script_made_from(&name, &pr.inst().record.archive_sha256)?;
-        if decide_script(false, &script.facts(&place(e, &st, &script)?, &made_from)?) != ScriptAction::Take {
+        if decide_script(false, &script.facts(&place(e, &st, &script, None)?, &made_from)?) != ScriptAction::Take {
             return Ok(None);
         }
         st.scripts.insert(name, script);
@@ -166,22 +180,28 @@ pub(crate) fn there(e: &Env, pr: &Prepared) -> Result<Option<Ran>> {
 /// Has what the scripts of the members picked make ready for a build ([`ready_for`]).
 pub(crate) fn ready(e: &Env, pr: &Prepared, anew: bool, check_toolchain: &dyn Fn() -> Result<()>) -> Result<Ran> {
     let st = Staged { targets: pr.picked.clone(), ..frozen_staged(e, pr) };
-    ready_for(e, &st, &pr.inst().record.archive_sha256, anew, check_toolchain, &|run, result| crate::frozen::SCRIPT_REPORTS.keep(&pr.p, run, result))
+    ready_for(e, &st, &pr.inst().record.archive_sha256, anew, How::AsTheUser, check_toolchain, &|run, result| crate::frozen::SCRIPT_REPORTS.keep(&pr.p, run, result))
 }
 
 /// Keeps the reports of a run of Bazel, and returns its result.
 type Keep<'a> = &'a dyn Fn(Option<&StagedRun>, Result<()>) -> Result<()>;
 
-/// Has what the scripts make ready that a build for the members of `st` needs: it runs each that has to run, or, with `anew`, all of them.
+/// Has what the scripts make ready that a build for the members of `st` needs: it runs each that has to run, or, with `anew`, all of them, as `how`
+/// says. A script that is to be confined always runs: what one left that ran with the user's rights is not taken for it.
 /// Those of a crate below come first, since a script may use that crate. `toolchain` is the digest of the toolchain's archive, and
 /// `check_toolchain` is called before Bazel reads the toolchain, which it does only to compile one.
-pub(crate) fn ready_for(e: &Env, st: &Staged, toolchain: &str, anew: bool, check_toolchain: &dyn Fn() -> Result<()>, keep: Keep) -> Result<Ran> {
+pub(crate) fn ready_for(e: &Env, st: &Staged, toolchain: &str, anew: bool, how: How, check_toolchain: &dyn Fn() -> Result<()>, keep: Keep) -> Result<Ran> {
     let mut st = Staged { scripts: Ran::new(), ..st.clone() };
     let mut left = with_scripts(&st)?;
     if left.is_empty() {
         return Ok(Ran::new());
     }
     let step = e.progress.begin("build script");
+    let (confined, files): (Option<Box<dyn Confine>>, _) = match how {
+        How::AsTheUser => (None, None),
+        How::Confined { files } => (Some((e.sandbox)()?), files),
+    };
+    let anew = anew || confined.is_some();
     let mut runs = 0;
     while !left.is_empty() {
         // Those whose own crates below have what their scripts make, and which nothing more is to be told: at least the first, as they are in order.
@@ -196,7 +216,7 @@ pub(crate) fn ready_for(e: &Env, st: &Staged, toolchain: &str, anew: bool, check
         for name in now {
             let script = script::of(&st.state, &name);
             let made_from = st.script_made_from(&name, toolchain)?;
-            match decide_script(anew, &script.facts(&place(e, &st, &script)?, &made_from)?) {
+            match decide_script(anew, &script.facts(&place(e, &st, &script, None)?, &made_from)?) {
                 ScriptAction::Take => {}
                 ScriptAction::Run(why) => to_run.push((script.clone(), made_from, why)),
             }
@@ -217,7 +237,17 @@ pub(crate) fn ready_for(e: &Env, st: &Staged, toolchain: &str, anew: bool, check
                 script.clear_source()?;
                 st.unpack(st.release(&script.name)?, &script.source())?;
             }
-            script.run(e.cancel, &place(e, &st, script)?, made_from, &program, why.empties()).map_err(|err| named(&st, &script.name, err))?;
+            let ran = match &confined {
+                None => script.run(e.cancel, &place(e, &st, script, None)?, made_from, &program, why.empties()),
+                Some(s) => {
+                    let place = place(e, &st, script, Some(s.root()))?;
+                    if is_member(&st, &script.name) {
+                        script.lay_source(&place.folder, files)?;
+                    }
+                    script.run_confined(e, &**s, &place, made_from, &program, &speak_below(&st, &script.name)?)
+                }
+            };
+            ran.map_err(|err| named(&st, &script.name, err))?;
             runs += 1;
         }
         st.scripts.extend(there.into_iter().map(|script| (script.name.clone(), script)));

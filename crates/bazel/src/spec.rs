@@ -225,6 +225,9 @@ pub struct Spec {
     /// Receives results under results/, logs under logs/, a folder's files under trees/PATH with its
     /// links in links/PATH.json, and what was gathered under gathered/; it must not exist. `None` when nothing is exported.
     pub export_dir: Option<PathBuf>,
+    /// The most that the exported files may hold together, where that is less than the scratch. More than that is refused, with
+    /// [`Code::Integrity`] as every export that cannot be taken, and nothing of it is kept.
+    pub export_bytes: Option<i64>,
     /// What the command reads as its stdin, while it runs; nothing when `None`.
     pub stdin: Option<Arc<OwnedFd>>,
     /// Receive the command's output, bounded by `limits.output_bytes` together.
@@ -314,6 +317,9 @@ pub const SCRATCH: &str = "scratch";
 /// The file of an export that says how many bytes each folder of [`Spec::sizes`] holds, by its name.
 pub const SIZES: &str = "sizes.json";
 
+/// What the sandbox's init starts each line with that it says of its own failure.
+pub const INIT_SAID: &str = "rack sandbox: ";
+
 /// How a sandboxed command ended.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RunResult {
@@ -335,6 +341,9 @@ pub struct RunResult {
     pub pids_denied: i64,
     /// The most that the scratch was seen to hold, in bytes, where it is held in memory: on Linux, and not on a Mac.
     pub scratch_held: Option<i64>,
+    /// The sandbox's init failed, and not the command, whatever that ended with: it could not stage what the command reads, or not export what
+    /// it left. The last line of stderr that starts with [`INIT_SAID`] says why. It is known where something was to be exported.
+    pub init_failed: bool,
     /// The command started, when the spec asked to announce it: its exit status is then its own,
     /// not the sandbox's.
     pub started: bool,

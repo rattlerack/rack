@@ -109,8 +109,11 @@ impl<H: Hold> Running for Under<H> {
 /// The most files and folders one export may hold, unless what it gathers is allowed more ([`Gather::most`]).
 pub(crate) const MAX_EXPORTED: usize = 16384;
 
-/// `^[A-Z_][A-Z0-9_]{0,63}$`.
-fn env_name(s: &str) -> bool {
+/// The most that the export's stream has for one file beside what it holds: its header, its padding, and a name of the longest that is taken, with a header of its own.
+const BESIDE_A_FILE: u64 = 8 << 10;
+
+/// Whether a sandboxed command can be given a variable of this name: `^[A-Z_][A-Z0-9_]{0,63}$`.
+pub fn env_name(s: &str) -> bool {
     let b = s.as_bytes();
     !b.is_empty() && b.len() <= 64 && (b[0].is_ascii_uppercase() || b[0] == b'_') && b[1..].iter().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == b'_')
 }
@@ -312,7 +315,11 @@ pub(crate) fn drive<H: Hold + 'static>(cancel: &Cancel, spec: &Spec, mut cmd: Co
         None => None,
     };
     let announced = Arc::new(AtomicBool::new(false));
+    let files = spec.gather.as_ref().map_or(MAX_EXPORTED, |g| g.most);
     let scratch_limit = limits.scratch_bytes as u64;
+    let bytes = spec.export_bytes.map_or(scratch_limit, |most| (most as u64).min(scratch_limit));
+    // The stream has a header for each file beside what the file holds, and its long name.
+    let stream_limit = if spec.export_bytes.is_some() { bytes + files as u64 * BESIDE_A_FILE } else { scratch_limit };
     let Reads { export: mut export_reader, room: mut room_reader } = reads;
     let export_thread = {
         let sink = export_file.as_ref().map(|(f, _)| f.try_clone()).transpose().map_err(|e| Error::wrap(Code::Io, e, "cannot write the sandbox's exported files"))?;
@@ -320,10 +327,10 @@ pub(crate) fn drive<H: Hold + 'static>(cancel: &Cancel, spec: &Spec, mut cmd: Co
         std::thread::spawn(move || -> io::Result<()> {
             match sink {
                 Some(mut f) => {
-                    let n = io::copy(&mut (&mut export_reader).take(scratch_limit + 1), &mut f);
+                    let n = io::copy(&mut (&mut export_reader).take(stream_limit + 1), &mut f);
                     let _ = io::copy(&mut export_reader, &mut io::sink());
                     match n {
-                        Ok(n) if n > scratch_limit => Err(io::Error::other(format!("the sandbox exported more than {scratch_limit} bytes"))),
+                        Ok(n) if n > stream_limit => Err(io::Error::new(io::ErrorKind::FileTooLarge, format!("the sandbox exported more than {bytes} bytes"))),
                         Ok(_) => Ok(()),
                         Err(e) => Err(e),
                     }
@@ -433,16 +440,20 @@ pub(crate) fn drive<H: Hold + 'static>(cancel: &Cancel, spec: &Spec, mut cmd: Co
     }
     if let (Some(dir), Some((mut f, _path))) = (&spec.export_dir, export_file)
         && result.ended().is_none() && status.signal().is_none() {
-            export_result.map_err(|e| Error::wrap(Code::Io, e, "cannot read the sandbox's exported files"))?;
+            export_result.map_err(|e| {
+                let code = if spec.export_bytes.is_some() && e.kind() == io::ErrorKind::FileTooLarge { Code::Integrity } else { Code::Io };
+                Error::wrap(code, e, "cannot read the sandbox's exported files")
+            })?;
             f.seek(SeekFrom::Start(0)).map_err(|e| Error::wrap(Code::Io, e, "cannot read the sandbox's exported files"))?;
             let size = f.metadata().map_err(|e| Error::wrap(Code::Io, e, "cannot read the sandbox's exported files"))?.len();
+            // Of a command that ends with this status itself the export is whole.
+            result.init_failed = size == 0 && result.exit_code == crate::init::FAILED;
             if size > 0 {
-                let files = spec.gather.as_ref().map_or(MAX_EXPORTED, |g| g.most);
-                let limits = rack_transport::Limits { files, bytes: scratch_limit, file_bytes: scratch_limit };
+                let limits = rack_transport::Limits { files, bytes, file_bytes: bytes };
                 // What a command keeps of its exports it writes, and syncs, itself.
                 match rack_transport::extract_unsynced(&mut f, dir, limits, "") {
                     // The init could not export everything, and said why: nothing is taken.
-                    Err(e) if e.code == Code::Integrity && result.exit_code == crate::init::FAILED => {}
+                    Err(e) if e.code == Code::Integrity && result.exit_code == crate::init::FAILED => result.init_failed = true,
                     other => {
                         other?;
                     }

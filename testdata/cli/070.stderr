@@ -1,2 +1,2 @@
 error: --offline is not allowed with can prepare
-hint: usage: rack can prepare --out DIR [--all] [--member NAMES] [--recipe FILE] [--leave-out NAME[,NAME]]
+hint: usage: rack can prepare --out DIR [--all] [--member NAMES] [--recipe FILE] [--leave-out NAME[,NAME]] [--downloads DIR]

@@ -406,7 +406,7 @@ If the crate is listed already, go to [Submit its next version](#submit-its-next
 5. Make `cans/NAME.toml` and add the category as [for any new can](#submit-it), with the table from `~/prepared/version.toml`. The `owner` of the entry is the
    author, whoever opens the pull request.
    If the crate, or a can below it, takes [a library of the system](write-a-build-script.md#use-a-library-of-the-system), add the packages of Ubuntu that have it to the version's table, such as
-   `packages = ["libssl-dev"]`.
+   `packages = ["libssl-dev"]`. If a build script downloads something, write each address with its SHA-256 in the pull request: at the registry [it has no network](write-a-build-script.md#in-a-can).
 6. Commit the entry, the category and the recipe, with its build script if it has one, and open one pull request with all of them, using its template.
 
 ### Submit its next version

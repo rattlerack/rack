@@ -25,10 +25,12 @@ pub(crate) struct Machine {
     read: Arc<Mutex<BTreeMap<String, String>>>,
     /// The names of the files that the last program was started among.
     pub started: Arc<Mutex<Vec<String>>>,
+    /// What each script was given that ran confined.
+    pub confined: Arc<Mutex<Vec<Spec>>>,
 }
 
 pub(crate) fn machine() -> Machine {
-    Machine { bazel: Played { theorem: "a theorem", ..Played::default() }, compiled: Default::default(), read: Default::default(), started: Default::default() }
+    Machine { bazel: Played { theorem: "a theorem", ..Played::default() }, compiled: Default::default(), read: Default::default(), started: Default::default(), confined: Default::default() }
 }
 
 fn files(dir: &Path, rel: &str, out: &mut BTreeMap<String, String>) {
@@ -38,8 +40,52 @@ fn files(dir: &Path, rel: &str, out: &mut BTreeMap<String, String>) {
     }
 }
 
+/// Runs a confined script as a process of this computer, in a folder that stands for the sandbox's root: what it is given and what is taken of it are
+/// as in the sandbox, and nothing keeps it in. tests/staged.rs has what does.
+fn play_confined(spec: &Spec) -> Result<RunResult> {
+    fn copy(from: &Path, to: &Path) {
+        fs::create_dir_all(to).unwrap();
+        for e in fs::read_dir(from).unwrap().map(|e| e.unwrap()) {
+            let to = to.join(e.file_name());
+            if e.file_type().unwrap().is_dir() { copy(&e.path(), &to) } else { let _ = fs::copy(e.path(), to).unwrap(); }
+        }
+    }
+    let export = spec.export_dir.as_ref().unwrap();
+    let root = export.with_file_name("root");
+    copy(spec.input.as_ref().unwrap(), &root.join("scratch/workspace"));
+    for (name, host) in &spec.given {
+        copy(host, &root.join("given").join(name));
+    }
+    for (to, from) in &spec.copies {
+        copy(&root.join(from.trim_start_matches('/')), &root.join("scratch").join(to));
+    }
+    let here = |text: &str| text.replace("/scratch/", &format!("{}/scratch/", root.display())).replace("/given/", &format!("{}/given/", root.display()));
+    let out = std::process::Command::new(here(&spec.command[0])).current_dir(root.join("scratch/workspace")).env_clear().env("PATH", "/usr/bin:/bin").envs(spec.env.iter().map(|(k, v)| (k, here(v)))).output().unwrap();
+    for (sink, said) in [(&spec.stdout, &out.stdout), (&spec.stderr, &out.stderr)] {
+        let said = String::from_utf8_lossy(said).replace(root.to_str().unwrap(), "");
+        sink.as_ref().unwrap().lock().unwrap().write_all(said.as_bytes()).unwrap();
+    }
+    if out.status.success() && fs::read_dir(root.join("scratch/script-out")).unwrap().any(|e| e.unwrap().file_type().unwrap().is_symlink()) {
+        // As the init says it of a link that leads out.
+        spec.stderr.as_ref().unwrap().lock().unwrap().write_all(b"rack sandbox: cannot export: trees/script-out/x resolves to /etc/passwd, outside /scratch\n").unwrap();
+        return Ok(RunResult { exit_code: 125, init_failed: true, ..RunResult::default() });
+    }
+    if out.status.success() {
+        fs::create_dir_all(export.join("links")).unwrap();
+        for tree in &spec.trees {
+            copy(&root.join("scratch").join(&tree.path), &export.join("trees").join(&tree.path));
+            fs::write(export.join("links").join(format!("{}.json", tree.path)), "{}").unwrap();
+        }
+    }
+    Ok(RunResult { exit_code: out.status.code().unwrap(), ..RunResult::default() })
+}
+
 impl Confine for Machine {
     fn run(&self, cancel: &Cancel, spec: &Spec) -> Result<RunResult> {
+        if spec.command[0].starts_with("/scratch/script/") {
+            self.confined.lock().unwrap().push(spec.clone());
+            return play_confined(spec);
+        }
         let programs: Vec<&String> = spec.results.iter().filter(|r| r.ends_with(".build_script.program")).collect();
         // The toolchain's tracer, which this machine has not.
         let Some(stage) = &spec.input else { return Ok(RunResult { exit_code: 1, ..RunResult::default() }) };
@@ -176,6 +222,24 @@ impl Scripted {
         let (r, runs) = self.on(|e, dir| build(e, dir, &Pick::Here, false));
         r.unwrap();
         runs
+    }
+
+    /// The scripts that ran confined since this was last asked, by their crates' names.
+    fn confined(&self) -> String {
+        std::mem::take(&mut *self.m.confined.lock().unwrap()).iter().map(|spec| spec.env["CARGO_PKG_NAME"].clone()).collect::<Vec<_>>().join(" ")
+    }
+
+    /// The registry's check of the project over these cans, by `check`.
+    fn registry<T>(&self, cans: &[&str], check: impl Fn(&Env, &rack_toolchain::Installed, &rack_publish::CheckRequest) -> Result<T>) -> Result<T> {
+        let cat = self.f.manager.catalog(&self.f.cancel, false).unwrap();
+        let releases: Vec<_> = cans.iter().map(|name| rack_registry::Release { record: crate::consumer::record_of(&cat, name, "1.0.0").unwrap().clone(), yanked: false }).collect();
+        self.on(|e, dir| {
+            let inst = e.manager.use_toolchain(e.cancel, "0.1.0")?;
+            let r = check(e, &inst, &rack_publish::CheckRequest { dir: dir.into(), toolchain: inst.manifest.clone(), releases, cas: e.manager.dirs.cas() });
+            inst.release()?;
+            r
+        })
+        .0
     }
 
     /// What the last build of the crate read of this file.
@@ -575,7 +639,7 @@ fn a_crate_with_c_and_a_script_is_prepared_with_its_files() {
     lock_by_hand(&s.f, &dir);
     let out = s.f.temp("prepared");
     let made = s.on(|e, _| can_prepare(e, &dir, &[], &out)).0.unwrap();
-    assert_eq!(ran_in_order(&s), "crc");
+    assert_eq!((ran_in_order(&s), s.confined()), ("crc".into(), "crc".into()));
     assert_eq!(s.read(".rack/ran/out/libcrc.a").unwrap(), "int crc;\n");
     let mut names = vec![];
     for e in tar::Archive::new(flate2::read::GzDecoder::new(fs::File::open(&made.archive_path).unwrap())).entries().unwrap() {
@@ -589,18 +653,7 @@ fn a_crate_with_c_and_a_script_is_prepared_with_its_files() {
 fn the_registry_runs_the_scripts_and_tells_foreign_code_that_is_not_named() {
     let s = over_a_can(COMPILES);
     s.on(|e, dir| lock(e, dir, &LockOptions::default())).0.unwrap();
-    let cat = s.f.manager.catalog(&s.f.cancel, false).unwrap();
-    let release = |name: &str| rack_registry::Release { record: crate::consumer::record_of(&cat, name, "1.0.0").unwrap().clone(), yanked: false };
-    let proved = |s: &Scripted| {
-        s.on(|e, dir| {
-            let inst = e.manager.use_toolchain(e.cancel, "0.1.0")?;
-            let req = rack_publish::CheckRequest { dir: dir.into(), toolchain: inst.manifest.clone(), releases: vec![release("tool"), release("crc")], cas: e.manager.dirs.cas() };
-            let r = registry_prove(e, &inst, None, None, &req);
-            inst.release()?;
-            r
-        })
-        .0
-    };
+    let proved = |s: &Scripted| s.registry(&["tool", "crc"], |e, inst, req| registry_prove(e, inst, None, None, req));
     assert_eq!(proved(&s).unwrap().graph.len(), 2);
     assert_eq!((ran_in_order(&s), s.read(".rack/cans/crc/.rack/ran/out/libcrc.a").as_deref()), ("tool crc".into(), Some("int crc;\n")));
     let m = rack_project::read_manifest(&s.dir).unwrap();
@@ -832,4 +885,107 @@ fn the_programs_of_a_package_share_its_script() {
         build(e, dir, &Pick::Here, false)
     });
     want_code("an option for none of them", r, Code::BuildFailed, "gives an option to the program `other`");
+}
+
+// Every way by which something is checked for the registry: build and test, which prove is made of, and prepare. A script that ran with the user's
+// rights would be in none of these lists.
+#[test]
+fn what_is_checked_for_the_registry_has_every_script_run_confined() {
+    let s = over_a_can(COMPILES);
+    s.on(|e, dir| lock(e, dir, &LockOptions::default())).0.unwrap();
+    s.registry(&["tool", "crc"], |e, inst, req| registry_prove(e, inst, None, None, req)).unwrap();
+    assert_eq!((ran_in_order(&s), s.confined()), ("tool crc".into(), "tool crc".into()));
+    s.registry(&["tool", "crc"], |e, inst, req| registry_test(e, inst, None, None, req)).unwrap();
+    assert_eq!((ran_in_order(&s), s.confined()), ("tool crc".into(), "tool crc".into()));
+    // Whoever builds a project of theirs has them run as Cargo does.
+    s.build();
+    assert_eq!((ran_in_order(&s), s.confined()), ("tool crc".into(), "".into()));
+}
+
+#[test]
+fn a_confined_script_is_given_its_cans_files_and_what_was_downloaded_and_nothing_of_the_users() {
+    let s = Scripted::new("env | sort > \"$OUT_DIR/env\"; pwd; ls \"$FETCH_DIR\" > \"$OUT_DIR/downloads\"; ls -A > \"$OUT_DIR/files\"; echo font > \"$RACK_INSTALL_DIR/a.font\"");
+    s.write(".hidden", "mine");
+    s.write("inner/rack.toml", "another crate's");
+    let downloads = s.f.temp("downloads");
+    fs::create_dir_all(downloads.join("0a1b")).unwrap();
+    s.registry(&[], |e, inst, req| registry_prove(&Env { downloads: Some(&downloads), progress: e.progress.clone(), ..*e }, inst, None, None, req)).unwrap();
+    let env = s.read(".rack/ran/out/env").unwrap();
+    let names: Vec<&str> = env.lines().map(|line| line.split('=').next().unwrap()).filter(|name| !name.starts_with("CARGO_") && !["PWD", "SHLVL", "_", "OLDPWD"].contains(name)).collect();
+    assert_eq!(names, ["DEBUG", "FETCH_DIR", "FETCH_OFFLINE", "HOST", "NUM_JOBS", "OPT_LEVEL", "OUT_DIR", "PATH", "PROFILE", "RACK_INSTALL_DIR", "TARGET"]);
+    assert_eq!((s.read(".rack/ran/said").as_deref(), s.read(".rack/ran/out/downloads").as_deref()), (Some("/scratch/workspace\n"), Some("0a1b\n")));
+    let files = s.read(".rack/ran/out/files").unwrap();
+    assert!(files.contains("data.txt\n") && !files.contains(".hidden") && !files.contains("inner"), "{files}");
+    let spec = s.m.confined.lock().unwrap().pop().unwrap();
+    assert_eq!(spec.given.keys().collect::<Vec<_>>(), ["downloads", "empty", "program"]);
+    assert!(spec.toolchain.is_none() && spec.cas.is_none() && spec.export_bytes.is_some(), "{:?}", spec.given);
+}
+
+// A path that one script tells another is one of its own sandbox, which is gone: it has to lead to the same files in the other's.
+#[test]
+fn a_confined_script_finds_what_those_below_it_tell_of() {
+    let s = over_a_library("echo head > \"$OUT_DIR/crc.h\"; echo cargo::metadata=include=$OUT_DIR; echo cargo::metadata=source=$CARGO_MANIFEST_DIR/src", ["crc", "tool"]);
+    s.script("cat \"$DEP_CRC_INCLUDE/crc.h\" \"$DEP_CRC_SOURCE/ffi.rt\" > \"$OUT_DIR/seen\"; echo cargo::rustc-env=AT=$DEP_CRC_INCLUDE");
+    s.on(|e, dir| lock(e, dir, &LockOptions::default())).0.unwrap();
+    s.registry(&["tool", "crc"], |e, inst, req| registry_prove(e, inst, None, None, req)).unwrap();
+    assert_eq!(s.confined(), "tool crc app");
+    assert_eq!(s.read(".rack/ran/out/seen").unwrap(), "head\nunsafe extern \"C\" { fn crc32(); }\n");
+    assert_eq!(s.read(".rack/ran/said").unwrap(), "cargo::rustc-env=AT=/given/left-crc\n");
+}
+
+// rack copies a library with the user's rights, so a script that names a folder could have it read what the script itself cannot.
+#[test]
+fn a_confined_script_has_rack_copy_nothing_that_it_could_not_read() {
+    let s = over_c("true");
+    let secret = s.f.temp("secret");
+    fs::create_dir_all(&secret).unwrap();
+    fs::write(secret.join("login"), "a secret").unwrap();
+    let up = format!("/scratch/workspace/../../../..{}", secret.display());
+    for folder in [secret.to_str().unwrap(), "/usr/../root", "../..", "/scratch/tmp", &up] {
+        s.script(&format!("echo cargo::rustc-link-search={folder}; echo cargo::rustc-link-lib=login"));
+        let e = s.registry(&[], |e, inst, req| registry_prove(e, inst, None, None, req)).unwrap_err();
+        assert!(e.code == Code::BuildFailed && e.to_string().contains(&format!("has libraries looked for in {folder}, which is no folder of its crate")), "{folder}: {e}");
+    }
+    // Those of its own and of the system are found.
+    s.write("lib/libsum.a", "sum");
+    s.script("echo cargo::rustc-link-search=native=lib; echo cargo::rustc-link-search=/usr/lib; echo cargo::rustc-link-lib=static=sum");
+    s.registry(&[], |e, inst, req| registry_prove(e, inst, None, None, req)).unwrap();
+    assert_eq!(s.read(".rack/ran/out/.rack-libraries/0/libsum.a").as_deref(), Some("sum"));
+    assert!(s.read(".rack/ran/said").unwrap().contains("cargo::rustc-link-search=/usr/lib\n"));
+}
+
+#[test]
+fn a_confined_script_that_fails_says_where_it_ran() {
+    let s = Scripted::new("echo cargo::error=https://a.test/z.tar.gz is not kept here; exit 1");
+    let e = s.registry(&[], |e, inst, req| registry_prove(e, inst, None, None, req)).unwrap_err();
+    assert_eq!((e.code, e.message.as_str()), (Code::BuildFailed, "the build script of app failed, with status 1: https://a.test/z.tar.gz is not kept here. It ran in rack's sandbox, without a network and without your files, as it does at the registry"));
+    // Whose own words are a sentence.
+    s.script("echo cargo::error=Install zlib.");
+    let e = s.registry(&[], |e, inst, req| registry_prove(e, inst, None, None, req)).unwrap_err();
+    assert_eq!(e.message, "the build script of app says that it cannot go on: Install zlib. It ran in rack's sandbox, without a network and without your files, as it does at the registry");
+}
+
+// The sandbox ends with 125 too, where it cannot take what a script left that itself ended well.
+#[test]
+fn what_the_sandbox_refuses_of_a_script_is_told_apart_from_a_failure_of_its_own() {
+    for (script, says) in [
+        ("ln -s /etc/passwd \"$OUT_DIR/x\"", "left files that rack does not take: trees/script-out/x resolves to /etc/passwd, outside /scratch. It ran in"),
+        ("echo 'rack sandbox: cannot export: x' >&2; exit 125", "failed, with status 125. It ran in"),
+    ] {
+        let e = Scripted::new(script).registry(&[], |e, inst, req| registry_prove(e, inst, None, None, req)).unwrap_err();
+        assert!(e.code == Code::BuildFailed && e.message.starts_with(&format!("the build script of app {says}")), "{e}");
+    }
+}
+
+// Outside the sandbox the script may do something else, such as find a library that it did not see there.
+#[test]
+fn what_a_confined_script_left_is_taken_by_no_build_of_the_users() {
+    let s = Scripted::new("echo cargo::rerun-if-changed=build.rt");
+    let script = crate::script::of(&s.f.at(&s.dir, ""), "app");
+    assert_eq!((s.build(), s.build()), (1, 0));
+    let record = script_record(&s.f.manager.dirs.homes().of(&s.dir).unwrap(), "app");
+    let said = fs::read_to_string(&record).unwrap();
+    fs::write(&record, said.replace("\"confined\":false", "\"confined\":true")).unwrap();
+    assert!(script.has_run());
+    assert_eq!(s.build(), 1);
 }
