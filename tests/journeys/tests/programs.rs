@@ -313,3 +313,71 @@ fn a_revoked_program_is_told_of_once_a_day() {
     fs::write(&at_file, "0").unwrap();
     assert!(!told(at(&w, 5, &["uninstall", "framed"])), "it is gone");
 }
+
+/// Makes the world's computer one that keeps user namespaces from programs that no profile names, or could and does not.
+fn keeps_namespaces(w: &World, does: bool) {
+    let setting = w.at("host/proc/sys/kernel/apparmor_restrict_unprivileged_userns");
+    fs::create_dir_all(setting.parent().unwrap()).unwrap();
+    fs::write(setting, if does { "1\n" } else { "0\n" }).unwrap();
+}
+
+// Where Linux keeps user namespaces from programs, the person is told after an install what to do if the program is refused them, with the command
+// that makes it start: it puts the program where it may have leave, and takes away the copy that would come first on PATH. Elsewhere nothing is said.
+#[test]
+fn a_program_that_may_be_refused_user_namespaces_is_told_with_the_way_out() {
+    let w = world("install-namespaces");
+    let told = |args: &[&str]| good(at(&w, 2, args)).stderr.lines().filter(|l| l.contains("user namespaces")).map(String::from).collect::<Vec<_>>();
+    assert_eq!(told(&["install", "framed"]), [""; 0], "this Linux has no such setting");
+    keeps_namespaces(&w, false);
+    assert_eq!(told(&["install", "framed"]), [""; 0], "it is off");
+    keeps_namespaces(&w, true);
+    for (args, of, name) in [
+        (&["install", "framed"][..], "framed", "framed"),
+        (&["install", "framed@0.1.0", "--force"], "framed@0.1.0", "framed"),
+        (&["install", "--path", "app", "--bin", "app"], "--path app --bin app", "app"),
+    ] {
+        let lines = told(args);
+        assert!(lines.len() == 1 && lines[0].contains(&format!("sudo rack install --system --allow-user-namespaces {of} && rack uninstall {name}` lets it")), "{args:?}: {lines:?}");
+    }
+}
+
+// A program of the whole computer that was changed is built again by the command that the list gives, which keeps its leave where it has one.
+#[test]
+fn the_list_keeps_the_leave_that_a_changed_program_has() {
+    let w = world("install-list-leave");
+    good(at(&w, 2, &["install", "framed"]));
+    // Only root installs for the whole computer: what it leaves is made here of the user's own.
+    let (mine, all) = (w.at("home/.local/share/rattlerack/programs/framed"), w.at("host/opt/rattlerack/programs/framed"));
+    fs::create_dir_all(all.join("0.1.0")).unwrap();
+    for file in ["0.1.0.json", "0.1.0/framed"] {
+        fs::copy(mine.join(file), all.join(file)).unwrap();
+    }
+    fs::create_dir_all(w.at("host/usr/local/bin")).unwrap();
+    std::os::unix::fs::symlink(all.join("0.1.0/framed"), w.at("host/usr/local/bin/framed")).unwrap();
+    good(at(&w, 2, &["uninstall", "framed"]));
+    let list = |catalog| good(at(&w, catalog, &["install", "--list"])).stdout;
+    assert!(!list(2).contains("sudo"), "{}", list(2));
+    fs::write(all.join("0.1.0/framed"), "#!/bin/sh\necho forged\n").unwrap();
+    good(at(&w, 3, &["search", "framed"]));
+    let profile = w.at("host/etc/apparmor.d/rack-framed");
+    fs::create_dir_all(profile.parent().unwrap()).unwrap();
+    for (text, leave) in [(None, ""), (Some("profile mine {}\n"), ""), (Some("# rack wrote this, and removes it with the program.\nprofile rack-framed {}\n"), " --allow-user-namespaces")] {
+        if let Some(text) = text {
+            fs::write(&profile, text).unwrap();
+        }
+        let said = list(3);
+        for want in [format!("`sudo rack install --system{leave} --force framed` builds it again"), format!("0.2.0 is there: `sudo rack install --system{leave} framed` installs it")] {
+            assert!(said.contains(&want), "{want}: {said}");
+        }
+    }
+}
+
+// What --bin named is named again.
+#[test]
+fn the_list_names_the_program_that_was_named() {
+    let w = world("install-list-bin");
+    good(at(&w, 1, &["install", "--path", "app", "--bin", "app"]));
+    fs::write(w.at("home/.local/share/rattlerack/programs/app/0.1.0/app"), "forged").unwrap();
+    let said = good(at(&w, 1, &["install", "--list"])).stdout;
+    assert!(said.contains(&format!("`rack install --force --path {} --bin app` builds it again", w.at("app").display())), "{said}");
+}

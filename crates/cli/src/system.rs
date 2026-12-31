@@ -67,14 +67,30 @@ fn who_builds(s: &Session, command: &str) -> Result<Option<Person>> {
     }
 }
 
+/// The command that gives root a copy of this rack that nobody else can change.
+fn copies(rack: &Path) -> String {
+    format!("sudo install -m 755 {} /usr/local/bin/rack", rack.display())
+}
+
+/// [`copies`] for the person who runs this rack, where root would refuse it.
+pub(crate) fn copy_for_root(program: &std::result::Result<PathBuf, String>) -> Result<Option<String>> {
+    let at = found(program)?;
+    Ok(rack_project::written_by_others_than(0, &at)?.map(|_| copies(&at)))
+}
+
+/// Where a rack really lies.
+fn found(program: &std::result::Result<PathBuf, String>) -> Result<PathBuf> {
+    let at = program.clone().map_err(|e| Error::new(Code::Io, format!("rack cannot tell where it lies: {e}")))?;
+    std::fs::canonicalize(&at).map_err(|e| Error::wrap(Code::Io, e, format!("cannot find {}", at.display())))
+}
+
 /// Refuses a rack that somebody else than root could have changed: root runs it.
 fn check_own(program: &std::result::Result<PathBuf, String>) -> Result<PathBuf> {
-    let at = program.clone().map_err(|e| Error::new(Code::Io, format!("rack cannot tell where it lies: {e}")))?;
-    let at = std::fs::canonicalize(&at).map_err(|e| Error::wrap(Code::Io, e, format!("cannot find {}", at.display())))?;
+    let at = found(program)?;
     match rack_project::written_by_others(&at)? {
         None => Ok(at),
         Some(open) => Err(Error::new(Code::InvalidArgument, format!("root runs this rack, and others could change it: {open}"))
-            .hint(format!("give root a copy of its own, `sudo install -m 755 {} /usr/local/bin/rack`, and use that: `sudo /usr/local/bin/rack install --system ...`", at.display()))),
+            .hint(format!("give root a copy of its own, `{}`, and use that: `sudo /usr/local/bin/rack install --system ...`", copies(&at)))),
     }
 }
 

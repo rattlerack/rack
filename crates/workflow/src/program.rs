@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rack_failure::{Code, Error, Result};
-use rack_programs::{Act, Asked, At, Choice, Installed, Program, Programs, Record, RecordedCan, Release, Staged as Files, Standing, Toolchain, Why, act, pick, revoked};
+use rack_programs::{Act, AppArmor, Asked, At, Choice, Installed, Program, Programs, Record, RecordedCan, Release, Staged as Files, Standing, Toolchain, Why, act, pick, revoked};
 use rack_project::{Project, Purpose, Wait, Workspace};
 use rack_registry::{Catalogs, Mode, key};
 use rack_schema::{CanRecord, Lock, LockedCan, Manifest, Time, Version, compare_versions};
@@ -123,6 +123,10 @@ pub struct ListedProgram {
     pub not_proved: Vec<String>,
     /// The programs in it that are not Rattle's, by their paths in its folder.
     pub foreign: Vec<String>,
+    /// The one program of a project that --bin named.
+    pub bin: Option<String>,
+    /// It has a profile of rack's, by which it may make user namespaces.
+    pub namespaces: bool,
     /// The newest version that could be installed, where it is newer.
     pub newer: Option<String>,
     pub withdrawn: Vec<Withdrawn>,
@@ -238,6 +242,14 @@ struct Made {
     results: Option<Counts>,
 }
 
+/// Where the source of a program came from: the registry, or a project, of which --bin may name one program.
+#[derive(Default)]
+struct Source<'a> {
+    archive_sha256: Option<String>,
+    project: Option<&'a Path>,
+    bin: Option<&'a str>,
+}
+
 /// A program that is held by this operation, and what is there of it.
 struct Held<'a> {
     e: &'a Env<'a>,
@@ -269,10 +281,35 @@ impl<'a> Held<'a> {
     }
 
     fn there(&self, cat: &Catalog) -> InstallResult {
-        let r = self.record().expect("what is there and stays has its record");
+        self.recorded(cat, self.record().expect("what is there and stays has its record"))
+    }
+
+    /// What an install tells of a program that was built before, by its record.
+    fn recorded(&self, cat: &Catalog, r: &Record) -> InstallResult {
         let platforms = |c: &RecordedCan| cat.proved(&c.name, &c.version, &r.toolchain, &self.e.manager.host.platform()).platforms.iter().map(|p| p.to_string()).collect();
         let not_proved = r.not_proved.iter().map(|c| NotProved { name: c.name.clone(), version: c.version.clone(), platforms: platforms(c), tests_alone: false }).collect();
         InstallResult { name: r.name.clone(), version: r.version.clone(), toolchain: r.toolchain.clone(), command: self.programs.command(&r.commands()[0]), other_commands: r.commands().split_off(1), installed: false, replaced: None, proved: r.proved, not_proved, foreign: r.foreign.clone(), results: None, parcel: None }
+    }
+
+    /// What this user's rack built before for their own place, where a build for the whole computer would be of the same archive with the same
+    /// toolchain, and the model's act keeps it for what is asked. It is copied to where it is handed over from.
+    fn built_before(&self, cat: &Catalog, archive: &str, toolchain: &str, asked: Asked) -> Result<Option<(Record, Files)>> {
+        let own = Programs::new(&self.e.manager.dirs);
+        let p = own.look(&self.before.name)?;
+        let Some((i, r)) = p.installed.as_ref().and_then(|i| Some((i, i.record.as_ref()?))) else { return Ok(None) };
+        let same = r.archive_sha256.as_deref() == Some(archive) && r.toolchain == toolchain;
+        if !same || act(standing(&own, &p.name, Some(cat), i).as_ref(), p.at, &asked) != Act::Keep {
+            return Ok(None);
+        }
+        Ok(Some((r.clone(), self.aside(&own.files(&p.name, &i.folder, r))?)))
+    }
+
+    /// Copies files to this user's cache, from where they are handed over.
+    fn aside(&self, files: &BTreeMap<String, rack_programs::File>) -> Result<Files> {
+        let own = self.e.manager.dirs.installing();
+        let of = own.join(&self.before.name);
+        [&own, &of].into_iter().try_for_each(|dir| rack_project::ensure_private_dir(dir))?;
+        Files::aside(of.join("parcel"), files)
     }
 
     /// Copies what is to be installed to where it is put in place from, while the project that it was made in is still there. For whom it is handed
@@ -280,27 +317,21 @@ impl<'a> Held<'a> {
     fn take(&self, laid: Laid) -> Result<ToPut> {
         let step = self.e.progress.begin("install");
         let name = &self.before.name;
-        let files = if self.programs.is_system() {
-            let own = self.e.manager.dirs.installing();
-            let of = own.join(name);
-            [&own, &of].into_iter().try_for_each(|dir| rack_project::ensure_private_dir(dir))?;
-            Files::aside(of.join("parcel"), &laid.files)?
-        } else {
-            self.programs.stage_files(name, &laid.files)?
-        };
+        let files = if self.programs.is_system() { self.aside(&laid.files)? } else { self.programs.stage_files(name, &laid.files)? };
         Ok(ToPut { files, commands: laid.commands, foreign: laid.foreign, step })
     }
 
     /// Puts what was built in place of what was there.
-    fn put(self, m: &Manifest, made: Made, from: (Option<String>, Option<&Path>)) -> Result<InstallResult> {
+    fn put(self, m: &Manifest, made: Made, from: Source) -> Result<InstallResult> {
         let ToPut { files, commands, foreign, step } = made.taken;
         let record = Record {
             schema: 1,
             name: m.name.clone(),
             version: m.version.clone(),
             toolchain: made.toolchain,
-            archive_sha256: from.0,
-            project: from.1.map(|p| p.to_string_lossy().into_owned()),
+            archive_sha256: from.archive_sha256,
+            project: from.project.map(|p| p.to_string_lossy().into_owned()),
+            bin: from.bin.map(String::from),
             cans: made.cans.into_iter().map(|c| RecordedCan { name: c.name, version: c.version }).collect(),
             files: BTreeMap::new(),
             executables: vec![],
@@ -343,8 +374,15 @@ pub fn install(e: &Env, name: &str, asked: Option<&str>, opts: InstallOptions) -
     let (chosen, toolchain) = choose(e, &cat, name, asked)?;
     let record = record_of(&cat, name, &chosen).ok_or_else(|| Error::new(Code::Internal, format!("the catalog lists no {}", key(name, &chosen))))?;
     let held = Held::new(e, name, opts.hand_over)?;
-    if !held.builds(Some(&cat), Asked { version: version(&chosen)?, project: false, prove: opts.verify, anew: opts.force })? {
+    let asked = Asked { version: version(&chosen)?, project: false, prove: opts.verify, anew: opts.force };
+    if !held.builds(Some(&cat), asked.clone())? {
         return Ok(held.there(&cat));
+    }
+    if opts.hand_over && let Some((record, files)) = held.built_before(&cat, &record.archive.sha256, &toolchain, asked)? {
+        e.progress.begin("install").done("handed over, as it was built for this user before");
+        let r = held.recorded(&cat, &record);
+        let record = Record { installed_at: rack_schema::format_time(Time::now()), ..record };
+        return Ok(InstallResult { installed: true, parcel: Some(Parcel { record, files, held: held.lock }), ..r });
     }
     let work = e.manager.dirs.installing().join(name);
     let failed = |err| Error::wrap(Code::Io, err, format!("cannot clear {}", work.display()));
@@ -363,7 +401,7 @@ pub fn install(e: &Env, name: &str, asked: Option<&str>, opts: InstallOptions) -
     }
     let (m, made) = made.map_err(|err| relocated(err, &project, &logs))?;
     kept?;
-    held.put(&m, made, (Some(record.archive.sha256.clone()), None))
+    held.put(&m, made, Source { archive_sha256: Some(record.archive.sha256.clone()), ..Default::default() })
 }
 
 /// Fetches a program's can, unpacks it as a project in `dir` and builds it there with the toolchain.
@@ -537,7 +575,7 @@ pub fn install_project(e: &Env, dir: &Path, written: &str, bin: Option<&str>, op
     r.not_proved.retain(|c| !c.tests_alone);
     // Where nothing was built, how the last build came to its proofs is not known here.
     let proved = opts.verify || (r.not_proved.is_empty() && r.built.iter().all(|b| b.unchanged_since.is_none()) && r.results.is_none_or(|c| c.taken == 0));
-    held.put(&m, Made { taken, toolchain: r.toolchain, cans: lock.cans, proved, not_proved: r.not_proved, results: r.results }, (None, Some(&place.top)))
+    held.put(&m, Made { taken, toolchain: r.toolchain, cans: lock.cans, proved, not_proved: r.not_proved, results: r.results }, Source { project: Some(&place.top), bin, ..Default::default() })
 }
 
 /// Uninstalls a program (rack uninstall NAME).
@@ -591,6 +629,7 @@ pub struct RevokedProgram {
 
 /// Every installed program (rack install --list), with what `cat`, the catalog at hand, says of it.
 pub fn programs_list(e: &Env, cat: Option<&Catalog>) -> Result<Vec<ListedProgram>> {
+    let apparmor = AppArmor::new(&e.manager.host.root);
     let of = |programs: &Programs, p: Program| {
         let record = p.installed.as_ref().and_then(|i| i.record.clone());
         let published = record.as_ref().is_some_and(|r| r.archive_sha256.is_some());
@@ -618,6 +657,8 @@ pub fn programs_list(e: &Env, cat: Option<&Catalog>) -> Result<Vec<ListedProgram
             version: record.as_ref().map(|r| r.version.clone()),
             toolchain: record.as_ref().map(|r| r.toolchain.clone()),
             newer: record.as_ref().and_then(newer),
+            bin: record.as_ref().and_then(|r| r.bin.clone()),
+            namespaces: programs.is_system() && apparmor.gives(&p.name),
             name: p.name,
         }
     };

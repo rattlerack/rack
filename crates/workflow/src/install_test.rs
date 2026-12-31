@@ -185,6 +185,10 @@ fn with_apparmor(s: &Scripted, restricts: bool) -> PathBuf {
 /// What the person's rack writes, and what root makes of it.
 fn install_for_everybody(s: &Scripted, namespaces: bool) -> Result<(InstallResult, LeaveGiven)> {
     let built = s.on(|e, dir| install_project(e, dir, ".", None, InstallOptions { hand_over: true, ..Default::default() })).0?;
+    put_for_everybody(s, built, namespaces)
+}
+
+fn put_for_everybody(s: &Scripted, built: InstallResult, namespaces: bool) -> Result<(InstallResult, LeaveGiven)> {
     let (mut from, mut to) = std::io::pipe().unwrap();
     std::thread::scope(|threads| {
         threads.spawn(move || {
@@ -209,7 +213,7 @@ fn a_program_is_installed_for_the_whole_computer() {
     // Nothing of it is in the user's own place, and the list has it.
     assert!(there(&s).is_empty());
     let listed = s.on(|e, _| programs_list(e, None)).0.unwrap();
-    assert_eq!(listed.iter().map(|p| (p.name.as_str(), p.system, p.state)).collect::<Vec<_>>(), [("app", true, State::Whole)]);
+    assert_eq!(listed.iter().map(|p| (p.name.as_str(), p.system, p.state, p.namespaces)).collect::<Vec<_>>(), [("app", true, State::Whole, true)]);
     let e = s.on(|e, _| uninstall(e, "app")).0.unwrap_err();
     assert!(e.hinted().unwrap().contains("sudo rack uninstall --system app"), "{e}");
 
@@ -219,7 +223,7 @@ fn a_program_is_installed_for_the_whole_computer() {
     assert!(!root.join("opt/rattlerack/programs/app/0.1.0").exists() && profile.file.exists());
     // Leave is given each time: an install that says nothing of it takes it back, which is told.
     assert_eq!(install_for_everybody(&s, false).unwrap().1, LeaveGiven::No { lost: true });
-    assert!(!profile.file.exists());
+    assert!(!profile.file.exists() && !s.on(|e, _| programs_list(e, None)).0.unwrap()[0].namespaces);
     assert_eq!(install_for_everybody(&s, false).unwrap().1, LeaveGiven::No { lost: false });
     install_for_everybody(&s, true).unwrap();
     s.on(|e, _| uninstall_for_all(e, "app")).0.unwrap();
@@ -364,8 +368,62 @@ fn a_can_may_have_several_programs() {
     for file in ["build.rt", "data.txt", "src/bin/helper.rt", "src/bin/inner.rt"] {
         can.more.insert(file.into(), fs::read_to_string(s.dir.join(file)).unwrap());
     }
-    s.f.publish(&[can]);
-    let r = s.on(|e, _| crate::install(e, "app", None, InstallOptions::default())).0.unwrap();
+    let mut newer = can.clone();
+    newer.version = "1.1.0".into();
+    s.f.publish(&[can, newer]);
+    let r = s.on(|e, _| crate::install(e, "app", Some("1.0.0"), InstallOptions::default())).0.unwrap();
     assert_eq!((says(&r.command).as_str(), r.foreign.join(" "), r.other_commands.len()), ("builtone\n", "app".into(), 0));
     assert_eq!(there(&s).into_keys().collect::<Vec<_>>(), ["app/1.0.0.json", "app/1.0.0/app", "app/1.0.0/helper", "app/1.0.0/inner", "app/1.0.0/share/two words.txt"]);
+
+    // Whoever has it for themselves need not build it again to have it for the whole computer: every file is as it was, and starts as it did.
+    let root = with_apparmor(&s, true);
+    let of = |version: Option<&str>, opts: InstallOptions| {
+        let (r, runs) = s.on(|e, _| crate::install(e, "app", version, InstallOptions { hand_over: true, ..opts }));
+        (r.unwrap(), runs)
+    };
+    let for_all = |opts| of(Some("1.0.0"), opts);
+    let (built, runs) = for_all(InstallOptions::default());
+    assert!(runs == 0 && built.parcel.is_some() && built.foreign == r.foreign, "{runs} {built:?}");
+    let (all, _) = put_for_everybody(&s, built, true).unwrap();
+    assert_eq!((all.command.clone(), all.installed, all.replaced, says(&all.command)), (root.join("usr/local/bin/app"), true, None, "builtone\n".into()));
+    let listed = s.on(|e, _| programs_list(e, None)).0.unwrap();
+    assert_eq!(listed.iter().map(|p| (p.system, p.state)).collect::<Vec<_>>(), [(false, State::Whole), (true, State::Whole)]);
+    s.on(|e, _| uninstall_for_all(e, "app")).0.unwrap();
+
+    // What is asked anew is built, and so is what is no longer as it was built, or is of another toolchain or version.
+    let (built, runs) = for_all(InstallOptions { force: true, ..Default::default() });
+    assert!(runs > 0 && built.parcel.is_some(), "{runs}");
+    drop(built);
+    let mine = s.f.manager.dirs.programs().join("app/1.0.0/share/two words.txt");
+    let was = fs::read(&mine).unwrap();
+    fs::write(&mine, "forged").unwrap();
+    let (built, runs) = for_all(InstallOptions::default());
+    let given = built.parcel.as_ref().unwrap().files.files();
+    assert!(runs > 0 && fs::read(&given["share/two words.txt"].0.from).unwrap() == was, "{runs}");
+    drop(built);
+    fs::write(&mine, was).unwrap();
+    assert_eq!(for_all(InstallOptions::default()).1, 0);
+    let record = s.f.manager.dirs.programs().join("app/1.0.0.json");
+    let text = fs::read_to_string(&record).unwrap();
+    assert!(text.contains("\"toolchain\": \"0.1.0\""), "{text}");
+    fs::write(&record, text.replace("\"toolchain\": \"0.1.0\"", "\"toolchain\": \"0.0.9\"")).unwrap();
+    assert!(for_all(InstallOptions::default()).1 > 0, "another toolchain made it");
+    fs::write(&record, text).unwrap();
+    let (built, runs) = of(None, InstallOptions::default());
+    assert!(runs > 0 && built.version == "1.1.0", "{runs} {built:?}");
+}
+
+// The one program that --bin named is on record, so that the same can be installed again.
+#[test]
+fn the_program_that_was_named_is_on_record() {
+    let s = several();
+    s.script("true");
+    let bin = |bin| {
+        s.on(|e, dir| install_project(e, dir, ".", bin, InstallOptions::default())).0.unwrap();
+        s.on(|e, _| programs_list(e, None)).0.unwrap().remove(0)
+    };
+    let one = bin(Some("helper"));
+    assert_eq!((one.bin.as_deref(), one.command.file_name().unwrap().to_str(), one.other_commands.len()), (Some("helper"), Some("helper"), 0));
+    let all = bin(None);
+    assert_eq!((all.bin, all.other_commands.len()), (None, 1));
 }

@@ -65,11 +65,16 @@ sudo rack install --system NAME
 You build the program, with your own rights, and root only puts it in place: in `/opt/rattlerack`, with its command in `/usr/local/bin`. root runs
 nothing of it. `rack install --list` shows it to every user, and `sudo rack uninstall --system NAME` removes it.
 
+If you installed the program for yourself before, with the same toolchain, root takes that build, and nothing is built again.
+
 **If a program says that it may not make user namespaces**, by which a browser isolates its pages, install it so, and let it:
 
 ```sh
 sudo rack install --system --allow-user-namespaces NAME
 ```
+
+If you had installed it for yourself, then run `rack uninstall NAME`: your own copy comes first on `PATH`, and has no such leave. On a Linux that
+keeps user namespaces from programs, rack says all this after an install, with the command.
 
 Ubuntu lets a program make them only if a profile of AppArmor names it, and that is safe only where root alone can write. With the option, rack writes the
 profile, and says where. Give the option again when you update the program: without it, rack takes the leave back, and says so.

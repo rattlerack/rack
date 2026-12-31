@@ -828,11 +828,16 @@ What a program needs beside it, such as another program in C, fonts or other dat
 - **Who builds.** You do: rack starts itself again as the person who typed `sudo`, with their rights, home folder and session and with none of root's. So a build script never
   runs as root. root takes what was built, checks that it is a program and lies in its own folder, and puts it in place. That the program is what its source
   gives, root takes from you, as with `sudo make install`. A root that nobody is behind, as in a container, builds by itself, and then a build script has root's rights.
+- **What is not built again.** Where you have the program by its name in your own place, in the version and with the toolchain that would be taken now,
+  root takes a copy of that. It is built where a file of yours is no longer as it was built, something in it was revoked, you ask for `--force`, or you ask for
+  `--verify` and not every proof of yours was checked here. With `--path` it is built from the project as it is now, by `build`'s rules, which make nothing again that did not change.
 - **Which rack.** root runs only a rack that nobody but root can change, by its file or a folder above it. rack refuses another, and says how to give root a copy.
 - **The profile.** With `--allow-user-namespaces`, the program gets one where Linux has the setting `kernel.apparmor_restrict_unprivileged_userns`, whether or not it is on.
   Elsewhere none is needed, and rack says so. The profile is rack's own text. It lets the commands of the program make user namespaces, in each version, and
   keeps nothing else from them. It holds before a command leads to the program, and goes with it. If AppArmor refuses it, what was installed stays.
+  Where that setting is on and a program is installed without a profile, for you or for all, rack says after the install which command gives it one, since it cannot tell whether the program needs it.
 - **An update** is the same command again, with the same options: without `--allow-user-namespaces` the profile goes, and rack says so.
+  The commands that `rack install --list` gives have the option where the program has a profile, and `--bin NAME` where that named the program.
   `sudo rack uninstall --system NAME` removes it all. `rack self uninstall` leaves these programs.
 
 ## Files

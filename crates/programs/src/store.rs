@@ -43,6 +43,9 @@ pub struct Record {
     pub archive_sha256: Option<String>,
     /// The project's folder, for one that --path named.
     pub project: Option<String>,
+    /// The one program of that project that --bin named.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bin: Option<String>,
     pub cans: Vec<RecordedCan>,
     /// The SHA-256 of each file, by its path in the folder.
     pub files: BTreeMap<String, String>,
@@ -67,6 +70,11 @@ impl Record {
     /// Its commands, by name.
     pub fn commands(&self) -> Vec<String> {
         if self.commands.is_empty() { vec![self.name.clone()] } else { self.commands.clone() }
+    }
+
+    /// Whether the file `rel` of it can be started.
+    fn starts(&self, rel: &String) -> bool {
+        self.files.len() == 1 || self.executables.contains(rel)
     }
 }
 
@@ -375,6 +383,12 @@ impl Programs {
         let leads = |command: &String| matches!(self.leads_to(name, command), Ok((At::Ours, Some(folder))) if folder == installed.folder);
         let commands = record.commands();
         commands.iter().all(|c| leads(c) && runs(c)) && record.executables.iter().all(|rel| runs(rel)) && record.files.iter().all(same) && !more
+    }
+
+    /// The files of an installed version, by their paths in its folder.
+    pub fn files(&self, name: &str, folder: &str, record: &Record) -> BTreeMap<String, File> {
+        let dir = self.folder(name).join(folder);
+        record.files.keys().map(|rel| (rel.clone(), File { from: dir.join(rel), executable: record.starts(rel) })).collect()
     }
 
     /// None yet of the files of a version of the program `name`, beside its others, where [`Programs::put`] needs only to rename their folder. The

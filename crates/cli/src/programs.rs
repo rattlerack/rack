@@ -51,11 +51,11 @@ pub(crate) fn install(s: &Session) -> Result<Came> {
         let typed = if given.is_none() && dir.is_none() { Some(s.typed("program", "The program to install", "NAME, or NAME@VERSION")?) } else { None };
         return Ok(match system::install(s, given.or(typed.as_deref()), dir.as_deref(), opts)? {
             system::Installed::Told(status) => Came::Told(status),
-            system::Installed::Done(r, leave) => Came::To(installed(s, &r, path, Some(&leave)).into()),
+            system::Installed::Done(r, leave) => Came::To(installed(s, &r, given.or(typed.as_deref()), Some(&leave))?.into()),
         });
     }
     let r = built(s, given, dir.as_deref(), opts)?;
-    Ok(Came::To(installed(s, &r, path, None).into()))
+    Ok(Came::To(installed(s, &r, given, None)?.into()))
 }
 
 /// Builds the program `given`, or that of the project `path`, and puts it in place or hands it over, as `opts` has it.
@@ -68,7 +68,38 @@ pub(crate) fn built(s: &Session, given: Option<&str>, path: Option<&Path>, opts:
     rack_workflow::install(&workflow_env(s.ctx, s.manager()?)?, &name, version.as_deref(), opts)
 }
 
-fn installed(s: &Session, r: &InstallResult, path: Option<&str>, leave: Option<&LeaveGiven>) -> Answer {
+/// The command that installs `of`, for this user or for the whole computer, there with leave to make user namespaces if `namespaces`.
+fn install_line(system: bool, namespaces: bool, option: Option<&str>, of: &str) -> String {
+    let mut words = vec![if system { "sudo rack install --system" } else { "rack install" }.to_string()];
+    words.extend((system && namespaces).then(|| format!("--{}", system::NAMESPACES)));
+    words.extend(option.map(String::from));
+    words.push(of.into());
+    words.join(" ")
+}
+
+/// A project's program, as an install names it.
+fn of_project(dir: &str, bin: Option<&str>) -> String {
+    format!("--path {dir}{}", bin.map_or(String::new(), |bin| format!(" --bin {bin}")))
+}
+
+/// What to do if a program that has no leave to make user namespaces is refused them: said only where this Linux keeps them from it.
+fn refused_namespaces(s: &Session, name: &str, of: &str) -> Result<Option<String>> {
+    if !rack_programs::AppArmor::new(&s.manager()?.host.root).restricts_now() {
+        return Ok(None);
+    }
+    let install = install_line(true, true, None, of);
+    let how = if s.line.on("system") {
+        install
+    } else {
+        // This user's own copy would still come first on PATH. It goes last, since root takes that build.
+        let copy = system::copy_for_root(&s.ctx.program)?.map_or(String::new(), |copy| format!("{copy} && "));
+        format!("{copy}{install} && rack uninstall {name}")
+    };
+    Ok(Some(format!("if it says that it may not make user namespaces, which this Linux keeps from programs: `{how}` lets it")))
+}
+
+fn installed(s: &Session, r: &InstallResult, given: Option<&str>, leave: Option<&LeaveGiven>) -> Result<Answer> {
+    let of = s.line.one("path").map_or_else(|| given.unwrap_or(&r.name).to_string(), |dir| of_project(dir, s.line.one("bin")));
     let command = r.command.to_string_lossy().into_owned();
     let name = r.command.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let reach = reach(s, &name, &r.command);
@@ -101,24 +132,24 @@ fn installed(s: &Session, r: &InstallResult, path: Option<&str>, leave: Option<&
     let a = if r.not_proved.is_empty() {
         a
     } else {
-        let of = path.map_or(r.name.clone(), |dir| format!("--path {dir}"));
-        let of = if s.line.on("system") { format!("--system {of}") } else { of };
-        a.more(rack_workflow::not_whole(&r.name, &r.not_proved, &format!("`rack install --verify {of}` proves everything here, and installs it so")))
+        let verified = install_line(s.line.on("system"), s.line.on(system::NAMESPACES), Some("--verify"), &of);
+        a.more(rack_workflow::not_whole(&r.name, &r.not_proved, &format!("`{verified}` proves everything here, and installs it so")))
     };
     let a = if r.foreign.is_empty() { a } else { a.more(not_rattles(&r.foreign)) };
     let a = profile.iter().fold(a, |a, p| a.more(format!("AppArmor lets it make user namespaces, by {}, which goes with it", p.file.display())));
     let a = match leave {
-        Some(LeaveGiven::No { lost: true }) => a.more(format!("it may no longer make user namespaces, as the version before might: `--{}` lets it", system::NAMESPACES)),
+        Some(LeaveGiven::No { lost: true }) => a.more(format!("it may no longer make user namespaces, as the version before might: `{}` lets it", install_line(true, true, None, &of))),
         Some(LeaveGiven::NotNeeded) => a.more("this Linux keeps user namespaces from no program by its place, so it needs no profile"),
-        _ => a,
+        Some(LeaveGiven::By(_)) => a,
+        Some(LeaveGiven::No { lost: false }) | None => refused_namespaces(s, &r.name, &of)?.into_iter().fold(a, Answer::more),
     };
     let a = if r.other_commands.is_empty() { a } else { a.more(format!("its other commands are {}", r.other_commands.join(", "))) };
-    match reach {
+    Ok(match reach {
         Reach::First { hides: None } => a.more(format!("run it with `{name}`")),
         Reach::First { hides: Some(other) } => a.more(format!("run it with `{name}`, which was {} until now", other.display())),
         Reach::Behind(other) => a.more(format!("`{}` still runs {}, which comes first on PATH: `rack setup` puts rack's folder before it", name, other.display())),
         Reach::Nowhere => a.more(format!("its folder is not on this shell's PATH: `rack setup` puts it there; until then, run {command}")),
-    }
+    })
 }
 
 /// What is told of the programs in one that are not Rattle's.
@@ -205,18 +236,20 @@ fn shown(s: &Session, p: &ListedProgram) -> String {
     let more = if s.verbose() { p.toolchain.as_ref().map_or(String::new(), |t| format!("  toolchain {t}{}  {}", if p.proved { ", every proof checked here" } else { "" }, p.command.display())) } else { String::new() };
     let mut out = format!("{}  {}{from}{more}\n", paint(Paint::Name, &p.name), p.version.as_deref().unwrap_or("of a version that rack cannot read"));
     let mut say = |how: Paint, text: String| out.push_str(&format!("    {}\n", paint(how, &text)));
-    // A project's program is built again from where it is, and not from the registry.
-    let again = match &p.taken {
-        Some(Taken::Project(dir)) => format!("{rack} install{all} --force --path {}", dir.display()),
-        _ => format!("{rack} install{all} --force {}", p.name),
+    // A project's program is built again from where it is, and not from the registry, and each keeps what it was installed with.
+    let of = match &p.taken {
+        Some(Taken::Project(dir)) => of_project(&dir.to_string_lossy(), p.bin.as_deref()),
+        _ => p.name.clone(),
     };
+    let install = |option, of: &str| install_line(p.system, p.namespaces, option, of);
+    let again = install(Some("--force"), &of);
     match p.state {
         State::Whole => {}
         State::Damaged => say(Paint::Bad, format!("its files are not those that were built: `{again}` builds it again")),
         State::NoCommand => say(Paint::Bad, format!("{} is not its command: `{again}` builds it again, and `{rack} uninstall{all} {}` removes what is left", p.command.display(), p.name)),
     }
     if !p.not_proved.is_empty() {
-        let verified = again.replace("--force", "--verify");
+        let verified = install(Some("--verify"), &of);
         say(Paint::Doubtful, format!("it is not proved as a whole, without the proofs of {}: `{verified}` proves everything here", p.not_proved.join(", ")));
     }
     if s.verbose() && !p.foreign.is_empty() {
@@ -229,7 +262,7 @@ fn shown(s: &Session, p: &ListedProgram) -> String {
         say(if w.revoked { Paint::Bad } else { Paint::Doubtful }, format!("{what}{state}: {}{remedy}", w.reason));
     }
     if let Some(newer) = &p.newer {
-        say(Paint::Active, format!("{newer} is there: `{rack} install{all} {}` installs it", p.name));
+        say(Paint::Active, format!("{newer} is there: `{}` installs it", install(None, &p.name)));
     }
     out
 }

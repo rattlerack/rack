@@ -45,6 +45,20 @@ impl AppArmor {
         self.root.join(SETTING).exists()
     }
 
+    /// Whether it keeps them from such programs now.
+    pub fn restricts_now(&self) -> bool {
+        fs::read_to_string(self.root.join(SETTING)).is_ok_and(|set| set.trim() != "0")
+    }
+
+    /// Whether the program `name` has a profile that rack wrote.
+    pub fn gives(&self, name: &str) -> bool {
+        fs::read(self.file(name)).is_ok_and(|text| text.starts_with(MARK.as_bytes()))
+    }
+
+    fn file(&self, name: &str) -> PathBuf {
+        self.folder().join(format!("rack-{name}"))
+    }
+
     fn folder(&self) -> PathBuf {
         self.root.join("etc/apparmor.d")
     }
@@ -52,7 +66,7 @@ impl AppArmor {
     /// The profile of the program `name`, whose command lies at one of the paths that `attachment` names.
     pub fn profile(&self, name: &str, attachment: &str) -> Profile {
         let text = format!("{MARK}\nabi <abi/4.0>,\ninclude <tunables/global>\n\nprofile rack-{name} {attachment} flags=(unconfined) {{\n  userns,\n}}\n");
-        Profile { file: self.folder().join(format!("rack-{name}")), text }
+        Profile { file: self.file(name), text }
     }
 
     fn parse(&self, option: &str, file: &Path) -> Result<()> {

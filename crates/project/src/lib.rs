@@ -141,7 +141,11 @@ pub fn ensure_shared_dir(dir: &Path) -> Result<()> {
 /// Why another than this user and root could change what lies at `path`, by it or a folder above it; none where nobody could.
 pub fn written_by_others(path: &Path) -> Result<Option<String>> {
     // SAFETY: getuid has no preconditions and cannot fail.
-    let own = unsafe { libc::getuid() };
+    written_by_others_than(unsafe { libc::getuid() }, path)
+}
+
+/// Why another than the user `own` and root could change what lies at `path`, by it or a folder above it; none where nobody could.
+pub fn written_by_others_than(own: u32, path: &Path) -> Result<Option<String>> {
     for at in path.ancestors() {
         let info = fs::symlink_metadata(at).map_err(|e| Error::wrap(Code::Io, e, format!("cannot read {}", at.display())))?;
         let shown = at.display();
