@@ -196,6 +196,12 @@ fn a_full_scratch_is_told_by_its_room_alone() -> Outcome {
         said
     };
     assert_eq!(full(of("head -c 100000000 /dev/zero 2> /dev/null > /scratch/fill; sleep 0.05; rm /scratch/fill; exit 1")), "");
+    // So it is where there is room again at once, as Bazel makes it, which takes away what did not fit: here the shell that fills the
+    // scratch empties its file itself. A look every 5 ms missed about one in six of these.
+    let at_once = "part=$(printf '%*s' 1000000 ''); while printf %s \"$part\" >> /scratch/fill; do :; done 2> /dev/null; : > /scratch/fill; exit 1";
+    for _ in 0..40 {
+        assert_eq!(full(of(at_once)), "");
+    }
     let dir = Scratch::new("no-room-left");
     let said = full(ran(Spec { input: Some(large_input(&dir, 100 << 20)), command: cmd("echo ran"), ..Spec::default() }));
     assert!(said.contains("cannot stage the input"), "{said}");

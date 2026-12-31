@@ -280,11 +280,12 @@ pub struct Gather {
 pub const GATHERED: &str = "gathered";
 
 /// A scratch of `bytes` was full when at some look less than this was left of it: of 16 GiB, 16 MiB on Linux and 48 MiB on a Mac.
-/// It is not nothing at all, since the init looks only now and then. A Mac's disk besides refuses every write while it still shows
+/// It is not nothing at all, since the init looks from time to time. A Mac's disk besides refuses every write while it still shows
 /// room: 1.8 MiB of 64 MiB, 21 MiB of 1 GiB, and 32.1 MiB of 4 GiB and of 16 GiB, as measured on macOS 27.2 with disks like the
 /// sandbox's. The curve between those sizes is ours, not a documented one, with room for a refused write of 1 MiB.
-/// Two kinds of full scratch are missed, and end as the failure that came of them: one that has room again before the next look,
-/// 5 ms later, and one that refuses a single large reservation (fallocate) with room left.
+/// The init looks again before what was left can have been written, so it sees a scratch that is full for a moment only, unless the
+/// computer is so busy that the look itself comes late. Linux refuses one thing with room left: to reserve (fallocate) more for a file than
+/// the whole scratch holds. That ends as the failure that came of it.
 pub(crate) fn full_below(bytes: u64, mac: bool) -> u64 {
     bytes / 1024 + if mac { (bytes / 16).min(32 << 20) } else { 0 }
 }
