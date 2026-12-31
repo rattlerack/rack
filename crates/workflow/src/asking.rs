@@ -370,7 +370,7 @@ impl Run<'_> {
         let what = "the compiler's reading of the crates";
         let ended = self.s.run(self.cancel, &spec)?;
         let words = String::from_utf8_lossy(&said.lock().expect("the output is never poisoned")).into_owned();
-        if let Some(e) = ended.watchdog_ended(what).or_else(|| ended.limit_reached(what, &self.st.limits, self.st.jobs, &words)).or_else(|| ended.without_answer(what, &words)) {
+        if let Some(e) = ended.watchdog_ended(what, &self.st.limits).or_else(|| ended.limit_reached(what, &self.st.limits, self.st.jobs, &words)).or_else(|| ended.without_answer(what, &words)) {
             return Err(e);
         }
         if ended.exit_code != 0 {

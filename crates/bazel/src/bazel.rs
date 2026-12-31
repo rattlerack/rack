@@ -6,6 +6,7 @@ use std::fs::File;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use rack_progress::{Progress, Unit};
 use rack_failure::{Code, Error, Result};
@@ -289,6 +290,9 @@ impl Workspace {
         if let Some(script) = self.run_under.as_ref().filter(|_| command == "test") {
             argv.push(format!("--run_under={root}{script}"));
         }
+        if command == "test" {
+            argv.push(format!("--test_timeout={}", NO_TIMEOUT.as_secs()));
+        }
         argv.push("--".into());
         argv.extend(targets.iter().cloned());
         argv
@@ -364,7 +368,7 @@ impl Workspace {
             Ok(sizes) => o.sizes = sizes,
             Err(e) => return (Some(o), Err(e)),
         }
-        if let Some(e) = o.result.watchdog_ended(&format!("bazel {command}")) {
+        if let Some(e) = o.result.watchdog_ended(&format!("bazel {command}"), &self.limits) {
             let e = e.with("diagnostics", report::plain(&last_lines(&o.diagnostics, 20)));
             return (Some(o), Err(e));
         }
@@ -660,6 +664,10 @@ pub(crate) struct Events {
 /// The bound on the event file rack reads.
 const MAX_EVENTS_BYTES: u64 = 256 << 20;
 
+/// How long Bazel lets the tests of one crate take, which are one test to it and which it would end after 5 minutes. The limit that holds is rack's,
+/// on the whole run ([`Limits::timeout`]): its clock stands still while rack is stopped, and Bazel's does not, so Bazel's is far beyond it.
+const NO_TIMEOUT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
 #[derive(Deserialize, Default)]
 struct RawAction {
     #[serde(default)]
@@ -894,7 +902,7 @@ pub fn mod_graph(cancel: &Cancel, s: &dyn Confine, w: &Workspace) -> (Option<Out
         Err(e) => return (None, Err(e)),
     };
     let o = Outcome { result: res, failed_actions: vec![], tests: BTreeMap::new(), diagnostics: diagnostics.lock().unwrap().text(), test_logs: BTreeMap::new(), test_lists: BTreeMap::new(), export_dir: None, sizes: BTreeMap::new() };
-    if let Some(e) = o.result.watchdog_ended("bazel mod graph") {
+    if let Some(e) = o.result.watchdog_ended("bazel mod graph", &w.limits) {
         let e = e.with("diagnostics", report::plain(&last_lines(&o.diagnostics, 20)));
         return (Some(o), Err(e));
     }

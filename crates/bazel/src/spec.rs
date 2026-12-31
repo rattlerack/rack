@@ -390,9 +390,11 @@ impl RunResult {
         Some(unfinished(&format!("{what} {how}"), Some(self.exit_code)).with("diagnostics", crate::report::plain(&crate::bazel::last_lines(said, 20))))
     }
 
-    /// The failure of `what`, when the watchdog ended it.
-    pub fn watchdog_ended(&self, what: &str) -> Option<Error> {
-        self.ended().map(|why| Error::new(Code::Unfinished, format!("{what} was ended: {why}, {UNDECIDED}")))
+    /// The failure of `what`, which ran within `limits`, when the watchdog ended it.
+    pub fn watchdog_ended(&self, what: &str, limits: &Limits) -> Option<Error> {
+        let why = self.ended()?;
+        let why = if self.timed_out { format!("it ran past rack's limit of {}", in_words(limits.timeout)) } else { why.to_string() };
+        Some(Error::new(Code::Unfinished, format!("{what} was ended: {why}, {UNDECIDED}")))
     }
 
     /// A failure with the bytes that were left in the scratch, when they were few.
@@ -445,6 +447,15 @@ impl RunResult {
                 Over::Processes => "it had more processes and threads than its limit",
             })
         }
+    }
+}
+
+/// A time limit, in whole hours where it is some.
+fn in_words(time: Duration) -> String {
+    match time.as_secs() {
+        3600 => "1 hour".into(),
+        s if s >= 3600 && s % 3600 == 0 => format!("{} hours", s / 3600),
+        s => format!("{s} seconds"),
     }
 }
 
@@ -574,6 +585,16 @@ mod tests {
         for page in [include_str!("../../../docs/reference/cli.md"), include_str!("../../../docs/how-to/install-rack.md"), include_str!("../../../docs/how-to/troubleshoot.md")] {
             assert!(page.lines().any(|line| line.contains("kept in memory") && line.contains(&says)), "{says}");
         }
+    }
+
+    /// The failure says how long the run could take, and one that ended for something else says that.
+    #[test]
+    fn a_run_past_its_time_names_the_limit() {
+        let ended = |timed_out, limits| RunResult { exit_code: 137, timed_out, output_exceeded: !timed_out, ..Default::default() }.watchdog_ended("bazel test", limits).unwrap().to_string();
+        assert!(ended(true, &BUILD_LIMITS).contains("bazel test was ended: it ran past rack's limit of 4 hours, "), "{}", ended(true, &BUILD_LIMITS));
+        assert!(ended(true, &RUN_LIMITS).contains("it ran past rack's limit of 60 seconds, "));
+        assert!(ended(false, &BUILD_LIMITS).contains("bazel test was ended: it wrote more output than its limit, "));
+        assert!(RunResult::default().watchdog_ended("bazel test", &BUILD_LIMITS).is_none());
     }
 
     /// The pages that a person looks the limits up in give the ones that rack holds to.

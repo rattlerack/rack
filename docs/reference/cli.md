@@ -630,6 +630,14 @@ A NAME that no test has fails with `INVALID_ARGUMENT`, and so does one that only
 lists the project's tests, the closest first. It comes after the build, since the compiler is what knows every test, unless all
 the tests have passed and nothing has changed since.
 
+### How long tests may take
+
+- **One test** has 60 seconds. The toolchain's runner then ends it, says `timed out` as the reason, and goes on with the next test.
+- **All tests of a crate together** have no limit of their own. They run one after another, and count in the 4 hours that rack gives [a build](#confinement), its proofs included.
+  Past those rack ends the command with `UNFINISHED`, and the message names the limit.
+
+`rack.toml` has no line that changes either. Split a test that needs more than a minute into several.
+
 ### A project without tests
 
 A project needs no test: what is proved of it does not rest on one. A test is a function with `#[test]`, in any file under

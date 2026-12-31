@@ -19,7 +19,7 @@ use rack_transport::Cancel;
 use crate::Scratch;
 use crate::common::{cmd, input, run, test_limits};
 
-pub const TESTS: [Test; 17] = [
+pub const TESTS: [Test; 18] = [
     ("a_folder_lies_over_one_of_the_toolchains", a_folder_lies_over_one_of_the_toolchains),
     ("a_failed_command_leaves_the_sizes_of_its_folders", a_failed_command_leaves_the_sizes_of_its_folders),
     ("init_refuses_outside_the_sandbox", init_refuses_outside_the_sandbox),
@@ -35,6 +35,7 @@ pub const TESTS: [Test; 17] = [
     ("build_checks_proofs_and_tests_run", build_checks_proofs_and_tests_run),
     ("false_proof_fails_as_proof_failure", false_proof_fails_as_proof_failure),
     ("failing_test_fails_as_test_failure", failing_test_fails_as_test_failure),
+    ("bazel_ends_no_test_before_rack_does", bazel_ends_no_test_before_rack_does),
     ("a_long_message_is_kept_whole", a_long_message_is_kept_whole),
     ("t08_malicious_bazel_module_is_contained", t08_malicious_bazel_module_is_contained),
 ];
@@ -448,6 +449,34 @@ fn failing_test_fails_as_test_failure() -> Outcome {
     edit(&input.join("bounds/src/lib.rt"), "assert!(clamp(42, 10, 100) == 42);", "assert!(clamp(42, 10, 100) == 43);");
     let (o, err) = test(&Cancel::new(), &s, &workspace(&toolchain, &m, &input), &[], &targets(&["//bounds:bounds_test"]), &[], &dir.path().join("out"));
     want_failure(&o, err, Code::TestFailed, "//bounds:bounds_test");
+    Ok(())
+}
+
+// Bazel tells a test's program by TEST_TIMEOUT after how many seconds it ends it: 300, where nobody says otherwise, for all of a crate's tests.
+fn bazel_ends_no_test_before_rack_does() -> Outcome {
+    let (s, toolchain, m) = installed_toolchain()?;
+    let dir = Scratch::new("time-of-tests");
+    let input = fixture(&dir, &m);
+    // As rack writes the target, without a size.
+    edit(&input.join("bounds/BUILD.bazel"), "    size = \"small\",\n", "");
+    let script = input.join("told.sh");
+    fs::write(&script, "#!/bin/bash\necho \"Bazel ends it after $TEST_TIMEOUT s\"\nexec \"$@\"\n").unwrap();
+    fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let w = Workspace { run_under: Some(format!("{}/told.sh", rack_bazel::WORKSPACE_PATH)), ..workspace(&toolchain, &m, &input) };
+    let (o, err) = test(&Cancel::new(), &s, &w, &[], &targets(&["//bounds:bounds_test"]), &[], &dir.path().join("out"));
+    let o = o.unwrap();
+    if let Err(e) = err {
+        panic!("test: {e}\n{}", o.diagnostics);
+    }
+    let log = fs::read_to_string(&o.test_logs["//bounds:bounds_test"]).unwrap();
+    let after: u64 = log.split_once("Bazel ends it after ").and_then(|(_, rest)| rest.split_once(" s")).unwrap_or_else(|| panic!("{log}")).0.parse().unwrap();
+    assert!(after > BUILD_LIMITS.timeout.as_secs(), "Bazel ends a crate's tests after {after} s, and rack only after {:?}", BUILD_LIMITS.timeout);
+
+    // rack's own limit ends them, and says that it did.
+    fs::write(&script, "#!/bin/bash\nsleep 600\n").unwrap();
+    let short = Workspace { limits: Limits { timeout: Duration::from_secs(25), ..w.limits }, ..w };
+    let (o, err) = test(&Cancel::new(), &s, &short, &[], &targets(&["//bounds:bounds_test"]), &[], &dir.path().join("out2"));
+    want_failure(&o, err, Code::Unfinished, "bazel test was ended: it ran past rack's limit of 25 seconds");
     Ok(())
 }
 
