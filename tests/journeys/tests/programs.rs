@@ -335,6 +335,7 @@ fn a_program_that_may_be_refused_user_namespaces_is_told_with_the_way_out() {
         (&["install", "framed"][..], "framed", "framed"),
         (&["install", "framed@0.1.0", "--force"], "framed@0.1.0", "framed"),
         (&["install", "--path", "app", "--bin", "app"], "--path app --bin app", "app"),
+        (&["install", "--path", "app", "--verify"], "--verify --path app", "app"),
     ] {
         let lines = told(args);
         assert!(lines.len() == 1 && lines[0].contains(&format!("sudo rack install --system --allow-user-namespaces {of} && rack uninstall {name}` lets it")), "{args:?}: {lines:?}");
@@ -370,6 +371,50 @@ fn the_list_keeps_the_leave_that_a_changed_program_has() {
             assert!(said.contains(&want), "{want}: {said}");
         }
     }
+}
+
+// The command that the list gives for a changed file, a lost command or a newer version has each option that the program was installed with,
+// for this user and for the whole computer, and so has what an install without sudo says to type.
+#[test]
+fn a_changed_file_is_built_again_with_every_option_of_the_install() {
+    let w = world("install-list-options");
+    let list = |catalog| good(at(&w, catalog, &["install", "--list"])).stdout;
+    let (mine, all) = (w.at("home/.local/share/rattlerack/programs"), w.at("host/opt/rattlerack/programs/framed"));
+    good(at(&w, 2, &["install", "--verify", "framed"]));
+    // Only root installs for the whole computer: what it leaves is made here of the user's own.
+    fs::create_dir_all(all.join("0.1.0")).unwrap();
+    for file in ["0.1.0.json", "0.1.0/framed"] {
+        fs::copy(mine.join("framed").join(file), all.join(file)).unwrap();
+    }
+    for (at, text) in [("host/etc/apparmor.d/rack-framed", "# rack wrote this, and removes it with the program.\nprofile rack-framed {}\n"), ("host/usr/local/bin/.keep", "")] {
+        fs::create_dir_all(w.at(at).parent().unwrap()).unwrap();
+        fs::write(w.at(at), text).unwrap();
+    }
+    std::os::unix::fs::symlink(all.join("0.1.0/framed"), w.at("host/usr/local/bin/framed")).unwrap();
+    for own in [&mine.join("framed"), &all] {
+        fs::write(own.join("0.1.0/framed"), "#!/bin/sh\necho forged\n").unwrap();
+    }
+    good(at(&w, 3, &["search", "framed"]));
+    let said = list(3);
+    for command in ["rack install", "sudo rack install --system --allow-user-namespaces"] {
+        for want in [format!("not those that were built: `{command} --verify --force framed` builds it again"), format!("0.2.0 is there: `{command} --verify framed` installs it")] {
+            assert!(said.contains(&want), "{want}: {said}");
+        }
+    }
+    fs::remove_file(w.at("host/usr/local/bin/framed")).unwrap();
+    assert!(list(3).contains("is not its command: `sudo rack install --system --allow-user-namespaces --verify --force framed`"), "{}", list(3));
+
+    // A project's.
+    let w = world("install-list-options-project");
+    let list = || good(at(&w, 1, &["install", "--list"])).stdout;
+    good(at(&w, 1, &["install", "--path", "app", "--bin", "app", "--verify"]));
+    fs::write(w.at("home/.local/share/rattlerack/programs/app/0.1.0/app"), "forged").unwrap();
+    let of = format!("--path {} --bin app", w.at("app").display());
+    let said = list();
+    assert!(said.contains(&format!("`rack install --verify --force {of}` builds it again")), "{said}");
+    fs::remove_file(w.at("home/.local/share/rattlerack/bin/app")).unwrap();
+    assert!(list().contains(&format!("is not its command: `rack install --verify --force {of}` builds it again")), "{}", list());
+    refused(at(&w, 1, &["install", "--system", "--allow-user-namespaces", "--verify", "--force", "--path", "app", "--bin", "app"]), 2, &format!("`sudo rack install --system --allow-user-namespaces --verify --force {of}`"));
 }
 
 // What --bin named is named again.

@@ -427,3 +427,16 @@ fn the_program_that_was_named_is_on_record() {
     let all = bin(None);
     assert_eq!((all.bin, all.other_commands.len()), (None, 1));
 }
+
+// That --verify was given is on record too, for whom it is built, and is not where every proof was checked here without it.
+#[test]
+fn an_install_with_verify_is_on_record() {
+    let s = several();
+    s.script("true");
+    for verify in [false, true] {
+        s.on(|e, dir| install_project(e, dir, ".", None, InstallOptions { verify, ..Default::default() })).0.unwrap();
+        assert_eq!(s.on(|e, _| programs_list(e, None)).0.unwrap()[0].verify, verify);
+        let built = s.on(|e, dir| install_project(e, dir, ".", None, InstallOptions { verify, hand_over: true, ..Default::default() })).0.unwrap();
+        assert_eq!(built.parcel.unwrap().record.verify, verify);
+    }
+}

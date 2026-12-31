@@ -125,6 +125,8 @@ pub struct ListedProgram {
     pub foreign: Vec<String>,
     /// The one program of a project that --bin named.
     pub bin: Option<String>,
+    /// It was installed with --verify.
+    pub verify: bool,
     /// It has a profile of rack's, by which it may make user namespaces.
     pub namespaces: bool,
     /// The newest version that could be installed, where it is newer.
@@ -322,7 +324,7 @@ impl<'a> Held<'a> {
     }
 
     /// Puts what was built in place of what was there.
-    fn put(self, m: &Manifest, made: Made, from: Source) -> Result<InstallResult> {
+    fn put(self, m: &Manifest, made: Made, from: Source, verify: bool) -> Result<InstallResult> {
         let ToPut { files, commands, foreign, step } = made.taken;
         let record = Record {
             schema: 1,
@@ -332,6 +334,7 @@ impl<'a> Held<'a> {
             archive_sha256: from.archive_sha256,
             project: from.project.map(|p| p.to_string_lossy().into_owned()),
             bin: from.bin.map(String::from),
+            verify,
             cans: made.cans.into_iter().map(|c| RecordedCan { name: c.name, version: c.version }).collect(),
             files: BTreeMap::new(),
             executables: vec![],
@@ -381,7 +384,7 @@ pub fn install(e: &Env, name: &str, asked: Option<&str>, opts: InstallOptions) -
     if opts.hand_over && let Some((record, files)) = held.built_before(&cat, &record.archive.sha256, &toolchain, asked)? {
         e.progress.begin("install").done("handed over, as it was built for this user before");
         let r = held.recorded(&cat, &record);
-        let record = Record { installed_at: rack_schema::format_time(Time::now()), ..record };
+        let record = Record { installed_at: rack_schema::format_time(Time::now()), verify: opts.verify, ..record };
         return Ok(InstallResult { installed: true, parcel: Some(Parcel { record, files, held: held.lock }), ..r });
     }
     let work = e.manager.dirs.installing().join(name);
@@ -401,7 +404,7 @@ pub fn install(e: &Env, name: &str, asked: Option<&str>, opts: InstallOptions) -
     }
     let (m, made) = made.map_err(|err| relocated(err, &project, &logs))?;
     kept?;
-    held.put(&m, made, Source { archive_sha256: Some(record.archive.sha256.clone()), ..Default::default() })
+    held.put(&m, made, Source { archive_sha256: Some(record.archive.sha256.clone()), ..Default::default() }, opts.verify)
 }
 
 /// Fetches a program's can, unpacks it as a project in `dir` and builds it there with the toolchain.
@@ -575,7 +578,7 @@ pub fn install_project(e: &Env, dir: &Path, written: &str, bin: Option<&str>, op
     r.not_proved.retain(|c| !c.tests_alone);
     // Where nothing was built, how the last build came to its proofs is not known here.
     let proved = opts.verify || (r.not_proved.is_empty() && r.built.iter().all(|b| b.unchanged_since.is_none()) && r.results.is_none_or(|c| c.taken == 0));
-    held.put(&m, Made { taken, toolchain: r.toolchain, cans: lock.cans, proved, not_proved: r.not_proved, results: r.results }, Source { project: Some(&place.top), bin, ..Default::default() })
+    held.put(&m, Made { taken, toolchain: r.toolchain, cans: lock.cans, proved, not_proved: r.not_proved, results: r.results }, Source { project: Some(&place.top), bin, ..Default::default() }, opts.verify)
 }
 
 /// Uninstalls a program (rack uninstall NAME).
@@ -631,7 +634,7 @@ pub struct RevokedProgram {
 pub fn programs_list(e: &Env, cat: Option<&Catalog>) -> Result<Vec<ListedProgram>> {
     let apparmor = AppArmor::new(&e.manager.host.root);
     let of = |programs: &Programs, p: Program| {
-        let record = p.installed.as_ref().and_then(|i| i.record.clone());
+        let record = programs.on_record(&p);
         let published = record.as_ref().is_some_and(|r| r.archive_sha256.is_some());
         let newest = match cat.filter(|_| published).map(|cat| choose(e, cat, &p.name, None)) {
             Some(Ok((v, _))) => Some(v),
@@ -658,6 +661,7 @@ pub fn programs_list(e: &Env, cat: Option<&Catalog>) -> Result<Vec<ListedProgram
             toolchain: record.as_ref().map(|r| r.toolchain.clone()),
             newer: record.as_ref().and_then(newer),
             bin: record.as_ref().and_then(|r| r.bin.clone()),
+            verify: record.as_ref().is_some_and(|r| r.verify),
             namespaces: programs.is_system() && apparmor.gives(&p.name),
             name: p.name,
         }

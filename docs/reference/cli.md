@@ -837,7 +837,7 @@ What a program needs beside it, such as another program in C, fonts or other dat
   keeps nothing else from them. It holds before a command leads to the program, and goes with it. If AppArmor refuses it, what was installed stays.
   Where that setting is on and a program is installed without a profile, for you or for all, rack says after the install which command gives it one, since it cannot tell whether the program needs it.
 - **An update** is the same command again, with the same options: without `--allow-user-namespaces` the profile goes, and rack says so.
-  The commands that `rack install --list` gives have the option where the program has a profile, and `--bin NAME` where that named the program.
+  The commands that `rack install --list` gives have the option where the program has a profile, and `--verify` and `--bin NAME` where it was installed with them.
   `sudo rack uninstall --system NAME` removes it all. `rack self uninstall` leaves these programs.
 
 ## Files

@@ -33,6 +33,7 @@ pub(crate) fn record(name: &str, version: &str) -> Record {
         archive_sha256: Some("a".repeat(64)),
         project: None,
         bin: None,
+        verify: false,
         cans: vec![RecordedCan { name: "tincan".into(), version: "1.0.0".into() }],
         files: BTreeMap::new(),
         executables: vec![],

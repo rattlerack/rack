@@ -11,6 +11,7 @@ use rack_workflow::{InstallOptions, InstallResult, LeaveGiven, ListedProgram, St
 
 use crate::Context;
 use crate::json::J;
+use crate::line::Line;
 use crate::project::{counts_json, taken, workflow_env};
 use crate::speak::{Answer, Session};
 use crate::system;
@@ -68,17 +69,32 @@ pub(crate) fn built(s: &Session, given: Option<&str>, path: Option<&Path>, opts:
     rack_workflow::install(&workflow_env(s.ctx, s.manager()?)?, &name, version.as_deref(), opts)
 }
 
-/// The command that installs `of`, for this user or for the whole computer, there with leave to make user namespaces if `namespaces`.
-fn install_line(system: bool, namespaces: bool, option: Option<&str>, of: &str) -> String {
-    let mut words = vec![if system { "sudo rack install --system" } else { "rack install" }.to_string()];
-    words.extend((system && namespaces).then(|| format!("--{}", system::NAMESPACES)));
-    words.extend(option.map(String::from));
-    words.push(of.into());
-    words.join(" ")
+/// The options of an install, for the command that installs the program again.
+#[derive(Clone, Copy)]
+pub(crate) struct Given {
+    pub system: bool,
+    /// It goes with `system` alone.
+    pub namespaces: bool,
+    pub verify: bool,
+    pub force: bool,
+}
+
+impl Given {
+    pub(crate) fn to(line: &Line) -> Given {
+        Given { system: line.on("system"), namespaces: line.on(system::NAMESPACES), verify: line.on("verify"), force: line.on("force") }
+    }
+
+    /// The command that installs `of` with them.
+    pub(crate) fn command(self, of: &str) -> String {
+        let mut words = vec![if self.system { "sudo rack install --system" } else { "rack install" }.to_string()];
+        words.extend([(system::NAMESPACES, self.system && self.namespaces), ("verify", self.verify), ("force", self.force)].iter().filter(|(_, on)| *on).map(|(option, _)| format!("--{option}")));
+        words.push(of.into());
+        words.join(" ")
+    }
 }
 
 /// A project's program, as an install names it.
-fn of_project(dir: &str, bin: Option<&str>) -> String {
+pub(crate) fn of_project(dir: &str, bin: Option<&str>) -> String {
     format!("--path {dir}{}", bin.map_or(String::new(), |bin| format!(" --bin {bin}")))
 }
 
@@ -87,7 +103,7 @@ fn refused_namespaces(s: &Session, name: &str, of: &str) -> Result<Option<String
     if !rack_programs::AppArmor::new(&s.manager()?.host.root).restricts_now() {
         return Ok(None);
     }
-    let install = install_line(true, true, None, of);
+    let install = Given { system: true, namespaces: true, force: false, ..Given::to(s.line) }.command(of);
     let how = if s.line.on("system") {
         install
     } else {
@@ -132,13 +148,13 @@ fn installed(s: &Session, r: &InstallResult, given: Option<&str>, leave: Option<
     let a = if r.not_proved.is_empty() {
         a
     } else {
-        let verified = install_line(s.line.on("system"), s.line.on(system::NAMESPACES), Some("--verify"), &of);
+        let verified = Given { verify: true, force: false, ..Given::to(s.line) }.command(&of);
         a.more(rack_workflow::not_whole(&r.name, &r.not_proved, &format!("`{verified}` proves everything here, and installs it so")))
     };
     let a = if r.foreign.is_empty() { a } else { a.more(not_rattles(&r.foreign)) };
     let a = profile.iter().fold(a, |a, p| a.more(format!("AppArmor lets it make user namespaces, by {}, which goes with it", p.file.display())));
     let a = match leave {
-        Some(LeaveGiven::No { lost: true }) => a.more(format!("it may no longer make user namespaces, as the version before might: `{}` lets it", install_line(true, true, None, &of))),
+        Some(LeaveGiven::No { lost: true }) => a.more(format!("it may no longer make user namespaces, as the version before might: `{}` lets it", Given { namespaces: true, force: false, ..Given::to(s.line) }.command(&of))),
         Some(LeaveGiven::NotNeeded) => a.more("this Linux keeps user namespaces from no program by its place, so it needs no profile"),
         Some(LeaveGiven::By(_)) => a,
         Some(LeaveGiven::No { lost: false }) | None => refused_namespaces(s, &r.name, &of)?.into_iter().fold(a, Answer::more),
@@ -241,15 +257,15 @@ fn shown(s: &Session, p: &ListedProgram) -> String {
         Some(Taken::Project(dir)) => of_project(&dir.to_string_lossy(), p.bin.as_deref()),
         _ => p.name.clone(),
     };
-    let install = |option, of: &str| install_line(p.system, p.namespaces, option, of);
-    let again = install(Some("--force"), &of);
+    let given = Given { system: p.system, namespaces: p.namespaces, verify: p.verify, force: false };
+    let again = Given { force: true, ..given }.command(&of);
     match p.state {
         State::Whole => {}
         State::Damaged => say(Paint::Bad, format!("its files are not those that were built: `{again}` builds it again")),
         State::NoCommand => say(Paint::Bad, format!("{} is not its command: `{again}` builds it again, and `{rack} uninstall{all} {}` removes what is left", p.command.display(), p.name)),
     }
     if !p.not_proved.is_empty() {
-        let verified = install(Some("--verify"), &of);
+        let verified = Given { verify: true, ..given }.command(&of);
         say(Paint::Doubtful, format!("it is not proved as a whole, without the proofs of {}: `{verified}` proves everything here", p.not_proved.join(", ")));
     }
     if s.verbose() && !p.foreign.is_empty() {
@@ -262,7 +278,7 @@ fn shown(s: &Session, p: &ListedProgram) -> String {
         say(if w.revoked { Paint::Bad } else { Paint::Doubtful }, format!("{what}{state}: {}{remedy}", w.reason));
     }
     if let Some(newer) = &p.newer {
-        say(Paint::Active, format!("{newer} is there: `{}` installs it", install(None, &p.name)));
+        say(Paint::Active, format!("{newer} is there: `{}` installs it", given.command(&p.name)));
     }
     out
 }

@@ -15,6 +15,7 @@ use rack_programs::{Builder, Caller, builder};
 use rack_workflow::{InstallOptions, InstallResult, NotTakenOver, UninstallResult, hand_over, hand_over_failure, install_for_all, take_over, uninstall_for_all, LeaveGiven};
 use rack_transport::Cancel;
 
+use crate::programs::{Given, of_project};
 use crate::project::workflow_env;
 use crate::speak::Session;
 
@@ -54,14 +55,14 @@ fn person(uid: u32) -> Result<Person> {
     Ok(Person { name, uid, gid: entry.pw_gid, home: OsString::from_vec(home).into() })
 }
 
-/// Who builds, or why nobody can.
+/// Who builds, or why nobody can: `command` is what to type then.
 fn who_builds(s: &Session, command: &str) -> Result<Option<Person>> {
     if cfg!(not(target_os = "linux")) {
         return Err(Error::new(Code::InvalidArgument, "--system is for Linux: on a Mac, every user installs a program for themselves"));
     }
     let behind = (s.ctx.getenv)("SUDO_UID").and_then(|u| u.to_str()?.parse().ok()).filter(|uid: &u32| *uid != 0);
     match builder(Caller { root: euid() == 0, behind: behind.is_some() }) {
-        Builder::Nobody => Err(Error::new(Code::InvalidArgument, "only root can change what is installed for the whole computer").hint(format!("`sudo {command}`"))),
+        Builder::Nobody => Err(Error::new(Code::InvalidArgument, "only root can change what is installed for the whole computer").hint(format!("`{command}`"))),
         Builder::Root => Ok(None),
         Builder::Person => person(behind.expect("a person behind sudo")).map(Some),
     }
@@ -165,8 +166,8 @@ pub(crate) enum Installed {
 /// Installs the program `given`, or that of the project `path`, for the whole computer.
 pub(crate) fn install(s: &Session, given: Option<&str>, path: Option<&Path>, opts: InstallOptions) -> Result<Installed> {
     let namespaces = s.line.on(NAMESPACES);
-    let of = path.map_or_else(|| given.unwrap_or("NAME").to_string(), |p| format!("--path {}", p.display()));
-    let who = who_builds(s, &format!("rack install --system {}{of}", if namespaces { format!("--{NAMESPACES} ") } else { String::new() }))?;
+    let of = path.map_or_else(|| given.unwrap_or("NAME").to_string(), |p| of_project(&p.to_string_lossy(), s.line.one("bin")));
+    let who = who_builds(s, &Given::to(s.line).command(&of))?;
     let rack = check_own(&s.ctx.program)?;
     let e = workflow_env(s.ctx, s.manager()?)?;
     let built = match who {
@@ -193,7 +194,7 @@ pub(crate) fn install(s: &Session, given: Option<&str>, path: Option<&Path>, opt
 }
 
 pub(crate) fn uninstall(s: &Session, name: &str) -> Result<UninstallResult> {
-    who_builds(s, &format!("rack uninstall --system {name}"))?;
+    who_builds(s, &format!("sudo rack uninstall --system {name}"))?;
     uninstall_for_all(&workflow_env(s.ctx, s.manager()?)?, name)
 }
 

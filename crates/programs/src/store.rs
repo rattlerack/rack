@@ -46,6 +46,9 @@ pub struct Record {
     /// The one program of that project that --bin named.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bin: Option<String>,
+    /// It was installed with --verify.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub verify: bool,
     pub cans: Vec<RecordedCan>,
     /// The SHA-256 of each file, by its path in the folder.
     pub files: BTreeMap<String, String>,
@@ -368,6 +371,14 @@ impl Programs {
     pub fn all(&self) -> Result<Vec<Program>> {
         let all = names(&self.place.programs)?.into_iter().filter(|n| rack_schema::names::is_name(n)).map(|n| self.look(&n)).collect::<Result<Vec<_>>>()?;
         Ok(all.into_iter().filter(|p| p.at == At::Ours || p.folders.iter().any(|f| self.record(&p.name, f).is_some())).collect())
+    }
+
+    /// What is on record of a program: of the version that its command leads to, or, where that is gone, of the one that was installed last.
+    pub fn on_record(&self, p: &Program) -> Option<Record> {
+        match &p.installed {
+            Some(installed) => installed.record.clone(),
+            None => p.folders.iter().filter_map(|folder| self.record(&p.name, folder)).max_by(|a, b| a.installed_at.cmp(&b.installed_at)),
+        }
     }
 
     /// Whether the files of an installed version are those that were built, each as it was, with none more.
