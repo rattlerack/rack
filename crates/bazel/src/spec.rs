@@ -284,7 +284,7 @@ pub const GATHERED: &str = "gathered";
 /// room: 1.8 MiB of 64 MiB, 21 MiB of 1 GiB, and 32.1 MiB of 4 GiB and of 16 GiB, as measured on macOS 27.2 with disks like the
 /// sandbox's. The curve between those sizes is ours, not a documented one, with room for a refused write of 1 MiB.
 /// The init looks again before what was left can have been written, so it sees a scratch that is full for a moment only, unless the
-/// computer is so busy that the look itself comes late. Linux refuses one thing with room left: to reserve (fallocate) more for a file than
+/// computer is so busy that the look itself comes late; of one below 11 GiB, it may miss a moment of less than 100 us. Linux refuses one thing with room left: to reserve (fallocate) more for a file than
 /// the whole scratch holds. That ends as the failure that came of it.
 pub(crate) fn full_below(bytes: u64, mac: bool) -> u64 {
     bytes / 1024 + if mac { (bytes / 16).min(32 << 20) } else { 0 }

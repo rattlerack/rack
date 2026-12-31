@@ -18,7 +18,7 @@ use std::time::Duration;
 
 use crate::confine::{InitConfig, MAX_EXPORTED, ROOM_FD, STARTED_BYTE};
 use crate::inside::{DESCRIPTORS, guard, in_sandbox, probe};
-use crate::spec::{GATHERED, Gather, HOME_PATH, INPUT_PATH, SCRATCH_PATH, SIZES, TEMP_PATH, TOOLCHAIN_PATH, WORKSPACE_PATH, full_below, valid_link};
+use crate::spec::{GATHERED, Gather, HOME_PATH, INPUT_PATH, SCRATCH_PATH, SIZES, TEMP_PATH, TOOLCHAIN_PATH, WORKSPACE_PATH, valid_link};
 
 /// The init's own status when it, and not the command, fails.
 pub(crate) const FAILED: i32 = 125;
@@ -163,15 +163,15 @@ const LOOK_EVERY: Duration = Duration::from_millis(5);
 /// More bytes than all the processes of a computer write to its memory in a second.
 const FASTEST: u64 = 100 << 30;
 
-/// The shortest wait between two looks once the scratch was seen full. No look changes that any more, and the next ones only tell how little was left.
-const LOOK_WHEN_FULL: Duration = Duration::from_micros(100);
+/// The shortest wait between two looks. They take 3 to 4 % of a processor then; without a pause, just above what counts as full, they took 64 %.
+const LOOK_AT_MOST_EVERY: Duration = Duration::from_micros(100);
 
 /// How long the init waits for its next look when `free` bytes were left at the last one: less than it takes to write them, so that a
 /// scratch that is filled is seen on its way there, however soon there is room again. Bazel takes away at once what did not fit, and with a
-/// look every 5 ms many a full scratch was not seen. `full` is whether one of the looks has seen it full.
-fn next_look(free: u64, full: bool) -> Duration {
-    let written = Duration::from_secs_f64(free as f64 / FASTEST as f64);
-    written.max(if full { LOOK_WHEN_FULL } else { Duration::ZERO }).min(LOOK_EVERY)
+/// look every 5 ms many a full scratch was not seen. Of a scratch below 11 GiB the last bytes before it counts as full can be written within the
+/// shortest wait, at [`FASTEST`]: one that is full for less than that can still be missed.
+fn next_look(free: u64) -> Duration {
+    Duration::from_secs_f64(free as f64 / FASTEST as f64).clamp(LOOK_AT_MOST_EVERY, LOOK_EVERY)
 }
 
 /// A watch over the room in the scratch, in a thread that ends with this process.
@@ -184,15 +184,13 @@ struct Room {
 impl Room {
     fn watch(scratch: PathBuf) -> io::Result<Room> {
         let scratch = CString::new(scratch.into_os_string().into_vec())?;
-        let (free, bytes) = room_of(&scratch)?;
-        let least = Arc::new(AtomicU64::new(free));
-        let full_below = full_below(bytes, cfg!(target_os = "macos"));
+        let least = Arc::new(AtomicU64::new(free_bytes(&scratch)?));
         let (path, seen) = (scratch.clone(), least.clone());
         std::thread::Builder::new().spawn(move || {
             wake_on_time();
-            while let Ok((free, _)) = room_of(&path) {
-                let least = seen.fetch_min(free, Ordering::Relaxed).min(free);
-                std::thread::sleep(next_look(free, least < full_below));
+            while let Ok(free) = free_bytes(&path) {
+                seen.fetch_min(free, Ordering::Relaxed);
+                std::thread::sleep(next_look(free));
             }
         })?;
         Ok(Room { scratch, least })
@@ -200,7 +198,7 @@ impl Room {
 
     /// Looks once more, and tells rack the least room there was.
     fn tell(self) -> io::Result<()> {
-        let least = self.least.load(Ordering::Relaxed).min(room_of(&self.scratch)?.0);
+        let least = self.least.load(Ordering::Relaxed).min(free_bytes(&self.scratch)?);
         // SAFETY: the sandbox gives the init this descriptor, which nothing else here owns.
         unsafe { File::from_raw_fd(ROOM_FD) }.write_all(least.to_string().as_bytes())
     }
@@ -215,17 +213,17 @@ fn wake_on_time() {
     }
 }
 
-/// The bytes that a process may still write to the file system at a path, and all that it holds.
-fn room_of(path: &CStr) -> io::Result<(u64, u64)> {
+/// The bytes that a process may still write to the file system at a path.
+fn free_bytes(path: &CStr) -> io::Result<u64> {
     // SAFETY: an all-zero statfs is a valid value for the call to fill.
     let mut st: libc::statfs = unsafe { std::mem::zeroed() };
     // SAFETY: path is NUL-terminated and st a valid statfs, both alive for the call.
     if unsafe { libc::statfs(path.as_ptr(), &mut st) } != 0 {
         return Err(io::Error::last_os_error());
     }
-    // The types of these differ between systems.
+    // The types of both differ between systems.
     #[allow(clippy::unnecessary_cast)]
-    Ok((st.f_bavail as u64 * st.f_bsize as u64, st.f_blocks as u64 * st.f_bsize as u64))
+    Ok(st.f_bavail as u64 * st.f_bsize as u64)
 }
 
 /// Keeps every inherited descriptor but the standard three from the command the init runs.
