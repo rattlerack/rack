@@ -215,6 +215,8 @@ def step : Life → Event → Step
 
 /-- What is known when a question comes. -/
 structure Asking where
+  /-- Nothing says that the lock's toolchain has no such program. -/
+  has : Bool
   life : Life
   /-- It runs, with the interfaces that were prepared for this very lock. -/
   runs : Bool
@@ -235,11 +237,12 @@ inductive Put where
   | no
   deriving DecidableEq, Repr
 
-/-- Whether a question is put to the program. It is not started while a check
+/-- Whether a question is put to the program. Where the toolchain has none, no
+check brings one, so nothing is held back for it. It is not started while a check
 runs, for which it would wait: it would be late, and the text would be taken to be
 at fault. -/
 def put (a : Asking) : Put :=
-  if a.life = .off || a.endedOnThis then .no
+  if !a.has || a.life = .off || a.endedOnThis then .no
   else if a.runs then .asked
   else if a.checking then .notYet
   else if a.prepared then .asked

@@ -9,7 +9,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use rack_lsp::typing::answer::{Kind, Told};
-use rack_lsp::typing::program::{ANSWER, About, At, FIRST, Files, IDLE, MOST, Programs, Put, Said, Settled};
+use rack_lsp::typing::program::{ANSWER, About, At, FIRST, Files, IDLE, MOST, Programs, Put, Said, Settled, With};
 
 /// Reads questions as the program does, notes each in `log`, and runs `answer` at each that wants one: `$n`, `$version` and
 /// `$offset` are the question's. A Mac's bash is of version 3.2, whose `read` has no `-N`.
@@ -61,8 +61,12 @@ impl Bench {
     }
 
     fn put(&mut self, krate: &str, lock: &str, files: &Files, checking: bool) -> (Put, Vec<Settled>) {
+        self.put_with(krate, With { lock, lacks: None }, files, checking)
+    }
+
+    fn put_with(&mut self, krate: &str, with: With, files: &Files, checking: bool) -> (Put, Vec<Settled>) {
         let mut settled = vec![];
-        let put = self.programs.ask(self.now, &At { dir: self.dir.join(krate), folder: self.dir.join(krate), bin: None }, lock, files, "src/lib.rt", 5, 1, About::Place, checking, &mut settled);
+        let put = self.programs.ask(self.now, &At { dir: self.dir.join(krate), folder: self.dir.join(krate), bin: None }, with, files, "src/lib.rt", 5, 1, About::Place, checking, &mut settled);
         (put, settled)
     }
 
@@ -265,6 +269,25 @@ fn none_is_started_while_a_check_runs() {
     while b.hear().is_empty() {}
     assert_eq!(b.put("a", "another", &f, true), (Put::NotYet, vec![]));
     assert_eq!((b.starts("a"), b.programs.running()), (1, 1));
+}
+
+/// Where the toolchain has none, no check is waited for, and the log is told once for all crates.
+#[test]
+fn none_is_started_where_the_toolchain_has_none() {
+    let mut b = Bench::new("lacks", RIGHT);
+    let f = files(&[("src/lib.rt", "ab")]);
+    let with = With { lock: "lock", lacks: Some("0.3.58") };
+    for krate in ["a", "b"] {
+        for checking in [true, false, true] {
+            assert_eq!(b.put_with(krate, with, &f, checking), (Put::No, vec![]), "{krate} {checking}");
+            b.programs.checked(&b.dir.join(krate));
+        }
+    }
+    let log = b.programs.log();
+    assert!(log.len() == 1 && log[0].contains("toolchain 0.3.58 has no bin/rattle-names"), "{log:?}");
+    assert_eq!((b.starts("a"), b.programs.running()), (0, 0));
+    // Another toolchain has it.
+    assert!(b.ask("ab").is_some());
 }
 
 /// One that ends since another rack holds the project says nothing against the text, however often.

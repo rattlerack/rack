@@ -17,11 +17,10 @@ use rack_failure::{Code, Error, Result};
 use rack_workflow::{Compiled, Env};
 
 use super::answer::{self, MAX_ANSWER};
-use super::program::{BUSY, UNREADY};
+use super::program::{BUSY, PROGRAM, UNREADY};
 use super::question::{MAX_FILE, OUT_DIR, Question};
 
-/// The program in a toolchain, and what its folder is called inside.
-const PROGRAM: &str = "bin/rattle-names";
+/// What the program's folder is called inside.
 const TOOLS: &str = "tools";
 
 /// The largest crates measured take 110 MB. A run lives as long as somebody asks it, and `rack lsp` ends it when an answer is late.
@@ -39,8 +38,8 @@ const LIMITS: Limits = Limits {
 /// How long it waits for another rack that holds the project: less than `rack lsp` waits for a first answer, so that what is late is the program.
 pub const WAIT: Duration = Duration::from_secs(3);
 
-/// Runs it until `input` ends, or it does, and gives the status to exit with: [`UNREADY`] where the toolchain has no such program or no check has
-/// prepared what the crate names, and [`BUSY`] where another rack holds the project for longer than `e` waits.
+/// Runs it until `input` ends, or it does, and gives the status to exit with: [`UNREADY`] where no check has prepared what the crate names, and
+/// [`BUSY`] where another rack holds the project for longer than `e` waits. A toolchain without the program is an error: `rack lsp` asks for none there.
 pub fn serve(e: &Env, dir: &Path, bin: Option<&str>, mut input: impl Read + Send + 'static, output: impl Write + Send + 'static) -> Result<i32> {
     let unready = |why: &str| {
         eprintln!("{why}");
@@ -59,7 +58,7 @@ pub fn serve(e: &Env, dir: &Path, bin: Option<&str>, mut input: impl Read + Send
     let Some((l, _)) = rack_project::read_lock(&top)? else { return unready("the project has no rack.lock") };
     let inst = e.manager.hold_toolchain(&l.toolchain_id)?;
     let Some(digest) = inst.inventory()?.get(PROGRAM).cloned() else {
-        return unready(&format!("toolchain {} for {} has no {PROGRAM}, which tells the types", inst.id, e.manager.host.platform()));
+        return Err(Error::new(Code::ToolchainMissing, format!("toolchain {} for {} has no {PROGRAM}, which tells the types", inst.id, e.manager.host.platform())));
     };
     let program = inst.dir.join(PROGRAM);
     // Only what was installed is run (S04).

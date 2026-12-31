@@ -2,7 +2,7 @@
 //! file again only when it changed. A run that is late, ends or answers what no answer can be costs the question it had, and [`decide`]
 //! says when the next is started. Nothing here waits: what a run says comes through [`Hear`], from its threads.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ExitStatus};
@@ -28,6 +28,9 @@ const REMEMBERED: usize = 256;
 /// How long a run has to end by itself when it is told to. On a Mac it waits up to 5 s for its processes and then detaches its disk, which takes
 /// half a second when nothing else is done: killed before that, it leaves the disk attached until another rack takes its place.
 const GRACE: Duration = Duration::from_secs(if cfg!(target_os = "macos") { 10 } else { 2 });
+
+/// The program in a toolchain.
+pub const PROGRAM: &str = "bin/rattle-names";
 
 /// The status with which a run ends that cannot begin until a check has prepared what the crate names.
 pub const UNREADY: i32 = 75;
@@ -118,6 +121,15 @@ pub struct At {
     pub bin: Option<String>,
 }
 
+/// What the crate that is asked about is compiled with.
+#[derive(Debug, Clone, Copy)]
+pub struct With<'a> {
+    /// What tells one rack.lock from another.
+    pub lock: &'a str,
+    /// The lock's toolchain, where it is known to have no such program.
+    pub lacks: Option<&'a str>,
+}
+
 /// Those of every crate that is asked about, by where it lies.
 pub struct Programs {
     start: Start,
@@ -125,33 +137,40 @@ pub struct Programs {
     all: BTreeMap<PathBuf, Program>,
     runs: u64,
     questions: u64,
+    /// The toolchains without the program that the log was told of.
+    lacking: BTreeSet<String>,
     /// What the log gets.
     said: Vec<String>,
 }
 
 impl Programs {
     pub fn new(start: Start, hear: Hear) -> Programs {
-        Programs { start, hear, all: BTreeMap::new(), runs: 0, questions: 0, said: vec![] }
+        Programs { start, hear, all: BTreeMap::new(), runs: 0, questions: 0, lacking: BTreeSet::new(), said: vec![] }
     }
 
-    /// Asks about a byte of a file, if it is to be asked, and `checking` says whether a check of the project runs. `lock` tells one rack.lock from
-    /// another: a run that was given another's interfaces is ended first. What that leaves unanswered is added to `settled`.
+    /// Asks about a byte of a file, if it is to be asked, and `checking` says whether a check of the project runs. A run that
+    /// was given the interfaces of another lock is ended first. What that leaves unanswered is added to `settled`.
     #[allow(clippy::too_many_arguments)]
-    pub fn ask(&mut self, now: Instant, at: &At, lock: &str, files: &Files, path: &str, version: i64, offset: usize, about: About, checking: bool, settled: &mut Vec<Settled>) -> Put {
-        self.asked(now, at, lock, files, path, version, offset, about, checking, settled).unwrap_or(Put::No)
+    pub fn ask(&mut self, now: Instant, at: &At, with: With, files: &Files, path: &str, version: i64, offset: usize, about: About, checking: bool, settled: &mut Vec<Settled>) -> Put {
+        self.asked(now, at, with, files, path, version, offset, about, checking, settled).unwrap_or(Put::No)
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn asked(&mut self, now: Instant, at: &At, lock: &str, files: &Files, path: &str, version: i64, offset: usize, about: About, checking: bool, settled: &mut Vec<Settled>) -> Option<Put> {
+    fn asked(&mut self, now: Instant, at: &At, With { lock, lacks }: With, files: &Files, path: &str, version: i64, offset: usize, about: About, checking: bool, settled: &mut Vec<Settled>) -> Option<Put> {
         let (text, dir) = (files.get(path)?.clone(), at.dir.as_path());
         // The program would end at more than it takes.
         if text.len() > MAX_FILE || files.keys().any(|f| f.len() > MAX_NAME) || files.values().map(|t| t.len()).sum::<usize>() > MAX_CRATE {
             return None;
         }
+        if let Some(id) = lacks
+            && self.lacking.insert(id.into())
+        {
+            self.said.push(format!("toolchain {id} has no {PROGRAM}, which tells the types: the source alone says what is shown of a name"));
+        }
         let p = self.all.entry(dir.into()).or_insert_with(|| Program { life: Life::On, ends: VecDeque::new(), ended_on: VecDeque::new(), unready: false, run: None, last: now });
         let ended_on_this = !p.ended_on.is_empty() && p.ended_on.contains(&digest(path, &text));
         let runs = p.run.as_ref().is_some_and(|r| r.lock == lock);
-        match decide::put(Asking { life: p.life, runs, checking, prepared: !p.unready, ended_on_this }) {
+        match decide::put(Asking { has: lacks.is_none(), life: p.life, runs, checking, prepared: !p.unready, ended_on_this }) {
             decide::Put::Asked => {}
             decide::Put::NotYet => return Some(Put::NotYet),
             decide::Put::No => return None,

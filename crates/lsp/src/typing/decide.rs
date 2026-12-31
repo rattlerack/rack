@@ -203,6 +203,8 @@ pub fn step(life: Life, event: Event) -> (Life, bool) {
 /// What is known when a question comes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Asking {
+    /// Nothing says that the lock's toolchain has no such program.
+    pub has: bool,
     pub life: Life,
     /// It runs, with the interfaces that were prepared for this very lock.
     pub runs: bool,
@@ -223,10 +225,10 @@ pub enum Put {
     No,
 }
 
-/// Whether a question is put to the program. It is not started while a check runs, for which it would wait: it would be late, and the text would
+/// Whether a question is put to the program. Where the toolchain has none, no check brings one, so nothing is held back for it. It is not started while a check runs, for which it would wait: it would be late, and the text would
 /// be taken to be at fault.
 pub fn put(a: Asking) -> Put {
-    if a.life == Life::Off || a.ended_on_this {
+    if !a.has || a.life == Life::Off || a.ended_on_this {
         Put::No
     } else if a.runs {
         Put::Asked

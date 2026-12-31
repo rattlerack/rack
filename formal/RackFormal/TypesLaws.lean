@@ -273,29 +273,30 @@ theorem step_save_brings_back : SaveBringsBack step := by
     · simp [step, h]
     · simp [step, h]; omega
 
-/-- It is never asked about a text that ended it, or while it is left alone; nor
-started before a check has prepared what it is given, or while one runs. -/
+/-- It is never asked where the toolchain has none, about a text that ended it, or
+while it is left alone; nor started before a check has prepared what it is given, or while one runs. -/
 @[lungo_spec "lungo.state"]
 def AsksOnlyWhatIsSafe (p : Putting) : Prop :=
   ∀ a, p a = .asked ↔
-    a.life = .on ∧ a.endedOnThis = false ∧
+    a.has = true ∧ a.life = .on ∧ a.endedOnThis = false ∧
       (a.runs = true ∨ (a.checking = false ∧ a.prepared = true))
 
-/-- A question is held back for a check alone; and the same one is asked once the
-check has ended and prepared what there is to give. -/
+/-- A question is held back for a check alone, and only where the toolchain has the
+program; and the same one is asked once the check has ended and prepared what
+there is to give. -/
 @[lungo_spec "lungo.state"]
 def AsksAfterTheCheck (p : Putting) : Prop :=
   ∀ a, p a = .notYet →
-    a.checking = true ∧ p { a with checking := false, prepared := true } = .asked
+    a.has = true ∧ a.checking = true ∧ p { a with checking := false, prepared := true } = .asked
 
 @[lungo_claim "lungo.law" subject put spec AsksOnlyWhatIsSafe]
 theorem put_only_what_is_safe : AsksOnlyWhatIsSafe put := by
-  rintro ⟨l, r, c, f, e⟩
-  cases l <;> cases r <;> cases c <;> cases f <;> cases e <;> simp [put]
+  rintro ⟨h, l, r, c, f, e⟩
+  cases h <;> cases l <;> cases r <;> cases c <;> cases f <;> cases e <;> simp [put]
 
 @[lungo_claim "lungo.law" subject put spec AsksAfterTheCheck]
 theorem put_after_the_check : AsksAfterTheCheck put := by
-  rintro ⟨l, r, c, f, e⟩
-  cases l <;> cases r <;> cases c <;> cases f <;> cases e <;> simp [put]
+  rintro ⟨h, l, r, c, f, e⟩
+  cases h <;> cases l <;> cases r <;> cases c <;> cases f <;> cases e <;> simp [put]
 
 end Rack.Types

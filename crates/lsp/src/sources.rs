@@ -19,6 +19,7 @@ use rack_transport::Cas;
 
 use crate::lies::Lies;
 use crate::goals::{Member, Texts};
+use crate::typing::program::PROGRAM;
 
 /// Where the locked cans' files are for the editor to open, in the project's home.
 pub const CANS: &str = "editor/cans";
@@ -62,26 +63,46 @@ pub fn toolchain_of(file: &Path, stores: &Stores) -> Option<String> {
 /// The library of a toolchain: its crates and what each is called.
 type Shelf = Rc<Vec<(String, Rc<Known>)>>;
 
-/// The libraries that were read, by the toolchain: projects share them.
+/// What was read of the toolchains, by their ids: projects share it.
 #[derive(Default)]
-pub struct Libraries(HashMap<String, Shelf>);
+pub struct Libraries {
+    shelves: HashMap<String, Shelf>,
+    /// Whether each has the program that tells types.
+    tells_types: HashMap<String, bool>,
+}
 
 impl Libraries {
     fn get(&mut self, id: &str, stores: &Stores) -> Result<Shelf, String> {
-        if let Some(known) = self.0.get(id) {
+        if let Some(known) = self.shelves.get(id) {
             return Ok(known.clone());
         }
         let read = Rc::new(library(id, &stores.toolchains.join(id))?);
-        self.0.insert(id.into(), read.clone());
+        self.shelves.insert(id.into(), read.clone());
         Ok(read)
     }
+
+    /// Whether a toolchain is installed whose inventory has no program that tells types. Of one that cannot be read nothing is known.
+    pub fn lacks_types(&mut self, id: &str, stores: &Stores) -> bool {
+        if let Some(tells) = self.tells_types.get(id) {
+            return !tells;
+        }
+        let Ok(inventory) = inventory(&stores.toolchains.join(id)) else { return false };
+        let tells = inventory.contains_key(PROGRAM);
+        self.tells_types.insert(id.into(), tells);
+        !tells
+    }
+}
+
+/// The files of a toolchain, with their digests, as it was installed.
+fn inventory(dir: &Path) -> Result<rack_toolchain::Inventory, String> {
+    let data = fs::read(dir.join(rack_schema::TOOLCHAIN_INVENTORY_NAME)).map_err(|_| format!("no toolchain is installed in {}", dir.display()))?;
+    rack_toolchain::parse_inventory(&data).map_err(|e| e.to_string())
 }
 
 /// Reads the library's crates in a toolchain's folder.
 fn library(id: &str, dir: &Path) -> Result<Vec<(String, Rc<Known>)>, String> {
     let damaged = |file: &str| rack_toolchain::damaged(id, format!("its {file} is not as it was installed")).to_string();
-    let inventory = fs::read(dir.join(rack_schema::TOOLCHAIN_INVENTORY_NAME)).map_err(|_| format!("no toolchain is installed in {}", dir.display()))?;
-    let inventory = rack_toolchain::parse_inventory(&inventory).map_err(|e| e.to_string())?;
+    let inventory = inventory(dir)?;
     let mut crates: BTreeMap<&str, BTreeMap<String, String>> = BTreeMap::new();
     for (path, digest) in &inventory {
         let Some((name, file)) = path.strip_prefix(LIBRARY).and_then(|p| p.strip_prefix('/')).and_then(|p| p.split_once('/')) else { continue };

@@ -100,14 +100,14 @@ fn when_it_is_left_alone_agrees() {
             let (next, tells) = step(l, e);
             assert_eq!((life(next), tells), (want.life, want.tells), "{l:?} {e:?}");
         }
-        for bits in 0..16 {
-            let a = Asking { life: l, runs: bits & 1 != 0, checking: bits & 2 != 0, prepared: bits & 4 != 0, ended_on_this: bits & 8 != 0 };
+        for bits in 0..32 {
+            let a = Asking { has: bits & 16 != 0, life: l, runs: bits & 1 != 0, checking: bits & 2 != 0, prepared: bits & 4 != 0, ended_on_this: bits & 8 != 0 };
             let becomes = match put(a) {
                 Put::Asked => formal::Put::Asked,
                 Put::NotYet => formal::Put::NotYet,
                 Put::No => formal::Put::No,
             };
-            assert_eq!(becomes, formal::put(formal::Asking { life: life(l), runs: a.runs, checking: a.checking, prepared: a.prepared, ended_on_this: a.ended_on_this }), "{a:?}");
+            assert_eq!(becomes, formal::put(formal::Asking { has: a.has, life: life(l), runs: a.runs, checking: a.checking, prepared: a.prepared, ended_on_this: a.ended_on_this }), "{a:?}");
         }
     }
 }

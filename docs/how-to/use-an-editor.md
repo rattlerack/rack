@@ -169,7 +169,8 @@ text as you type it, with an error elsewhere in the file too.
 
 It needs two things:
 
-- **A toolchain with `bin/rattle-names`.** Toolchain 0.3.58 and those before it have none, and neither has a Mac's: there the source alone answers.
+- **A toolchain with `bin/rattle-names`.** Toolchain 0.3.58 and those before it have none, and neither has a Mac's: there the source alone answers, and the log of the language
+  server says so once.
 - **A check of the project**, since you last changed `rack.lock` or the toolchain. The editor starts one when you open a file; the types come once
   it has ended. Until then the editor says of a name that they are on their way: point at it again after the check.
 

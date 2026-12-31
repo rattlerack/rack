@@ -19,7 +19,7 @@ use crate::typing::answer::Told;
 use crate::typing::decide::{self, Comes, Reply, Wait};
 use crate::typing::join::Place;
 use crate::typing::offer::{self, Takes, Typed};
-use crate::typing::program::{About as Of, At, Files, Programs, Put, Said, Settled};
+use crate::typing::program::{About as Of, At, Files, Programs, Put, Said, Settled, With};
 use crate::{layout, place, proofs, wire};
 
 /// What the server runs with.
@@ -811,7 +811,9 @@ impl<W: Write> Server<W> {
         let at = At { dir: m.lies.dir, folder: m.folder, bin: m.program.then_some(m.asked) };
         let version = params["textDocument"]["uri"].as_str().and_then(|u| self.docs.get(u)).and_then(|d| d.version.as_i64()).unwrap_or(0);
         let mut settled = Vec::new();
-        let put = self.programs.ask(Instant::now(), &at, &lock, &files, &path, version, byte, wanted.about(), checking, &mut settled);
+        let toolchain = rack_project::read_lock(&top).ok().flatten().map(|(l, _)| l.toolchain_id);
+        let lacks = toolchain.as_deref().filter(|id| self.libraries.lacks_types(id, &self.setup.stores));
+        let put = self.programs.ask(Instant::now(), &at, With { lock: &lock, lacks }, &files, &path, version, byte, wanted.about(), checking, &mut settled);
         self.settle(settled)?;
         Ok(match put {
             Put::Asked(n) => Asks::Waits(n, Box::new(AskedOf { id: Value::Null, params: params.clone(), wanted, wait: Wait::Waits, text, dir: at.dir, files, lock })),

@@ -6,7 +6,7 @@ mod editor;
 use std::fs;
 use std::time::{Duration, Instant};
 
-use editor::{COMING, Editor, install, lock, text};
+use editor::{COMING, Editor, install, install_with, lock, text};
 use rack_lsp::typing::program::{BUSY, FIRST};
 use rack_registrytest::Library;
 use serde_json::{Value, json};
@@ -299,7 +299,57 @@ fn a_type_comes_after_another_rack_lets_go_of_the_project() {
     assert!(hover(&mut e, LIB, "tooth.^grow").unwrap().contains("Gives `u8` here"));
 }
 
-/// Without a program, or before a check has prepared anything, all is as the names alone have it, and the log says so once.
+/// Where the toolchain has no program that tells types, none is said to come, before, during or after a check: the source alone answers. The log says
+/// once what is lacking, and names no check to wait for.
+#[test]
+fn a_toolchain_without_the_program_promises_nothing() {
+    let mut e = opened("lacks", |e| {
+        e.put("hold", "");
+        install_with(e, "0.3.58", "One or none.", &[]);
+        // As the real one, which finds no program once it may look.
+        e.put("types", "echo started >> \"$1/starts\"; echo 'toolchain 0.3.58 has no bin/rattle-names' >&2; exit 75");
+    });
+    let logged = std::cell::RefCell::new(Vec::new());
+    let ask = |e: &mut Editor, method: &str, around: &str| {
+        let place = at(e, LIB, around);
+        let id = e.send(method, place);
+        let m = e.hear("answer", |m| {
+            if m["method"] == "window/logMessage" {
+                logged.borrow_mut().push(text(&m["params"]["message"]).to_string());
+            }
+            m["id"] == id && m["method"].is_null()
+        });
+        m["result"].clone()
+    };
+    let by_the_source = |e: &mut Editor, when: &str| {
+        assert_eq!(ask(e, "textDocument/hover", "tooth.^grow"), Value::Null, "{when}");
+        let named = ask(e, "textDocument/hover", "{ ^once() }");
+        let named = text(&named["contents"]["value"]);
+        assert!(named.contains("Chews once.") && !named.contains(COMING), "{when}: {named}");
+        assert!(ask(e, "textDocument/completion", "{ on^ce() }").to_string().contains("once"), "{when}");
+    };
+    let checks = |e: &mut Editor| e.panel("p/src/lib.rt", 1)["checking"] == true;
+
+    assert!(checks(&mut e));
+    by_the_source(&mut e, "while the first check runs");
+    fs::remove_file(e.dir.join("hold")).unwrap();
+    e.idle("p/src/lib.rt");
+    by_the_source(&mut e, "after it");
+    e.put("hold", "");
+    let saved = json!({"textDocument": {"uri": e.uri("p/src/lib.rt")}});
+    e.tell("textDocument/didSave", saved);
+    assert!(checks(&mut e));
+    by_the_source(&mut e, "while a later check runs");
+    fs::remove_file(e.dir.join("hold")).unwrap();
+    e.idle("p/src/lib.rt");
+    by_the_source(&mut e, "after that");
+
+    let logged = logged.borrow();
+    assert!(logged.len() == 1 && logged[0].contains("toolchain 0.3.58 has no bin/rattle-names") && !logged[0].contains("check"), "{logged:?}");
+    assert!(!e.dir.join("starts").exists(), "it was started");
+}
+
+/// Before a check has prepared anything, all is as the names alone have it, and the log says so once.
 #[test]
 fn before_a_check_the_names_alone_answer() {
     let mut e = open("none");

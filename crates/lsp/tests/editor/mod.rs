@@ -311,8 +311,14 @@ pub fn lock(e: &Editor, toolchain: &str, cans: &[Library]) {
     fs::write(e.dir.join("p/rack.lock"), rack_project::encode_lock(&l).unwrap()).unwrap();
 }
 
-/// Installs a toolchain that has nothing but the library, whose `Option` has these words.
+/// Installs a toolchain that has nothing but the library, whose `Option` has these words, and a program that tells types, which is never run: the
+/// script `types` stands in its place.
 pub fn install(e: &Editor, id: &str, about: &str) {
+    install_with(e, id, about, &[("bin/rattle-names", "")]);
+}
+
+/// The same with these files beside the library, and no others.
+pub fn install_with(e: &Editor, id: &str, about: &str, beside: &[(&str, &str)]) {
     let files = [
         ("core/src/lib.rt", "pub mod prelude; pub mod option; mod macros;".to_string()),
         ("core/src/macros.rt", "/// Ends the program unless it holds.\n#[macro_export]\nmacro_rules! assert { ($c:expr) => { if $c {} }; }\n".into()),
@@ -321,7 +327,8 @@ pub fn install(e: &Editor, id: &str, about: &str) {
         ("std/src/lib.rt", "pub mod prelude; #[macro_export] macro_rules! assert { ($c:expr) => { if $c {} }; }".into()),
         ("std/src/prelude.rt", "pub mod unconfined { pub use crate::assert; }".into()),
     ];
-    let entries: BTreeMap<String, Entry> = files.into_iter().map(|(f, t)| (format!("rattle/library/{f}"), Entry::file(t))).collect();
+    let beside = beside.iter().map(|(f, t)| (f.to_string(), Entry::file(*t)));
+    let entries: BTreeMap<String, Entry> = files.into_iter().map(|(f, t)| (format!("rattle/library/{f}"), Entry::file(t))).chain(beside).collect();
     let dir = e.dir.join("toolchains").join(id);
     for (f, entry) in &entries {
         fs::create_dir_all(dir.join(f).parent().unwrap()).unwrap();
