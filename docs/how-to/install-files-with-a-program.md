@@ -1,5 +1,5 @@
 ---
-title: Install files with a program
+title: Install files with a Rattle program
 description: Have a build script leave a C program, fonts or other files, and install them together with your Rattle programs by rack install.
 order: 20
 ---

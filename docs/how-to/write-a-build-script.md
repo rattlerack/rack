@@ -162,7 +162,7 @@ If `rack lock` says that two crates bring the same library, have all use one of 
 ## Leave files for the installed program
 
 A program may need files beside it once it is installed, or another program in C. What the script leaves in the folder `RACK_INSTALL_DIR`, `rack install`
-puts beside the program: [Install files with a program](install-files-with-a-program.md).
+puts beside the program: [Install files with a Rattle program](install-files-with-a-program.md).
 
 ## When it fails
 
