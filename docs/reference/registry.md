@@ -451,7 +451,7 @@ Each can has a page on [rattlerack.com](https://rattlerack.com):
 | Address | Contents |
 |---|---|
 | `/cans` | every can by its newest active version, with its description, licence, toolchains and status, and a search that [reads words](#how-a-search-reads-words) as `rack search` does |
-| `/cans/NAME`, `/cans/NAME/VERSION` | the can's README, a link to its source at the published commit, versions, status and reason, licence, dependencies, dependents, toolchains, archive and proof reports; and, for a version that a [recipe](#recipes) packages, that the registry adds the packaging, with a link to the recipe |
+| `/cans/NAME`, `/cans/NAME/VERSION` | the can's README, a link to its source at the published commit, versions, status and reason, licence, dependencies, dependents, toolchains, archive and proof reports; and, for a version that a [recipe](#recipes) packages, that the registry adds the packaging, with links to the recipe's files; and the [`packages`](#the-index-of-cans) that a build of it needs on the computer, by their names on Ubuntu, where there are any |
 | `/cans/NAME/docs`, `/cans/NAME/VERSION/docs` | [its documentation](#where-a-crates-documentation-is) |
 | `/cans/NAME/VERSION/source` | the files of its archive |
 
