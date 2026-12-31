@@ -166,13 +166,14 @@ allowances = [
 | `calls_named [ "openat", "close" ]` | what `allocations` lets them, and make the system calls of these names. The word is from `RattleGenerated.Prelude.Allowed` |
 | `unrestricted`, or no line | anything |
 
-A function that does more than its allowance has an open goal whose name ends in `-effects`. When a panic may happen is not
+A function that does more than its allowance has an open goal whose name ends in `-effects`. In Rust's dialect an operator that can
+fail, as by an overflow, counts as doing anything, and its goal ends in `-allowed`, as `add-allowed` does. When a panic may happen is not
 declared here: a function's contract says that. The tests are functions of the crate too. In a module `tests`, a line
 `("tests", unrestricted)` frees them.
 
 Without the file, Rattle takes every function as able to do anything, and a crate that limits its own functions cannot call
-them. `can prepare` then warns, naming the can, the file and that cost, and goes on: Rattle requires no such file, and some
-functions may rightly do anything. `("", unrestricted)` declares that, with no warning. With `--recipe` the warning says
+them. `rack init` makes a library without it. `can prepare` then warns, naming the can, the file and that cost, shows the file and
+the line for `specs/Lib.antt` to write, and goes on: Rattle requires no such file, and some functions may rightly do anything. `("", unrestricted)` declares that, with no warning. With `--recipe` the warning says
 that the library's author can add the file.
 
 Nothing calls the functions of a program, so rack does not ask for the file there.

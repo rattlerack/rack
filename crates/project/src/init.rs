@@ -44,7 +44,6 @@ pub const TEMPLATES: &[(&str, &[u8])] = &[
     ("lib/README.md", include_bytes!("../../../templates/lib/README.md")),
     ("lib/gitignore", include_bytes!("../../../templates/lib/gitignore")),
     ("lib/proofs/Lib.antt", include_bytes!("../../../templates/lib/proofs/Lib.antt")),
-    ("lib/specs/Allows.antt", include_bytes!("../../../templates/lib/specs/Allows.antt")),
     ("lib/specs/Lib.antt", include_bytes!("../../../templates/lib/specs/Lib.antt")),
     ("lib/src/lib.rt", include_bytes!("../../../templates/lib/src/lib.rt")),
 ];

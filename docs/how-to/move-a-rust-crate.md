@@ -36,16 +36,6 @@ rm -r fnv-1.0.7
 A file whose name ends in `.rs` is in the Rust dialect. Of a crate with several files, put each below `src/`, as Cargo has them. Keep the crate's licence, and its
 authors' names where it has them.
 
-`rack init` lets a library's functions do nothing beside giving their results. The crate's tests build lists and print, so give the module `test` leave to, in
-`specs/Allows.antt`:
-
-```text
-allowances = [
-  ("", no_more),
-  ("test", unrestricted),
-]
-```
-
 ```sh
 rack lock
 rack test
@@ -81,7 +71,6 @@ pub fn hash_from(start: u64, bytes: &[u8]) -> u64
 ```antt
 -- What the crate's contracts say, in AnTT.
 
-pub mod Allows
 from RattleGenerated.Prelude use ℕ, List, [], ◌∷◌, ◌*◌, ◌%◌, ◌^◌, bit_xor
 
 -- For each byte: mix it in, then multiply, in 64 bits.

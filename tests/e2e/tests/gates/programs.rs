@@ -302,8 +302,6 @@ pub fn a_library_with_c_is_published_and_used() -> Outcome {
         }
         let source = fs::read_to_string(sums.join("src/lib.rt")).unwrap();
         fs::write(sums.join("src/lib.rt"), source + SUMS).unwrap();
-        // Nobody proves what C does, so a function that calls it may do anything, and rack init's library lets its functions do nothing.
-        edit(&sums.join("specs/Allows.antt"), "(\"\", no_more)", "(\"\", unrestricted)");
         maker.a.cli(rack, &sums, 0, &["lock"]);
         commit_project(&sums);
         let (_, b) = maker.publish(&sums, "0.1.0", "");

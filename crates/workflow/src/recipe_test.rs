@@ -96,6 +96,9 @@ fn a_recipe_for_a_library_whose_allowances_are_not_declared_says_so() {
     let f = Fixture::new();
     let (clone, recipe) = authors(&f);
     let dir = clone.join("lib");
+    std::fs::write(dir.join("specs/Allows.antt"), "-- the author's\n").unwrap();
+    git(&clone, &["add", "-A"]);
+    git(&clone, &["commit", "-q", "-m", "allowances"]);
     with(&f, "", |e| can_prepare_by_recipe(e, &dir, &recipe, &[], &f.temp("declared")).unwrap());
     assert!(!f.said().contains("Allows.antt"), "{}", f.said());
 

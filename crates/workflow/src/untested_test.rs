@@ -231,8 +231,8 @@ fn a_library_without_tests_is_tested_verified_prepared_and_checked() {
     assert_eq!(ran, ["build //:wire"], "the registry builds a library without tests once");
 }
 
-// A library that does not declare what its functions may do is prepared, with a warning that names it, the file and what
-// the lack costs whoever uses it.
+// A library that does not declare what its functions may do, as rack init makes it, is prepared, with a warning that names it, what the
+// lack costs whoever uses it, and the file and the line to write. Written so, nothing more is said of it.
 #[test]
 fn a_library_whose_allowances_are_not_declared_is_prepared_with_a_warning() {
     let f = Fixture::new();
@@ -243,16 +243,23 @@ fn a_library_whose_allowances_are_not_declared_is_prepared_with_a_warning() {
         assert!(out.exists());
         f.said()
     };
-    let said = prepare("declared");
-    assert!(!said.contains("Allows.antt"), "{said}");
-
-    std::fs::remove_file(dir.join("specs/Allows.antt")).unwrap();
     let said = prepare("undeclared");
     let warned: Vec<&str> = said.lines().filter(|l| l.contains("specs/Allows.antt")).collect();
     let [warned] = warned[..] else { panic!("{said}") };
-    for part in ["warning", "wire has no specs/Allows.antt", "cannot call them", "(\"\", unrestricted)"] {
+    for part in ["warning", "wire has no specs/Allows.antt", "cannot call them", "`pub mod Allows` in specs/Lib.antt", "(\"\", unrestricted)"] {
         assert!(warned.contains(part), "no {part:?} in: {warned}");
     }
+
+    let from = said.find("from Prim.Native.String use String\n").expect("the file to write");
+    let end = "allowances = [ (\"\", no_more) ]\n";
+    let file = &said[from..from + said[from..].find(end).expect("its list") + end.len()];
+    let whole = [rack_source::Allowed { path: String::new(), allowance: rack_source::Allowance::NoMore }];
+    assert_eq!(rack_source::read_allowances(file).as_deref(), Ok(&whole[..]));
+    assert!(include_str!("../../../docs/how-to/publish-a-can.md").contains(&format!("```antt\n{file}```")), "the guide shows another file than:\n{file}");
+    std::fs::write(dir.join("specs/Allows.antt"), file).unwrap();
+    let before = f.said().len();
+    prepare("declared");
+    assert!(!f.said()[before..].contains("Allows.antt"), "{}", f.said());
 }
 
 // A macro of another crate can write a test that the project's sources do not show. Its tests would not

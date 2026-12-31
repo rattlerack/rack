@@ -167,8 +167,8 @@ error: a proof does not check: //:wire.tests (RattleTheorem)
 [Rattle error messages and open goals](../reference/rattle-errors.md) has the messages by their words. If the goal is false, fix the code or its contract. If it is true, answer it by its name in `proofs/`: the log has the
 facts the goal may use and the lines to start from.
 
-**A goal whose name ends in `-effects`**: the function does more than its crate's `specs/Allows.antt` lets it, as a function that
-uses the heap does in a new library. No contract is at fault. Change the line in that file:
+**A goal whose name ends in `-effects`**, or one such as `add-allowed` in Rust's dialect: the function does more than its crate's
+`specs/Allows.antt` lets it, as one that uses the heap does where the file says `no_more`. No contract is at fault. Change the line in that file:
 [Say what its functions may do](publish-a-can.md#say-what-its-functions-may-do). If the call is to a can that has no such file,
 the can's author has to add it, or your function needs `unrestricted`.
 

@@ -95,7 +95,7 @@ below _ [] = []
 below limit (x ∷ rest) = cond (ltb x limit) [ x ] [] ++ below limit rest
 ```
 
-A library that `rack init` made also has `specs/Allows.antt`, which says what its functions may do beside giving their results. Keep the line `pub mod Allows` on top of `specs/Lib.antt`, above the imports. The file allows `no_more`, so a function that uses the heap, as `small` does, leaves a goal such as `push-effects`. That is no fault of the contract: write `("", allocations)` there. Give the least that builds, since a crate that proves its own limits can't call functions that may do more.
+A library may also have `specs/Allows.antt`, which says what its functions may do beside giving their results. `rack init` makes none, and `rack can prepare` shows the one to write before publishing. Where there is one, keep the line `pub mod Allows` on top of `specs/Lib.antt`, above the imports. If it allows `no_more`, a function that uses the heap, as `small` does, leaves a goal such as `push-effects`. That is no fault of the contract: write `("", allocations)` there. Give the least that builds, since a crate that proves its own limits can't call functions that may do more.
 
 `proofs/Invariants.antt`
 

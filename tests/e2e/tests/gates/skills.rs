@@ -55,9 +55,6 @@ pub fn what_the_skills_say_holds_on_the_toolchain() -> Outcome {
     // The imports that each file takes in place of a comment, the crate's three files, and a lemma that is no part of it.
     let ([source], [imports, specs, invariants, proofs, _]) = (&code[..], &antt[..]) else { panic!("the skill shows {} and {} blocks of code", code.len(), antt.len()) };
     fs::write(project.join("src/lib.rt"), source).unwrap();
-    // As the skill says of a library: its line for the allowances is kept, and they let `small` use the heap.
-    let specs = &format!("pub mod Allows\n\n{specs}");
-    edit(&project.join("specs/Allows.antt"), "(\"\", no_more)", "(\"\", allocations)");
     for (file, text) in [("specs/Lib.antt", specs), ("proofs/Invariants.antt", invariants), ("proofs/Lib.antt", proofs)] {
         assert_eq!(text.matches("-- the imports above\n").count(), 1, "{file}");
         fs::write(project.join(file), text.replace("-- the imports above\n", imports)).unwrap();

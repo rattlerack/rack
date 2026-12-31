@@ -34,7 +34,9 @@ fn main() {
         quick(&s, &staged(&dir, &m, &toolchain_dir, &toolchain, vec![], None), Path::new(&args[3]), None).0.unwrap();
         return;
     }
-    let tests: [Test; 22] = [
+    let tests: [Test; 24] = [
+        ("a_new_library_takes_specs_of_its_own", a_new_library_takes_specs_of_its_own),
+        ("a_new_library_may_have_a_function_that_panics", a_new_library_may_have_a_function_that_panics),
         ("a_library_over_c_is_linked_without_a_test", a_library_over_c_is_linked_without_a_test),
         ("a_program_calls_the_c_that_its_build_script_compiled", a_program_calls_the_c_that_its_build_script_compiled),
         ("a_build_that_fills_its_scratch_decides_nothing", a_build_that_fills_its_scratch_decides_nothing),
@@ -413,6 +415,55 @@ fn library_proofs_and_tests() -> Outcome {
     let log = fs::read_to_string(&run.unwrap().outcome.unwrap().test_logs["//:example_test"]).unwrap();
     assert!(log.contains("FAILED  example::clamps_into_the_range: panicked") && log.contains("0 passed, 1 failed"), "the tests' log:\n{log}");
     Ok(())
+}
+
+/// Libraries as a first one is written: each with the files that it brings, one of them a specs/Lib.antt that names no other file.
+const FIRST: [(&str, &[(&str, &str)]); 3] = [
+    ("triples", &[
+        ("src/lib.rt", "pub fn triple(count: u8) -> u8\n    requires { count < 85 }\n    ensures { result ≡ specs.thrice count }\n{\n    count * 3\n}\n"),
+        ("specs/Lib.antt", "from Prim.Native.Nat use ℕ, ◌+◌\n\nabbrev pub thrice : ℕ → ℕ\nthrice count = count + count + count\n"),
+    ]),
+    ("lesser", &[
+        ("src/lib.rt", "#[total]\npub fn min(x: u8, y: u8) -> u8\n    ensures { result ≡ specs.smaller x y }\n{\n    if x < y { x } else { y }\n}\n"),
+        ("specs/Lib.antt", "from Prim.Native.Nat use ℕ\nfrom native.Bool use ltb\nfrom std.Bool use cond\n\nabbrev pub smaller : ℕ → ℕ → ℕ\nsmaller x y = cond (ltb x y) x y\n"),
+        ("proofs/Lib.antt", "from RattleGenerated.Prelude use ThisTarget\nmod proofs ⦃this_target : ThisTarget⦄ where\n\nuse Rattle.lesser.crate.needs as needs\nfrom std.Logic use inl, inr\n\npub min {𝓁} : needs.min-needs {𝓁}\nmin = record {\n  returns = λ known. elim known.if-x-y.branch [\n    | inl less ↦ grind_qf\n    | inr more ↦ grind_qf\n  ];\n}\n"),
+    ]),
+    ("lows", &[
+        ("src/lib.rt", "#[total]\npub fn count_below(items: &[u8], limit: u8) -> usize\n    ensures { result ≡ specs.below limit items.now }\n{\n    let mut found = 0;\n    for &x in items {\n        if x < limit {\n            found += 1;\n        }\n    }\n    found\n}\n"),
+        ("specs/Lib.antt", "from Prim.Native.Nat use ℕ, ◌+◌\nfrom native.Bool use ltb\nfrom std.Bool use cond\nfrom std.List use List, [], ◌∷◌\n\nabbrev pub below : ℕ → List ℕ → ℕ\nbelow _ [] = 0\nbelow limit (x ∷ rest) = cond (ltb x limit) 1 0 + below limit rest\n"),
+        ("proofs/Invariants.antt", "from RattleGenerated.Prelude use ThisTarget\nmod invariants ⦃this_target : ThisTarget⦄ where\n\nfrom Rattle.lows.crate.given use count_below-given\nfrom Rattle.lows.specs use below\nfrom Prim.Native.Nat use ◌+◌, ◌≤◌\nfrom native.List use length\nfrom std.Path use ◌≡◌\n\nabbrev pub count_below {𝓁} : count_below-given {𝓁, _}\ncount_below = record {\n  loop-x = λ now.\n      (now.found + below now.limit now.x-iterator ≡ below now.limit now.items.now)\n      × (now.found + length now.x-iterator ≤ length now.items.now);\n}\n"),
+    ]),
+];
+
+/// Writes a library's own files over those that rack init made, which all stay, and builds it, or runs its tests where it has some.
+fn over_a_new_library(name: &str, files: &[(&str, &str)]) -> Outcome {
+    let (s, toolchain_dir, toolchain) = real_toolchain()?;
+    let home = Home::new(name);
+    let (dir, m) = new_project(&home, &toolchain, name, "lib", &BTreeMap::new(), "");
+    for (file, text) in files {
+        fs::write(dir.join(file), text).unwrap();
+    }
+    write_build(&dir, &m);
+    let st = staged(&dir, &m, &toolchain_dir, &toolchain, vec![], None);
+    let (run, err) = test_staged(&Cancel::new(), &s, &st, &home.path().join("out"));
+    if let Err(e) = err {
+        panic!("{name}: {e}\n{}", diagnostics(&run));
+    }
+    Ok(())
+}
+
+// Specs, proofs and invariants of the author's own take the place of the template's, and no other file of it asks for a word in them.
+fn a_new_library_takes_specs_of_its_own() -> Outcome {
+    for (name, files) in FIRST {
+        over_a_new_library(name, files)?;
+    }
+    Ok(())
+}
+
+// In Rust's dialect a sum may overflow, and so panic, and a new library is not held to doing nothing.
+fn a_new_library_may_have_a_function_that_panics() -> Outcome {
+    let source = "#![dialect(Rust)]\n\npub fn past(start: u32, length: u32) -> u32 {\n    start + length + 1\n}\n\n#[test]\nfn is_past_the_end() {\n    assert_eq!(past(10, 5), 16);\n}\n";
+    over_a_new_library("spans", &[("src/lib.rt", source)])
 }
 
 const SEVEN: &str = "//! Seven.\n\n/// Seven.\n#[total]\npub fn seven() -> u8 {\n    7\n}\n";

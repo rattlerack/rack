@@ -34,7 +34,7 @@ fn the_computer_is_on() {
 }
 ```
 
-It reads a file, so in a project that `rack init uptime --kind lib` made, write `unrestricted` in place of `no_more` in the `allowances` of `specs/Allows.antt`: [what its functions may
+It reads a file, so if the crate has a `specs/Allows.antt`, that has to say `unrestricted` of it: [what its functions may
 do](../reference/registry.md#what-a-cans-functions-may-do) is more than nothing.
 
 | The line | The crate is for |

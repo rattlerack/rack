@@ -57,8 +57,8 @@ What the script writes is compiled and proved as the rest of the crate is, contr
 
    A slice is two arguments in C: `uint32_t crc32(const uint8_t *data, size_t length)`.
 
-   Nobody proves what C does beside giving its result, so a function that calls it may do anything. A library from `rack init` lets its functions do
-   nothing: put `unrestricted` in place of `no_more` in `specs/Allows.antt`, or the proof stops at a goal that ends in `-effects`.
+   Nobody proves what C does beside giving its result, so a function that calls it may do anything. If the library has a `specs/Allows.antt`, write
+   `unrestricted` there for that function, or the proof stops at a goal that ends in `-effects`.
 
 2. Have `build.rt` compile the C file, `c/crc.c` here, with the computer's own tools:
 

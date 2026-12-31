@@ -171,7 +171,6 @@ snakebyte@1.0.0 holds:
   README.md
   proofs/Lib.antt
   rack.toml
-  specs/Allows.antt
   specs/Lib.antt
   src/lib.rt
 not in the can:
@@ -208,7 +207,8 @@ A contract says what a function gives. `specs/Allows.antt` says what the crate's
 example, or call the system. Without that file Rattle takes them as able to do anything, so a crate that proves such limits
 of its own cannot call them, and nothing in your own build shows it.
 
-`rack init` writes the file for a new library, with the least there is:
+`rack init` makes a library without the file, and `rack can prepare` warns while it is missing. Write `specs/Allows.antt`, with the
+least there is:
 
 ```antt
 from Prim.Native.String use String
@@ -219,7 +219,13 @@ abbrev pub allowances {𝓁} : List (String × Allowance {𝓁})
 allowances = [ ("", no_more) ]
 ```
 
-The line `("", no_more)` is for every function of the crate. One that does more, such as a first function that makes a `Vec`,
+Name it in `specs/Lib.antt`, with this line above the imports:
+
+```antt
+pub mod Allows
+```
+
+The entry `("", no_more)` is for every function of the crate. One that does more, such as a first function that makes a `Vec`,
 then has an open goal whose name ends in `-effects`:
 
 ```text
@@ -238,11 +244,14 @@ Its contract is not at fault. Line 28 does more than the file allows, so change 
 | `allocations` | use the heap |
 | `unrestricted` | may do anything |
 
+In [Rust's dialect](move-a-rust-crate.md), an operator that can fail, such as a `+` that can overflow, counts as doing anything. The
+goal is then called `add-allowed`, for example, and the function needs `unrestricted`. The tests count too: one with `assert_eq!` may need a line
+`("tests", unrestricted)` for its module.
+
 Give the least that builds. A line of its own gives a module or a function another allowance, and the longest path that a
 function is in decides: with `("", no_more)` and `("text", allocations)`, only the functions of the module `text` use the heap.
 
-A library that has no such file yet takes the one above, and the line `pub mod Allows` in `specs/Lib.antt`, above its imports.
-`rack can prepare` warns when the file is missing. If your functions may do anything, write `("", unrestricted)`: that tells
+If your functions may do anything, write `("", unrestricted)`: that tells
 your users so, and rack says no more of it. The [reference](../reference/registry.md#what-a-cans-functions-may-do) has the
 other allowances.
 

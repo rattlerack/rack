@@ -163,6 +163,15 @@ pub fn notice_remark(notice: &Path) -> String {
 /// allowances.
 pub(crate) const ALLOWANCES_FILE: &str = "specs/Allows.antt";
 
+/// The file with the least there is, for an author who has none.
+const ALLOWANCES_LEAST: &str = "from Prim.Native.String use String
+from RattleDescriptions.Mode use Allowance, allocations, no_more, unrestricted
+from std.List use List, [], ◌∷◌
+
+abbrev pub allowances {𝓁} : List (String × Allowance {𝓁})
+allowances = [ (\"\", no_more) ]
+";
+
 /// Who reads what rack says of a can.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reader {
@@ -180,8 +189,8 @@ pub fn allowances_remark(m: &Manifest, t: &Tree, reader: Reader) -> Option<Strin
         return None;
     }
     let remedy = match reader {
-        Reader::Author => "Add it; if they may do anything, say so in it with (\"\", unrestricted)",
-        Reader::Packager => "The library is usable as it is, and its author can add it",
+        Reader::Author => format!("Write it as below, and the line `pub mod Allows` in specs/Lib.antt, above its imports. (\"\", no_more) is for functions that do nothing besides: put (\"\", allocations) there if they use the heap, or (\"\", unrestricted) if they may do anything\n\n{ALLOWANCES_LEAST}"),
+        Reader::Packager => "The library is usable as it is, and its author can add it".to_string(),
     };
     let name = &m.name;
     Some(format!("{name} has no {ALLOWANCES_FILE}, the file that declares what its functions may do beside giving their results. Rattle takes them as able to do anything, so a crate that proves such limits of its own cannot call them. {remedy}"))
