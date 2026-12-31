@@ -37,7 +37,7 @@ pub use proof::{PROOF_FILE, add_proof, prove};
 pub use proved::{Contracted, Derived, ProvedFacts, ProvedRefusal, TRUSTED, decide_statement, derive};
 pub use rack_licenses::is_licence_file;
 pub use recipe::{Name as CanFile, Origin, Packaged, Recipe, RecipeRefusal, Taken, Terms, package_head, packed, take};
-pub use review::{CHANNEL, Candidate, Listed, TOOLCHAIN_PRODUCT, ToolchainSource, asset_url, no_test_dependencies, report_name, results_name, review};
+pub use review::{CHANNEL, Candidate, Listed, TOOLCHAIN_PRODUCT, ToolchainSource, asset_url, no_test_dependencies, record_to_come, report_name, results_name, review};
 pub use snapshot::{CANS_FILE, Made, PAYLOAD_FILE, PLATFORMS_FILE, SEED_SIZE, envelope_size, make_snapshot, prepare_out, read_signing_key, sign, sign_cans, sign_platforms, snapshot_file, unwritable, write_new};
 pub use state::{CAN_LISTS_DIR, CONFIG_FILE, LEDGER_DIR, PLATFORMS_DIR, SNAPSHOTS_DIR, STATE_DIR, Snapshot, State, check_review_policy, create_file, init_state};
 pub use targets::{LIBRARY_ROOTS, OtherTargets, other_targets, roots, target_of};

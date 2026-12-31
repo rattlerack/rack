@@ -19,42 +19,79 @@ use crate::*;
 /// probe, which uses low too.
 const CANS: [(&str, bool, &[&str]); 4] = [("low", true, &[]), ("mid", false, &["low"]), ("high", true, &["mid"]), ("probe", true, &["low"])];
 
-fn below(name: &str) -> BTreeSet<&'static str> {
-    let (own, _, uses) = CANS.iter().find(|(n, ..)| *n == name).unwrap();
-    uses.iter().flat_map(|u| below(u)).chain([*own]).collect()
-}
-
 /// One run of Bazel: its command and targets, and each proof step with the folder that its result was taken from, if it did not run.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Ran {
-    line: String,
-    steps: BTreeMap<String, Option<String>>,
+pub(crate) struct Ran {
+    pub line: String,
+    pub steps: BTreeMap<String, Option<String>>,
 }
 
 impl Ran {
-    fn proved(&self) -> Vec<&str> {
+    pub fn proved(&self) -> Vec<&str> {
         self.steps.iter().filter(|(_, taken)| taken.is_none()).map(|(step, _)| step.as_str()).collect()
     }
 }
 
+/// Bazel, which reads what each crate uses from the stage.
 #[derive(Clone, Default)]
-struct Played {
-    ran: Arc<Mutex<Vec<Ran>>>,
+pub(crate) struct Played {
+    pub ran: Arc<Mutex<Vec<Ran>>>,
     /// The first step says that it took its result from the command's own folder, whatever that has.
-    lies: bool,
+    pub lies: bool,
+    /// The crates whose theorem is false.
+    pub false_proofs: Vec<&'static str>,
+}
+
+/// The cans that a MODULE.bazel names, each with its version and whether the tests alone use it, by the crate's BUILD.bazel.
+fn uses(module: &str, build: &str) -> Vec<(String, String, bool)> {
+    let of_tests = build.split_once("test_deps = [").and_then(|(_, rest)| rest.split_once(']')).map_or("", |(list, _)| list);
+    let field = |call: &str, name: &str| Some(call.split_once(&format!("{name} = \""))?.1.split_once('"')?.0.to_string());
+    let calls = module.split("bazel_dep(").skip(1).filter_map(|call| call.split_once(')')).map(|(call, _)| call);
+    let named = |call| Some((field(call, "name")?.strip_prefix("can.")?.to_string(), field(call, "version")?));
+    calls.filter_map(named).map(|(name, version)| (of_tests.contains(&format!("\"@{name}//:")), name, version)).map(|(tests, name, version)| (name, version, tests)).collect()
+}
+
+/// What Bazel reads: the crate in the stage and the cans of the registry there.
+struct Read<'a>(&'a Path);
+
+impl Read<'_> {
+    fn root(&self) -> (String, Vec<(String, String, bool)>) {
+        let module = fs::read_to_string(self.0.join("MODULE.bazel")).unwrap();
+        (module.split_once("can.").unwrap().1.split_once('"').unwrap().0.to_string(), uses(&module, &fs::read_to_string(self.0.join("BUILD.bazel")).unwrap()))
+    }
+
+    fn of(&self, name: &str) -> Vec<(String, String, bool)> {
+        let versions = self.0.join(format!(".rack/registry/modules/can.{name}"));
+        let mut all: Vec<PathBuf> = fs::read_dir(&versions).unwrap().map(|e| e.unwrap().path().join("MODULE.bazel")).filter(|p| p.exists()).collect();
+        all.sort();
+        uses(&fs::read_to_string(all.last().unwrap()).unwrap(), "")
+    }
+
+    fn below(&self, name: &str) -> BTreeSet<String> {
+        self.of(name).iter().flat_map(|(n, ..)| self.below(n)).chain([name.to_string()]).collect()
+    }
+
+    /// The module graph: each can in full where it is first met.
+    fn graph(&self) -> String {
+        fn node(read: &Read, (name, version, _): &(String, String, bool), met: &mut BTreeSet<String>) -> String {
+            if !met.insert(name.clone()) {
+                return format!(r#",{{"key":"can.{name}@{version}","name":"can.{name}","dependencies":[],"unexpanded":true}}"#);
+            }
+            let below: String = read.of(name).iter().map(|d| node(read, d, met)).collect();
+            format!(r#",{{"key":"can.{name}@{version}","name":"can.{name}","dependencies":[{{"key":"rattle@_","name":"rattle","dependencies":[],"unexpanded":true}}{below}]}}"#)
+        }
+        let mut met = BTreeSet::new();
+        let cans: String = self.root().1.iter().map(|d| node(self, d, &mut met)).collect();
+        format!(r#"{{"key":"<root>","name":"","dependencies":[{{"key":"rattle@_","name":"rattle","dependencies":[]}}{cans}]}}"#)
+    }
 }
 
 impl Confine for Played {
     fn run(&self, _: &Cancel, spec: &Spec) -> Result<RunResult> {
         let has = |word: &str| spec.command.iter().any(|w| w == word);
+        let read = Read(spec.input.as_ref().unwrap());
         if has("mod") {
-            // Each can in full where it is first met: low within mid, within high.
-            let rattle = r#"{"key":"rattle@_","name":"rattle","dependencies":[],"unexpanded":true}"#;
-            let can = |name: &str, uses: &str| format!(r#"{{"key":"can.{name}@1.0.0","name":"can.{name}","dependencies":[{rattle}{uses}]}}"#);
-            let high = can("high", &format!(",{}", can("mid", &format!(",{}", can("low", "")))));
-            let probe = can("probe", r#",{"key":"can.low@1.0.0","name":"can.low","dependencies":[],"unexpanded":true}"#);
-            let graph = format!(r#"{{"key":"<root>","name":"","dependencies":[{{"key":"rattle@_","name":"rattle","dependencies":[]}},{high},{probe}]}}"#);
-            spec.stdout.as_ref().unwrap().lock().unwrap().write_all(graph.as_bytes()).unwrap();
+            spec.stdout.as_ref().unwrap().lock().unwrap().write_all(read.graph().as_bytes()).unwrap();
             return Ok(RunResult::default());
         }
         let out = spec.export_dir.as_ref().unwrap();
@@ -63,46 +100,54 @@ impl Confine for Played {
             fs::write(out.join(rel), body).unwrap();
         };
         let targets: Vec<&str> = spec.command.iter().skip_while(|w| *w != "--").skip(1).map(String::as_str).collect();
-        let mut wanted = BTreeSet::new();
-        let mut steps = vec![];
+        let (root, direct) = read.root();
+        let (mut wanted, mut steps) = (BTreeSet::new(), vec![]);
         for t in &targets {
+            let tests = t.ends_with("_test");
             match t.strip_prefix("@@can.") {
-                Some(can) => wanted.extend(below(can.split_once('+').unwrap().0)),
+                Some(can) => wanted.extend(read.below(can.split_once('+').unwrap().0)),
                 None => {
-                    wanted.extend(below("high"));
-                    if t.ends_with("_test") {
-                        wanted.extend(below("probe"));
-                    }
-                    steps.push(if t.ends_with("_test") { "app.tests.theorem".to_string() } else { "app.theorem".into() });
+                    wanted.extend(direct.iter().filter(|(.., of_tests)| tests || !of_tests).flat_map(|(n, ..)| read.below(n)));
+                    steps.push(format!("{root}.{}theorem", if tests { "tests." } else { "" }));
                 }
             }
         }
-        steps.extend(wanted.iter().map(|can| format!("{can}.theorem")));
+        steps.splice(0..0, wanted.iter().map(|can| format!("{can}.theorem")));
         let mut ran = Ran { line: format!("{} {}", if has("test") { "test" } else { "build" }, targets.join(" ")), steps: BTreeMap::new() };
+        let (mut events, mut code) = (String::new(), 0);
         for step in steps {
             let key = digest(step.as_bytes());
             let taken = spec.given.iter().find(|(_, dir)| dir.join(format!("{key}.tar")).exists()).map(|(given, _)| given.clone());
             let taken = if self.lies && ran.steps.is_empty() { Some("now".into()) } else { taken };
-            let can = step.split('.').next().unwrap();
-            let folder = if can == "app" { "gathered".to_string() } else { format!("gathered/external/can.{can}+") };
+            let crate_ = step.split('.').next().unwrap();
+            let own = crate_ == root;
+            let proves = taken.is_none();
             if spec.gather.is_some() {
+                let folder = if own { "gathered".to_string() } else { format!("gathered/external/can.{crate_}+") };
                 match &taken {
                     Some(given) => write(&format!("{folder}/{step}{}/{key}.taken", rack_bazel::RECORD_SUFFIX), KeptResults::inside(given).as_bytes()),
                     None => write(&format!("{folder}/{step}{}/{key}.tar", rack_bazel::RECORD_SUFFIX), &record_of(&key, &[&step])),
                 }
             }
+            if proves && self.false_proofs.contains(&crate_) {
+                let label = if own { format!("//:{crate_}") } else { format!("can.{crate_}+//:{crate_}") };
+                events.push_str(&format!("{{\"id\":{{\"actionCompleted\":{{}}}},\"action\":{{\"success\":false,\"label\":\"@@{label}\",\"type\":\"RattleTheorem\",\"exitCode\":1,\"failureDetail\":{{\"message\":\"no\",\"spawn\":{{\"code\":\"NON_ZERO_EXIT\",\"spawnExitCode\":1}}}}}}}}\n"));
+                code = 1;
+            }
             ran.steps.insert(step, taken);
         }
-        let summary = targets.iter().filter(|t| t.ends_with("_test")).map(|t| format!("{{\"id\":{{\"testSummary\":{{\"label\":\"{t}\"}}}},\"testSummary\":{{\"overallStatus\":\"PASSED\"}}}}\n")).collect::<String>();
-        write(&format!("logs/{}", rack_bazel::EVENTS_LOG), format!("{summary}{{\"id\":{{}},\"finished\":{{}}}}\n").as_bytes());
-        for log in spec.logs.iter().filter(|log| *log != rack_bazel::EVENTS_LOG) {
-            write(&format!("logs/{log}"), b"ok      app::t\n1 passed, 0 failed\n");
+        for t in targets.iter().filter(|t| t.ends_with("_test")) {
+            events.push_str(&format!("{{\"id\":{{\"testSummary\":{{\"label\":\"{t}\"}}}},\"testSummary\":{{\"overallStatus\":\"PASSED\"}}}}\n"));
         }
-        for r in &spec.results {
+        events.push_str("{\"id\":{},\"finished\":{}}\n");
+        for log in &spec.logs {
+            write(&format!("logs/{log}"), if log == rack_bazel::EVENTS_LOG { events.as_bytes() } else { b"ok      it::t\n1 passed, 0 failed\n" });
+        }
+        for r in spec.results.iter().filter(|_| code == 0) {
             write(&format!("results/{r}"), b"built");
         }
         self.ran.lock().unwrap().push(ran);
-        Ok(RunResult::default())
+        Ok(RunResult { exit_code: code, ..RunResult::default() })
     }
 }
 

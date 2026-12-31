@@ -9,7 +9,7 @@ use rack_publish::{Compared, Difference};
 use rack_toolchain::{Installed, Manager};
 use rack_terminal::Choice;
 use rack_project::{Cleared, StaysWhy};
-use rack_workflow::{CanList, CanRef, Env, LockOptions, Part, Pick, What, Which};
+use rack_workflow::{CanList, CanRef, Env, LockOptions, Outcome, Part, Pick, Together, What, Which};
 
 use crate::{Context, Unshown};
 use crate::discover::{cans, versions};
@@ -801,11 +801,100 @@ fn leave_out(s: &Session) -> Vec<String> {
     s.line.one("leave-out").map(|paths| paths.split(',').map(str::to_string).collect()).unwrap_or_default()
 }
 
+/// The members that rack can prepare is asked for, where it is for several.
+fn together(s: &Session) -> Result<Option<Together>> {
+    let which = match (s.line.on("all"), s.line.one("member")) {
+        (true, Some(_)) => return Err(Error::new(Code::InvalidArgument, "--all is every member: leave --member out")),
+        (true, None) => Together::All,
+        (false, Some(names)) => Together::Named(names.split(',').map(str::to_string).collect()),
+        (false, None) => return Ok(None),
+    };
+    if s.line.one("recipe").is_some() {
+        return Err(Error::new(Code::InvalidArgument, "a recipe packages one crate: leave --all and --member out"));
+    }
+    Ok(Some(which))
+}
+
+/// `floor 0.1.0 and mid 0.2.0`.
+fn named(all: &[(String, String)]) -> String {
+    let all: Vec<String> = all.iter().map(|(name, version)| format!("{name} {version}")).collect();
+    match &all[..] {
+        [] => String::new(),
+        [one] => one.clone(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    }
+}
+
+/// A member's version, with what was checked of it and what was not, or why it was not prepared.
+fn said_of(m: &rack_workflow::Checked) -> String {
+    let what = match &m.outcome {
+        Outcome::Published => "published in this version already, so there is nothing to prepare".into(),
+        Outcome::Waits(awaited) => format!("not checked: it uses {}, which {} neither published nor prepared here", named(awaited), if awaited.len() == 1 { "is" } else { "are" }),
+        Outcome::Refused(err) => format!("refused: {err}"),
+        Outcome::Prepared { first, tests, pushed, .. } => {
+            let tests = if *tests { "its tests passed" } else { "it has no tests" };
+            let first = if first.is_empty() { String::new() } else { format!(", with {} as prepared here: the registry takes {} first", named(first), if first.len() == 1 { "that" } else { "those" }) };
+            let pushed = match pushed {
+                Some(true) => "",
+                Some(false) => ". Not pushed: no branch or tag of its repository is known here to have the commit",
+                None => ". It is in no repository on GitHub, so it has no table",
+            };
+            format!("every proof checked, and {tests}{first}{pushed}")
+        }
+    };
+    format!("{}: {what}", m.version)
+}
+
+/// Prepares several members of a workspace. The tables are the answer's text, in the order in which the registry takes them.
+fn prepare_together(s: &Session, e: &Env, dir: &Path, which: &Together, out: &Path) -> Result<Answer> {
+    let members = rack_workflow::can_prepare_together(e, dir, which, &leave_out(s), out)?;
+    let (mut tables, mut made, mut each) = (String::new(), vec![], vec![]);
+    for m in &members {
+        let mut fields = vec![("name", J::str(&m.name)), ("version", J::str(&m.version)), ("folder", J::str(&m.folder))];
+        match &m.outcome {
+            Outcome::Prepared { made: r, first, tests, pushed } => {
+                let version = r.version.as_ref().map(|(p, _)| p.to_string_lossy().into_owned());
+                fields.extend([("state", J::str("prepared")), ("archivePath", J::str(r.archive_path.to_string_lossy())), ("versionPath", J::opt(&version)), ("sha256", J::str(&r.sha256))]);
+                fields.extend([("uses", J::Arr(first.iter().map(|(name, _)| J::str(name)).collect())), ("tests", J::Bool(*tests)), ("pushed", pushed.map_or(J::Null, J::Bool))]);
+                if let Some((_, table)) = &r.version {
+                    tables.push_str(&format!("# cans/{}.toml\n{table}\n", m.name));
+                }
+                made.extend(version);
+            }
+            _ => fields.push(("state", J::str("published"))),
+        }
+        each.push(J::obj(fields));
+    }
+    let names = |of: fn(&Outcome) -> bool| members.iter().filter(|m| of(&m.outcome)).map(|m| m.name.as_str()).collect::<Vec<_>>();
+    let (prepared, lacking) = (names(|o| matches!(o, Outcome::Prepared { .. })), names(|o| matches!(o, Outcome::Refused(_) | Outcome::Waits(_))));
+    if let Some(m) = members.iter().find(|m| matches!(m.outcome, Outcome::Refused(_) | Outcome::Waits(_))) {
+        let code = match &m.outcome {
+            Outcome::Refused(err) => err.code,
+            _ => Code::Policy,
+        };
+        let mut err = Error::new(code, format!("{} of {} members {} not prepared: {}", lacking.len(), members.len(), if lacking.len() == 1 { "is" } else { "are" }, lacking.join(", ")));
+        for m in &members {
+            err = err.with(m.name.clone(), said_of(m));
+        }
+        if !prepared.is_empty() {
+            err = err.with("prepared", prepared.join(",")).with("out", out.to_string_lossy());
+        }
+        return Err(err);
+    }
+    let done = Answer::did(J::obj([("members", J::Arr(each))]), format!("prepared {}", if prepared.len() == 1 { "1 can".into() } else { format!("{} cans", prepared.len()) })).made(made).text(tables);
+    let done = members.iter().fold(done, |a, m| a.more(format!("{} {}", m.name, said_of(m))));
+    Ok(if prepared.is_empty() { done } else { done.more("add each table to its can's entry in the index of cans, all in one pull request: the registry takes them in this order") })
+}
+
 pub(crate) fn can_prepare(s: &Session) -> Result<Answer> {
+    let which = together(s)?;
     let out = s.typed("out", "The folder for the can's archive and its table for the index", "outside the project, new or empty")?;
     let out = s.path("out", &out)?;
     let m = s.manager()?;
     let (e, dir) = (workflow_env(s.ctx, m)?, s.ctx.cwd()?);
+    if let Some(which) = which {
+        return prepare_together(s, &e, &dir, &which, &out);
+    }
     let r = match recipe(s)? {
         None => rack_workflow::can_prepare(&e, &dir, &leave_out(s), &out)?,
         Some(recipe) => rack_workflow::can_prepare_by_recipe(&e, &dir, &recipe, &leave_out(s), &out)?,

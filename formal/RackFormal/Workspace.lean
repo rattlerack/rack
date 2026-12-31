@@ -10,8 +10,10 @@ is fixed here first.
 `decide` reads the members in the order rack-workspace.toml lists them and says whether
 they are a workspace: if so, an order with every member after those it
 depends on, and if not, why, naming the members concerned. `unpublished`
-names the members that a publication waits for. Reading the files, and the
-catalog's answer about a release, are outside the model.
+names the members that a publication waits for. `turn` says what a command that
+prepares several members for the registry does with one, when it comes to it in that
+order. Reading the files, the catalog's answer about a release, and whether a
+member's own check passes are outside the model.
 -/
 import RackFormal.Project
 
@@ -175,5 +177,27 @@ version the registry has not published. `published` are the releases it has;
 whether a new lock may use one, the resolution says. -/
 def unpublished (ms : List Member) (published : List Request) (m : Member) : List Request :=
   m.dependencies.filter (fun r => (names ms).contains r.name && !published.contains r)
+
+/-- What a command that prepares several members does with one of them. -/
+inductive Turn where
+  /-- The registry has it in this version: there is nothing to prepare. -/
+  | published
+  /-- It is left out: each of these members, in the version it asks for, is
+  neither published nor prepared by this command. -/
+  | waits (requests : List Request)
+  /-- It is checked now, against what is published and what this command has
+  prepared. -/
+  | check
+  deriving DecidableEq, Repr
+
+/-- The turn of `m`. `prepared` are the members that the command has prepared so
+far: the registry takes them before this one, so to it they are as good as
+published. -/
+def turn (ms : List Member) (published prepared : List Request) (m : Member) : Turn :=
+  if published.contains { name := m.name, version := m.version } then .published
+  else
+    match unpublished ms (published ++ prepared) m with
+    | [] => .check
+    | r :: rest => .waits (r :: rest)
 
 end Rack.Workspace

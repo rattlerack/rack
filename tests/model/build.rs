@@ -26,6 +26,7 @@ fn main() -> lungo_build::Result<()> {
         "Rack.Project.unmet",
         "Rack.Workspace.decide",
         "Rack.Workspace.unpublished",
+        "Rack.Workspace.turn",
         "Rack.SelfUpdate.start",
         "Rack.SelfUpdate.tell",
         "Rack.SelfUpdate.decideUpdate",

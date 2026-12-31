@@ -529,4 +529,51 @@ theorem unpublished_exact : AwaitsExactlyTheUnpublished unpublished := by
   intro ms published m r
   simp [unpublished]
 
+/-- The type of what is done with a member. -/
+abbrev Turns := List Member → List Request → List Request → Member → Turn
+
+/-- A member is checked exactly when it is not published yet, and all that it
+asks for of other members is published or prepared before it: a member that was
+left out or refused stops those that use it, and no other. -/
+@[lungo_spec "lungo.state"]
+def ChecksWhatHasAllItUses (f : Turns) : Prop :=
+  ∀ ms published prepared m, f ms published prepared m = .check ↔
+    ({ name := m.name, version := m.version } : Request) ∉ published ∧
+      ∀ r ∈ m.dependencies, r.name ∈ names ms → r ∈ published ∨ r ∈ prepared
+
+@[lungo_claim "lungo.law" subject turn spec ChecksWhatHasAllItUses]
+theorem turn_checks : ChecksWhatHasAllItUses turn := by
+  intro ms published prepared m
+  have none_awaited : unpublished ms (published ++ prepared) m = [] ↔
+      ∀ r ∈ m.dependencies, r.name ∈ names ms → r ∈ published ∨ r ∈ prepared := by
+    simp [unpublished, List.filter_eq_nil_iff, Decidable.or_iff_not_imp_left]
+  unfold turn
+  split
+  · rename_i h
+    simp_all
+  · rename_i h
+    rw [← none_awaited]
+    split <;> simp_all
+
+/-- One that is left out waits for something, and all that it is said to wait
+for is a member that it asks for and that is neither published nor prepared. -/
+@[lungo_spec "lungo.state"]
+def WaitsForWhatIsLacking (f : Turns) : Prop :=
+  ∀ ms published prepared m rs, f ms published prepared m = .waits rs →
+    rs ≠ [] ∧ ∀ r, r ∈ rs ↔ r ∈ m.dependencies ∧ r.name ∈ names ms ∧ r ∉ published ∧ r ∉ prepared
+
+@[lungo_claim "lungo.law" subject turn spec WaitsForWhatIsLacking]
+theorem turn_waits : WaitsForWhatIsLacking turn := by
+  intro ms published prepared m rs h
+  unfold turn at h
+  split at h
+  · cases h
+  · split at h
+    · cases h
+    · rename_i r rest hu
+      cases h
+      refine ⟨by simp, fun q => ?_⟩
+      rw [← hu]
+      simp [unpublished]
+
 end Rack.Workspace

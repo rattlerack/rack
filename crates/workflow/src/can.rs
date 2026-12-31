@@ -1,6 +1,6 @@
 //! A crate's checked build and tests, for rack can prepare, rack registry build and rack registry test.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -33,15 +33,36 @@ struct CheckedCrate {
     test: Option<StagedRun>,
 }
 
+/// What the checked builds of one command proved so far: those after them take it, and no other result.
+pub(crate) struct Proving {
+    so_far: SoFar,
+    /// The cans whose every proof is among it, by name.
+    pub cans: BTreeSet<String>,
+}
+
+impl Proving {
+    /// Nothing yet; the results are to lie in `parent`. None where the toolchain's rules take no results.
+    pub fn new(inst: &Installed, parent: &Path) -> Result<Option<Proving>> {
+        crate::proofs::takes_results(&inst.manifest).then(|| Ok(Proving { so_far: SoFar::new(parent)?, cans: BTreeSet::new() })).transpose()
+    }
+}
+
 /// The crate built with every proof checked, then its tests run, each exporting its logs under
 /// `export_dir`/build and `export_dir`/test; `export_dir` must not exist, and its folder must.
-/// Both resolve to the same graph.
-fn check_crate(e: &Env, s: &dyn Confine, st: &Staged, export_dir: &Path) -> (CheckedCrate, Result<()>) {
+/// Both resolve to the same graph. With `earlier` the large cans below it are proved first, each in a build of its own.
+fn check_crate(e: &Env, s: &dyn Confine, st: &Staged, export_dir: &Path, mut earlier: Option<&mut Proving>) -> (CheckedCrate, Result<()>) {
     let mut c = CheckedCrate { build: None, test: None };
     if let Err(err) = fs::create_dir(export_dir) {
         return (c, Err(Error::wrap(Code::Io, err, format!("cannot make the export folder {}", export_dir.display()))));
     }
-    let (build, err) = prove_crate(e, s, st, &export_dir.join("build"), None);
+    if let Some(earlier) = earlier.as_deref_mut() {
+        let first = rounds::rounds_of_cans(st, ReadFrom::Folder, &earlier.cans);
+        if let Err(err) = prove_cans(e, s, st, &first, &mut earlier.so_far, export_dir) {
+            return (c, Err(err));
+        }
+        earlier.cans.extend(first.into_iter().flat_map(|r| r.members));
+    }
+    let (build, err) = prove_crate(e, s, st, &export_dir.join("build"), earlier.as_deref_mut().map(|e| &mut e.so_far));
     c.build = build;
     if let Err(err) = err {
         return (c, Err(err));
@@ -52,7 +73,7 @@ fn check_crate(e: &Env, s: &dyn Confine, st: &Staged, export_dir: &Path) -> (Che
         return (c, Ok(()));
     }
     // Nothing is taken out of a run of the crate's own tests.
-    let tests = Staged { results: None, ..st.clone() };
+    let tests = Staged { results: earlier.map(|e| e.so_far.given(None, false)), ..st.clone() };
     let (test, err) = turns::test(e, s, &tests, &export_dir.join("test"));
     c.test = test;
     if let Err(err) = err {
@@ -411,9 +432,9 @@ pub fn can_prepare(e: &Env, dir: &Path, licences_left_out: &[String], out: &Path
         let pr = prepare(e, dir, &Pick::Here, false)?;
         let c = Candidate { st: frozen_staged(e, &pr), lock_bytes: pr.lock_bytes.clone(), held: None };
         let snapshot = pr.snapshot.as_ref().expect("a prepared project holds its snapshot");
-        let result = can_prepare_with(e, &pr.p, &pr.w.members[0], pr.inst(), snapshot, licences_left_out, out, false, || Ok(c));
+        let result = can_prepare_with(e, &pr.p, &pr.w.members[0], pr.inst(), snapshot, licences_left_out, out, false, None, || Ok(c));
         pr.close()?;
-        return result;
+        return result.map(|made| made.prepared);
     }
     let o = e.open(dir)?;
     let result = (|| {
@@ -432,22 +453,28 @@ pub fn can_prepare(e: &Env, dir: &Path, licences_left_out: &[String], out: &Path
         }
         let (record, inst) = lockable_toolchain(e, &cat, &m.manifest.toolchain, false)?;
         step.done(format!("toolchain {} checked", inst.id));
-        let made = can_prepare_with(e, &o.p, m, &inst, &cat, licences_left_out, out, true, || {
-            let asked = std::cell::RefCell::new(BTreeMap::new());
-            let generate = |cans: &rack_project::CanCode, given: &BTreeMap<String, Given>| {
-                asked.replace(given.clone());
-                Ok(o.p.read_generated(&Workspace { asked: given.clone(), ..o.w.clone() }, &inst.manifest, Some(cans))?.into_iter().filter(|g| g.folder == m.folder).collect())
-            };
-            alone(e, &o.p, &o.p.dir.join(&m.folder), (&m.manifest, &m.text), &cat, &record, &inst, &generate, &mut |linked, want| {
-                let on_disk = o.p.read_file(&rack_project::member_path(&m.folder, rack_project::BUILD_FILE))?.unwrap_or_default();
-                Err(if Given::same_record(&on_disk, want) { not_named(&m.manifest.name, linked) } else { crate::asking::another_on_record(&asked.borrow()) })
-            })
-        });
+        let made = member_prepared(e, &o, m, (&record, &inst), &cat, licences_left_out, out, None);
         inst.release()?;
-        made
+        made.map(|made| made.prepared)
     })();
     o.p.close()?;
     result
+}
+
+/// Prepares the member `m` as if it were alone, resolved from the catalog `cat`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn member_prepared(e: &Env, o: &crate::pick::Open, m: &Member, (record, inst): (&ToolchainRecord, &Installed), cat: &Catalog, licences_left_out: &[String], out: &Path, earlier: Option<&mut Proving>) -> Result<Made> {
+    can_prepare_with(e, &o.p, m, inst, cat, licences_left_out, out, true, earlier, || {
+        let asked = std::cell::RefCell::new(BTreeMap::new());
+        let generate = |cans: &rack_project::CanCode, given: &BTreeMap<String, Given>| {
+            asked.replace(given.clone());
+            Ok(o.p.read_generated(&Workspace { asked: given.clone(), ..o.w.clone() }, &inst.manifest, Some(cans))?.into_iter().filter(|g| g.folder == m.folder).collect())
+        };
+        alone(e, &o.p, &o.p.dir.join(&m.folder), (&m.manifest, &m.text), cat, record, inst, &generate, &mut |linked, want| {
+            let on_disk = o.p.read_file(&rack_project::member_path(&m.folder, rack_project::BUILD_FILE))?.unwrap_or_default();
+            Err(if Given::same_record(&on_disk, want) { not_named(&m.manifest.name, linked) } else { crate::asking::another_on_record(&asked.borrow()) })
+        })
+    })
 }
 
 /// The refusal of a can whose BUILD.bazel does not name the crates below it that have foreign code. Its author can have rack write the file, and
@@ -498,7 +525,7 @@ fn alone(e: &Env, p: &Project, top: &Path, (manifest, text): (&Manifest, &[u8]),
 }
 
 /// The folder `--out` names, absolute, once it is found to lie outside `dir`.
-fn outside(out: &Path, dir: &Path, what: &str) -> Result<PathBuf> {
+pub(crate) fn outside(out: &Path, dir: &Path, what: &str) -> Result<PathBuf> {
     let abs = std::path::absolute(out).map_err(|err| Error::wrap(Code::InvalidArgument, err, format!("cannot resolve --out {}", out.display())))?;
     let abs = PathBuf::from(rack_publish::clean_path(&abs.to_string_lossy()));
     if abs.starts_with(dir) {
@@ -640,7 +667,7 @@ fn check_apart(e: &Env, dir: &Path, mut tree: rack_publish::Tree, make: &dyn Fn(
             fs::write(&build, want).map_err(|err| Error::wrap(Code::Io, err, format!("cannot write {}", build.display())))
         })?;
         c.st.whose = crate::explain::Whose::Recipes;
-        let checked = check_candidate(e, &p, &c, inst, &mut |given| {
+        let checked = check_candidate(e, &p, &c, inst, None, &mut |given| {
             asked.borrow_mut().extend(given.clone());
             tree = make(&foreign, &asked.borrow())?;
             let build = tree.get(rack_project::BUILD_FILE).expect("a can has it");
@@ -680,7 +707,8 @@ pub(crate) fn relocated(mut err: Error, dir: &Path, to: &Path) -> Error {
 
 /// Builds a candidate with every proof checked and runs its tests, keeping the reports of both in the project. `other` is told what its crates are given
 /// where that is not what their BUILD.bazel has on record, and refuses it or writes it there.
-fn check_candidate(e: &Env, p: &Project, candidate: &Candidate, inst: &Installed, other: &mut dyn FnMut(&BTreeMap<String, Given>) -> Result<()>) -> Result<()> {
+/// `earlier` is what the command proved before this.
+fn check_candidate(e: &Env, p: &Project, candidate: &Candidate, inst: &Installed, earlier: Option<&mut Proving>, other: &mut dyn FnMut(&BTreeMap<String, Given>) -> Result<()>) -> Result<()> {
     let s = (e.sandbox)()?;
     let parent = temp_dir(&p.state(""), "export-").map_err(|err| Error::wrap(Code::Io, err, "cannot make an export folder"))?;
     let lock = &candidate.lock_bytes;
@@ -694,7 +722,9 @@ fn check_candidate(e: &Env, p: &Project, candidate: &Candidate, inst: &Installed
         ready.code = ready.workspace.code(&ready.top, &foreign_code_of(&ready.cans))?;
     }
     let st = &ready;
-    let (c, err) = check_crate(e, &*s, st, &parent.join("out"));
+    // Alone, it needs several builds only where a can below it is large.
+    let mut own = if earlier.is_none() && !rounds::rounds_of_cans(st, ReadFrom::Folder, &BTreeSet::new()).is_empty() { Proving::new(inst, &parent)? } else { None };
+    let (c, err) = check_crate(e, &*s, st, &parent.join("out"), earlier.or(own.as_mut()));
     if let (Err(err), Some(build)) = (&err, &c.build) {
         let ended = c.test.as_ref().unwrap_or(build).ended_with(err, st);
         take_back(e, p, st, (&inst.record.archive_sha256, lock), &build.read, &Work::FromScratch, ended);
@@ -714,10 +744,18 @@ fn check_candidate(e: &Env, p: &Project, candidate: &Candidate, inst: &Installed
     result
 }
 
+/// A can that was prepared: what was written of it, its files, and whether a branch or tag of its repository is known here to have its
+/// commit, where it is in one on GitHub.
+pub(crate) struct Made {
+    pub prepared: Prepared,
+    pub tree: rack_publish::Tree,
+    pub pushed: Option<bool>,
+}
+
 /// Checks the can of `m`, then resolves it with `candidate`, builds and tests it, and packs it.
-/// `keep_lock` writes the lock beside the archive.
+/// `keep_lock` writes the lock beside the archive. `earlier` is as for [`check_candidate`].
 #[allow(clippy::too_many_arguments)]
-fn can_prepare_with(e: &Env, p: &Project, m: &Member, inst: &Installed, cat: &Catalog, licences_left_out: &[String], out: &Path, keep_lock: bool, candidate: impl FnOnce() -> Result<Candidate>) -> Result<Prepared> {
+fn can_prepare_with(e: &Env, p: &Project, m: &Member, inst: &Installed, cat: &Catalog, licences_left_out: &[String], out: &Path, keep_lock: bool, earlier: Option<&mut Proving>, candidate: impl FnOnce() -> Result<Candidate>) -> Result<Made> {
     let (name, dir) = (&m.manifest.name, if m.folder == "." { p.dir.clone() } else { p.dir.join(&m.folder) });
     let abs = outside(out, &dir, "the project")?;
     let step = e.progress.begin("files");
@@ -748,7 +786,7 @@ fn can_prepare_with(e: &Env, p: &Project, m: &Member, inst: &Installed, cat: &Ca
     }
     step.done(count_of(tree.files.len(), "file"));
     let c = candidate()?;
-    let checked = check_candidate(e, p, &c, inst, &mut |given| Err(crate::asking::another_on_record(given)));
+    let checked = check_candidate(e, p, &c, inst, earlier, &mut |given| Err(crate::asking::another_on_record(given)));
     if let Some(held) = c.held {
         held.release();
     }
@@ -758,10 +796,10 @@ fn can_prepare_with(e: &Env, p: &Project, m: &Member, inst: &Installed, cat: &Ca
         return Err(Error::new(Code::Io, "the project's files changed during its checked build: run rack can prepare again"));
     }
     let step = e.progress.begin("pack");
-    let made = rack_publish::prepare(&tree, &inst.manifest, source.as_ref(), &abs)?;
+    let prepared = rack_publish::prepare(&tree, &inst.manifest, source.as_ref(), &abs)?;
     if keep_lock {
         rack_project::write_file_atomic(&abs.join(rack_project::LOCK_FILE), &c.lock_bytes, 0o644)?;
     }
     step.done(format!("{name}@{}", m.manifest.version));
-    Ok(made)
+    Ok(Made { prepared, tree, pushed: source.map(|s| s.pushed) })
 }

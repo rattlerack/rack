@@ -261,6 +261,30 @@ impl Cas {
         Ok(self.path(digest))
     }
 
+    /// Caches an archive that was made here, as [`Cas::fetch`] does one that it downloads, and returns its digest.
+    pub fn put(&self, data: &[u8]) -> Result<String> {
+        let digest = sha256_hex(data);
+        self.prepare()?;
+        let lock = self.lock(&digest)?;
+        self.clean_temp(&digest)?;
+        match self.open(&digest, data.len() as u64) {
+            Ok(_) => {}
+            Err(e) if e.code == Code::CacheMiss || e.code == Code::Integrity => {
+                self.room(data.len() as u64)?;
+                let failed = |e| Error::wrap(Code::Io, e, format!("cannot write to the cache {}", self.dir.display()));
+                let (mut temp, name) = create_temp(&self.entries(), &Cas::temp_prefix(&digest)).map_err(failed)?;
+                let written = temp.write_all(data).and_then(|()| temp.sync_all()).and_then(|()| fs::rename(&name, self.path(&digest)));
+                if written.is_err() {
+                    let _ = fs::remove_file(&name);
+                }
+                written.map_err(failed)?;
+            }
+            Err(e) => return Err(e),
+        }
+        lock.release()?;
+        Ok(digest)
+    }
+
     fn temp_prefix(digest: &str) -> String {
         format!("{TEMP_PREFIX}{digest}-")
     }

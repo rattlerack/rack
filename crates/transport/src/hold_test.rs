@@ -96,3 +96,19 @@ fn open_returns_the_checked_file() {
     opened.unwrap().read_to_end(&mut got).unwrap();
     assert_eq!(got, good, "open returned {:?}, not the checked bytes", String::from_utf8_lossy(&got));
 }
+
+// What was made here is kept as a download is: by its digest, once, and in place of a file there that is not what its name says.
+#[test]
+fn an_archive_made_here_is_cached_by_its_digest() {
+    let s = Scratch::new("cas-put");
+    let c = Cas::new(s.path().join("cas"));
+    let digest = c.put(b"made here").unwrap();
+    assert_eq!(digest, crate::cas::sha256_hex(b"made here"));
+    std::fs::write(c.path(&digest), "changed since").unwrap();
+    for _ in 0..2 {
+        assert_eq!(c.put(b"made here").unwrap(), digest);
+        assert_eq!(std::fs::read(c.path(&digest)).unwrap(), b"made here");
+    }
+    assert_eq!(std::fs::read_dir(c.entries()).unwrap().count(), 1, "something is left beside it");
+    c.hold(&one(&digest, 9)).unwrap().release();
+}

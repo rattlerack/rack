@@ -85,7 +85,9 @@ rack then proves [that member in a build of its own](../reference/cli.md#large-m
 
 A member that you do not publish needs nothing: it builds, tests and verifies as the others do.
 
-Publish the members that others use first. In the member's folder, once it is [ready to
+To publish several members at once, prepare them [with one command](publish-a-can.md#several-crates-that-use-each-other), `rack can prepare --all`.
+
+To publish one alone, publish the members that it uses first. In the member's folder, once it is [ready to
 publish](publish-a-can.md) and committed:
 
 ```sh

@@ -469,7 +469,7 @@ a clone of its author's repository, as the commit has it.",
     Command {
         name: "can prepare",
         confines: true,
-        flags: &[flag("out", "DIR", true, "a folder outside the project, new or empty"), RECIPE, LEAVE_OUT],
+        flags: &[flag("out", "DIR", true, "a folder outside the project, new or empty"), ALL, flag("member", "NAMES", false, "these members of the workspace and those that they use, with commas between them"), RECIPE, LEAVE_OUT],
         steps: &["inputs", "files", "resolve", "libraries", "build", "tests", "pack"],
         what: "check, build and test this crate and write its archive and its table for the index",
         more: "Needs a fresh lock and, in a git repository, every file of the can as the commit has it,
@@ -486,6 +486,12 @@ that commit. Nothing is uploaded. A member of a workspace is prepared as if it w
 alone: other members that it uses must be published, and are taken from the registry.
 The lock made for that is written to DIR too, as rack.lock.
 
+With --all or --member, several members are prepared for one pull request, each after
+those it uses, which need not be published: each is checked as the registry will have it
+once it took those before it. DIR gets a folder of each one's name. One that is published
+in its version is passed over. One that is refused is named with the reason, and only those
+that use it are left out; the command then fails once it is through the others.
+
 With --recipe, the crate is one whose author has no packaging files in the repository.
 Run it in the crate's folder of a clone, at the release's commit. The recipe is the
 can's rack.toml, and rack makes both Bazel files; the author's own are left out. NOTICE
@@ -497,7 +503,7 @@ What the author says in a BUILD.bazel of their own is compared with the recipe b
 anything is built. What only concerns Bazel or speed is told as a note. What changes how
 the crate runs or what is proved is refused, with what to do about each: a line for the
 recipe, or --leave-out with its name, such as --leave-out processor,crate_features.",
-        result: "{archivePath, versionPath, sha256, notTaken: [{file, line, name, why}]}",
+        result: "{archivePath, versionPath, sha256, notTaken: [{file, line, name, why}]}; with --all or --member, {members: [{name, version, folder, state, archivePath, versionPath, sha256, uses, tests, pushed}]}",
         ..PLAIN
     },
     Command {

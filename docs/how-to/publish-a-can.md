@@ -290,6 +290,22 @@ turn up there as untracked.
 
 The same source always gives the same archive, byte for byte.
 
+### Several crates that use each other
+
+A repository that is [a workspace](use-a-workspace.md) can have all its crates in the registry by one pull request. From any folder of it:
+
+```sh
+rack can prepare --all --out ~/prepared
+```
+
+- **`--member parser,frames`** in place of `--all` prepares these, and the crates of the workspace that they use. Take it where the workspace has crates that nobody else needs.
+- **Each crate has a folder of its name** in `~/prepared`, with its `version.toml`. rack prints the tables in the order in which the registry takes the crates.
+- **None has to be published before.** rack checks each crate against those before it, as the registry will have them. A crate that is published in its version is passed over.
+- **One that is refused does not stop the others.** rack names it with the reason, and the crates that it left out because they use it. Mend it, and run the command again with a new folder.
+
+Put each table into the entry of its crate, `cans/NAME.toml`, and open one pull request with all of them. The registry publishes a crate once it has
+published those that it uses, and leaves out one that it refuses, with those that use that one.
+
 ## Check it on each push
 
 GitHub can check the crate on each push and in each pull request, as `rack can prepare` does:

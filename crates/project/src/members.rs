@@ -1,5 +1,5 @@
 //! The decision whether a list of members is a workspace. It follows the Lean model in
-//! formal/RackFormal/Workspace.lean: [`decide_workspace`] is its decide, and [`unpublished`] its
+//! formal/RackFormal/Workspace.lean: [`decide_workspace`] is its decide, [`turn`] its turn, and [`unpublished`] its
 //! unpublished, check for check in the same order. tests/model checks the two against each other;
 //! a defect is fixed in the model first.
 
@@ -110,6 +110,28 @@ fn cycle(ms: &[MemberInfo], left: &[&MemberInfo]) -> Vec<String> {
         path.push(next.name.clone());
         m = next;
     }
+}
+
+/// What a command that prepares several members for the registry does with one of them, when it comes to it in the order that has
+/// dependencies first (the model's Turn).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Turn {
+    /// The registry has it in this version: there is nothing to prepare.
+    Published,
+    /// It is left out: each of these members, in the version that it asks for, is neither published nor prepared by this command.
+    Waits(Vec<(String, String)>),
+    /// It is checked now, against what is published and what this command has prepared.
+    Check,
+}
+
+/// The turn of `m`. `prepared` says which members this command has prepared so far: the registry takes them before this one, so to it
+/// they are as good as published. It follows the model's turn.
+pub fn turn(ms: &[MemberInfo], published: &dyn Fn(&str, &str) -> bool, prepared: &dyn Fn(&str, &str) -> bool, m: &MemberInfo) -> Turn {
+    if published(&m.name, &m.version) {
+        return Turn::Published;
+    }
+    let awaited = unpublished(ms, &|name, version| published(name, version) || prepared(name, version), m);
+    if awaited.is_empty() { Turn::Check } else { Turn::Waits(awaited) }
 }
 
 /// The requests, by name and version, for members whose version is not `published`: what a

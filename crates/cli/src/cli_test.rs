@@ -186,6 +186,7 @@ fn test_help_lists_commands() {
         ("proofs import --help", "cannot tell whether it is true"),
         ("run --help", "128 plus the signal"),
         ("can prepare --help", "version.toml"),
+        ("can prepare --help", "[--all] [--member NAMES]"),
         ("can prepare --help", "--leave-out processor,crate_features"),
         ("lock --help", "A BUILD.bazel that was edited by hand is not replaced"),
         ("can --help", "can list"),
@@ -1311,4 +1312,13 @@ fn a_can_that_needs_a_later_rack_says_so() {
     let out = f.cli(0, &["info", "base"]);
     assert!(out.contains("\"version\":\"2.0.0\"") && out.contains("\"needLaterRack\":[{\"version\":\"9.0.0\",\"rack\":\"999.1.0\"}]"), "{out}");
     assert!(!f.cli(0, &["search", ""]).contains("tools"));
+}
+
+// What only a workspace has is refused elsewhere, and what cannot go together is said before anything is read.
+#[test]
+fn test_several_members_are_prepared_only_where_it_makes_sense() {
+    for (args, says) in [(&["--all", "--member", "a"][..], "--all is every member: leave --member out"), (&["--all", "--recipe", "r.toml"], "a recipe packages one crate"), (&["--member", "a", "--recipe", "r.toml"], "a recipe packages one crate")] {
+        let ran = invoke(&[&["can", "prepare", "--out", "nowhere"][..], args].concat());
+        assert!(ran.code == 2 && ran.stderr.contains(says), "{args:?}: {} {}", ran.code, ran.stderr);
+    }
 }

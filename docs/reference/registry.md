@@ -34,7 +34,7 @@ Cans with a word in their name come first, then those with a whole word of the q
 | Command | `result` with `--json` |
 |---|---|
 | `rack can list [--leave-out NAMES]` | `{name, version, files: [{path, sizeBytes}], leftOut, noticeOutside, fromRoot, repository, commit, notAsCommitted: [{path, state}]}`: run in the project of a library or a program. The [files of its can](#files-of-a-can), and in `leftOut` the files and folders beside `rack.toml` that are not in it, a folder with `/` at its end; `.git` is not named. `noticeOutside` is the `NOTICE` at the repository's root when the can, in a folder below, has none; otherwise null. `repository` says whether the project is in a git repository, and `commit` is its HEAD, null when it has none. `notAsCommitted` names each can file that is not what that commit has, with state `not-committed`, `changed`, `mode` (committed as an executable, a link or a submodule) or `missing` (committed, but not in the folder). It needs no lock, toolchain or network, builds nothing and writes nothing. A file that a can may not hold, or a missing one that it needs, fails with `POLICY`. With `--recipe FILE` it lists the can that [a recipe](#recipes) makes of the crate, and `fromRoot` names the files that are from the repository's root; without, `fromRoot` is empty. |
-| `rack can prepare --out DIR [--leave-out NAMES]` | `{archivePath, versionPath, sha256, notTaken: [{file, line, name, why}]}`: run in the project of a library or a program. rack checks the frozen inputs as `rack build` does (a missing or stale lock fails with `STALE_LOCK`, exit 5), checks the can against the policy below and, in a git repository, against the commit, says what it leaves out, warns when the can does not declare [what its functions may do](#what-a-cans-functions-may-do), builds the crate with every proof checked and runs its tests, if it has any, from the lock, then writes `DIR/can-NAME-VERSION-SHA256.tar.gz` and `DIR/version.toml`, the version's table for [the index](#the-index-of-cans). When the project's repository has no remote `origin` on GitHub there is no `version.toml`, and `versionPath` is null. When no branch or tag of `origin` is known to have the commit, rack says so. DIR must not exist or be empty, and must lie outside the project. Nothing is written until the build and tests pass, and the build's and tests' [logs](cli.md#where-the-reports-are) are kept with the project's others. A member of a [workspace](cli.md#workspaces) is prepared [by itself](#a-member-of-a-workspace). With `--recipe FILE` it prepares a crate that [a recipe](#recipes) packages, and `notTaken` has [what the author's own `BUILD.bazel` says](#what-the-authors-buildbazel-says) and the can does not take over, with `line` and `name` null where it is of the whole file; without, `notTaken` is empty. |
+| `rack can prepare --out DIR [--leave-out NAMES]`, `[--all]`, `[--member NAMES]` | `{archivePath, versionPath, sha256, notTaken: [{file, line, name, why}]}`: run in the project of a library or a program. rack checks the frozen inputs as `rack build` does (a missing or stale lock fails with `STALE_LOCK`, exit 5), checks the can against the policy below and, in a git repository, against the commit, says what it leaves out, warns when the can does not declare [what its functions may do](#what-a-cans-functions-may-do), builds the crate with every proof checked and runs its tests, if it has any, from the lock, then writes `DIR/can-NAME-VERSION-SHA256.tar.gz` and `DIR/version.toml`, the version's table for [the index](#the-index-of-cans). When the project's repository has no remote `origin` on GitHub there is no `version.toml`, and `versionPath` is null. When no branch or tag of `origin` is known to have the commit, rack says so. DIR must not exist or be empty, and must lie outside the project. Nothing is written until the build and tests pass, and the build's and tests' [logs](cli.md#where-the-reports-are) are kept with the project's others. A member of a [workspace](cli.md#workspaces) is prepared [by itself](#a-member-of-a-workspace), or [several at once](#several-members-at-once). With `--recipe FILE` it prepares a crate that [a recipe](#recipes) packages, and `notTaken` has [what the author's own `BUILD.bazel` says](#what-the-authors-buildbazel-says) and the can does not take over, with `line` and `name` null where it is of the whole file; without, `notTaken` is empty. |
 
 ### A member of a workspace
 
@@ -43,6 +43,23 @@ that its `dependencies` name must be published in the version they give: otherwi
 with those members' names in `details.members`. rack then resolves the member from the latest catalog, builds it
 against the published cans, never against the other members' folders, and writes the lock it made for that to
 `DIR/rack.lock`. The workspace's lock may be stale, and does not change.
+
+### Several members at once
+
+`rack can prepare --all --out DIR` prepares every member of a workspace, and `--member NAME[,NAME]` those named with the members that they use, for their
+tests too. It takes them in the order in which the registry does, each after those that it uses:
+
+- **Each is checked as above,** but what it uses of the workspace may be a member that this command prepared before it: rack takes that one's can as the registry will have it.
+- **Every proof is checked by this command.** A member takes the results of those before it, and none that was kept, imported or published.
+- **What it does not check:** that the registry has taken those before it, which it does by itself where one pull request has them all; and that the commit is pushed, though rack says
+  when no branch or tag of `origin` is known to have it.
+
+DIR gets a folder of each prepared member's name, with what `can prepare` writes for one. The result is `{members: [{name, version, folder, state}]}` in that order. `state` is
+`published` for a member that the registry has in its version, which is passed over, or `prepared`, and then there are also `archivePath`, `versionPath` and `sha256`, as for one;
+`uses`, the members of this command that the registry has to take first; `tests`, whether it has any; and `pushed`, null where it is in no repository on GitHub.
+
+A member that is refused, or whose build, proofs or tests fail, does not stop those that do not use it. Once it is through them the command fails, with the first one's code. The details have
+what came of each member by its name, the prepared ones in `prepared`, and DIR in `out`. The log of a build that failed is in the member's folder there.
 
 ### Recipes
 
@@ -254,7 +271,7 @@ refused with `POLICY` (exit 8), whose `details.rule` names it:
 | `index` | an entry that is not one; an index that cannot be followed |
 | `owner` | a can whose name another owner holds |
 | `recipe` | a recipe for a crate whose folder has a `rack.toml`; one with a build script for a crate whose folder has a `build.rt`; one that does not settle [what the author's `BUILD.bazel` says](#what-the-authors-buildbazel-says) |
-| `unpublished` | a member of a workspace that depends on another member the registry has not published in that version |
+| `unpublished` | a member of a workspace that is prepared alone, and depends on another member the registry has not published in that version |
 | `uncommitted` | in a git repository, a can file that is not what the commit has, or no commit |
 | `toolchain`, `dependency` | a toolchain that is not active, or that cannot leave the tests out of a crate with [`test-dependencies`](cli.md#cans-for-the-tests-alone); a dependency, the tests' own among them, whose minimum version is not an active release checked with the toolchain |
 

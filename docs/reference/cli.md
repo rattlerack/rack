@@ -541,7 +541,7 @@ one in the folder or above it. A project below a workspace that does not list it
 | Command | In a member's folder | At the top, when the top is no member |
 |---|---|---|
 | `check`, `build`, `test`, `verify`, `doc` | for that member | for every member |
-| `run`, `can list`, `can prepare`, `add`, `remove`, `update` | for that member | refused, but for `run --member NAME` |
+| `run`, `can list`, `can prepare`, `add`, `remove`, `update` | for that member | refused, but for `run --member NAME`, and `can prepare` with [`--all` or `--member`](registry.md#several-members-at-once) |
 | `lock`, `deps`, `fetch`, `toolchain use` | for the whole workspace | for the whole workspace |
 
 | Flag | Meaning |

@@ -211,29 +211,12 @@ pub fn review(s: &State, listed: Listed, target: &str, toolchains: ToolchainSour
         ));
     }
     let record = CanRecord {
-        name: m.name.clone(),
-        version: m.version.clone(),
         owner: indexed.entry.owner.clone(),
-        description: can.metadata.description.clone(),
-        homepage: can.metadata.homepage.clone(),
-        license: can.metadata.license.clone(),
-        dependencies: m.asks(ReadFrom::Registry),
-        kinds: shown_kinds(&can),
-        archive: Archive {
-            url: asset_url(&s.config.release_registry, &m.name, &m.version, &archive_name(&m.name, &m.version, &digest)),
-            sha256: digest.clone(),
-            size_bytes: archive.len() as i64,
-        },
+        archive: Archive { url: asset_url(&s.config.release_registry, &m.name, &m.version, &archive_name(&m.name, &m.version, &digest)), sha256: digest, size_bytes: archive.len() as i64 },
         source_repo: v.repository.clone(),
         source_commit: v.commit.clone(),
         source_path: v.folder.clone(),
-        reviewed: false,
-        supported_toolchains: vec![target],
-        proof_report_sha256_by_toolchain: Default::default(),
-        proof_report_url_by_toolchain: Default::default(),
-        state: Status::Active,
-        reason: None,
-        published_at: published.map_or(now, |p| p.published_at),
+        ..unproved_record(&can, &archive, target, published.map_or(now, |p| p.published_at))
     };
     let c = Candidate { entry: indexed.data.clone(), can, recipe: v.recipe.clone(), archive, attest: published.is_some(), toolchain: target_toolchain, record };
     // Whether the ledger would take the change does not depend on the proof report, which the
@@ -241,6 +224,41 @@ pub fn review(s: &State, listed: Listed, target: &str, toolchains: ToolchainSour
     let known = c.with_kinds(published.map_or(c.record.kinds.clone(), |p| p.kinds.clone()))?;
     s.ledger.apply(&known.change(&known.review_to_come(published), "", ""))?;
     Ok(c)
+}
+
+/// What the registry's record of a can says by the can itself, before its proofs are checked. Where it comes from, who owns it and where its
+/// archive lies is left empty.
+fn unproved_record(can: &crate::policy::Can, archive: &[u8], toolchain: String, published_at: Time) -> CanRecord {
+    let m = &can.manifest;
+    CanRecord {
+        name: m.name.clone(),
+        version: m.version.clone(),
+        owner: String::new(),
+        description: can.metadata.description.clone(),
+        homepage: can.metadata.homepage.clone(),
+        license: can.metadata.license.clone(),
+        dependencies: m.asks(ReadFrom::Registry),
+        kinds: shown_kinds(can),
+        archive: Archive { url: String::new(), sha256: rack_project::sha256(archive), size_bytes: archive.len() as i64 },
+        source_repo: String::new(),
+        source_commit: String::new(),
+        source_path: String::new(),
+        reviewed: false,
+        supported_toolchains: vec![toolchain],
+        proof_report_sha256_by_toolchain: Default::default(),
+        proof_report_url_by_toolchain: Default::default(),
+        state: Status::Active,
+        reason: None,
+        published_at,
+    }
+}
+
+/// The record that a can which its author has just prepared will have in the registry, as far as those that use it are resolved by it, and
+/// its archive.
+pub fn record_to_come(tree: &crate::tree::Tree, toolchain: &ToolchainManifest, now: Time) -> Result<(CanRecord, Vec<u8>)> {
+    let can = check_can(tree, toolchain)?;
+    let archive = pack(&can.manifest.name, &can.manifest.version, tree)?;
+    Ok((unproved_record(&can, &archive, toolchain.id.clone(), now), archive))
 }
 
 /// The kinds that a can is of by its source. Whether its build script leaves files to install is told by the build.
