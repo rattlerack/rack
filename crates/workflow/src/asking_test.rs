@@ -251,7 +251,7 @@ fn a_build_asks_again_once_the_build_script_has_written() {
     assert_eq!((built(), a.given()), ((false, true), script), "the answer is kept, and nothing is written in the project");
     a.lock();
     assert_eq!(a.given(), Given { own: set(&["arena"]), ..script });
-    assert_eq!(built().1, false);
+    assert!(!built().1);
 }
 
 // A program of src/bin has no file of its own: its package's has it on record.

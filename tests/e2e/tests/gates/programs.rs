@@ -113,7 +113,7 @@ fn fill_in(project: &Path, name: &str) {
 }
 
 pub fn a_program_is_published_and_installed() -> Outcome {
-    with_maker("e2e-programs", |rack, id, maker| one_program(rack, id, maker))
+    with_maker("e2e-programs", one_program)
 }
 
 fn one_program(rack: &Path, id: &str, maker: &mut Maker) {
