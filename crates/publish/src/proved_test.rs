@@ -216,3 +216,19 @@ fn what_is_proved_of_several_programs_is_said_of_each() {
     assert!(said(&d.proved, "In the program `page-worker`: The functions do nothing but give their results"), "{:?}", d.proved);
     assert!(said(&d.not_proved, "In the program `tiny`: What the functions do beside giving their results: the crate sets them no limit.") && !said(&d.not_proved, "page-worker`: What"), "{:?}", d.not_proved);
 }
+
+// A large crate's own proof results took 312,111,913 bytes. The bound is 512 MiB, and a report that names more is refused with the field.
+#[test]
+fn a_report_names_proof_results_of_up_to_512_mib() {
+    let report = std::fs::read_to_string(format!("{DATA}hexbite.json")).unwrap();
+    let of = |bytes: i64| {
+        let large = report.replacen(r#""sizeBytes":5354712"#, &format!(r#""sizeBytes":{bytes}"#), 1);
+        assert_ne!(large, report);
+        ProofReport::parse(large.as_bytes())
+    };
+    for bytes in [312_111_913, 536_870_912] {
+        assert_eq!(of(bytes).unwrap().results.unwrap().size_bytes, bytes);
+    }
+    let e = of(536_870_913).unwrap_err().to_string();
+    assert!(e.contains("results.sizeBytes") && e.contains("536870912"), "{e}");
+}

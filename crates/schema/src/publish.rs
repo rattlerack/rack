@@ -17,7 +17,7 @@ pub const MAX_REVIEW_BYTES: usize = 16 << 10;
 pub const MAX_REGISTRY_CONFIG_BYTES: usize = 16 << 10;
 pub const MAX_PROOF_REPORT_BYTES: usize = 1 << 20;
 /// The largest archive of a release's proof results.
-pub const MAX_PROOF_RESULTS_BYTES: i64 = 256 << 20;
+pub const MAX_PROOF_RESULTS_BYTES: i64 = 512 << 20;
 pub const MAX_CAN_FILES: usize = 2000;
 pub const MAX_DESCRIPTION: usize = 256;
 
