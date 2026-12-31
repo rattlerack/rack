@@ -1,5 +1,5 @@
 //! The crates of Rattle's library, with what rack has decided of each. A toolchain may have fewer; one with a crate that is not here is not
-//! released before it is, which the gates hold (`a_toolchains_libraries_are_those_rack_knows`).
+//! released before it is, which the gates hold (`a_toolchains_rules_and_libraries_are_those_rack_knows`).
 
 use std::fmt;
 
