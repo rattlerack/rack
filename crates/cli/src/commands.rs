@@ -490,8 +490,8 @@ The lock made for that is written to DIR too, as rack.lock.
 With --all or --member, several members are prepared for one pull request, each after
 those it uses, which need not be published: each is checked as the registry will have it
 once it took those before it. DIR gets a folder of each one's name. One that is published
-in its version is passed over. One that is refused is named with the reason, and only those
-that use it are left out; the command then fails once it is through the others.
+in its version is passed over. One that is refused is named with the reason, and only
+those that use it are left out; the command then fails once it is through the others.
 
 With --recipe, the crate is one whose author has no packaging files in the repository.
 Run it in the crate's folder of a clone, at the release's commit. The recipe is the

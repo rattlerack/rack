@@ -101,6 +101,9 @@ fn publish_ranges(rack: &Path, maker: &mut Maker) -> Built {
     maker.a.cli(rack, &work, 0, &["init", "ranges", "--kind", "lib"]);
     let ranges = work.join("ranges");
     rack_registrytest::fill_in(&ranges);
+    // Its functions do nothing beside giving their results: a program that is held to that can call only a library that says so.
+    fs::write(ranges.join("specs/Allows.antt"), several::allows("  (\"\", no_more),\n")).unwrap();
+    edit(&ranges.join("specs/Lib.antt"), "from Prim.Native.Nat use ℕ\n", "pub mod Allows\nfrom Prim.Native.Nat use ℕ\n");
     maker.a.cli(rack, &ranges, 0, &["lock"]);
     commit_project(&ranges);
     maker.publish(&ranges, "0.1.0", "").1
