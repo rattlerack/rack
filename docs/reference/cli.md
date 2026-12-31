@@ -699,7 +699,10 @@ A check that fails says nothing. It is recorded for `rack doctor`, and tried aga
 | 10 | `UNFINISHED` | The build, a proof, a test run or a check was ended before it had an answer: by a signal, a limit or a crash, or it could not start. It decides nothing about the code or its proofs. |
 | 130 | `CANCELLED` | You cancelled the command with Ctrl-C, or declined its question. |
 
-`rack run` exits with the program's own status once the program has started.
+`rack run` exits with the program's own status once the program has started. A program that it starts is given none of your files. When one ends
+with another status than 0, rack says so on stderr, and on a line of its own how to start it with your files: `"$(rack path)"` with the same arguments, and the same
+`--member` and `--bin`. That line does not come after a program that you stopped with Ctrl-C, or that rack ended at one of [the limits](release.md#limits): there the
+cause is known. With `-q` rack says neither.
 
 ### Failure reports
 

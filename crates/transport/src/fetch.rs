@@ -78,6 +78,8 @@ struct CancelInner {
     /// What the command runs now.
     running: Mutex<Option<Arc<dyn Running>>>,
     cancelled: AtomicBool,
+    /// What took interrupts itself was passed one.
+    interrupted: AtomicBool,
     /// The connections of the fetches under way.
     watches: Mutex<Vec<Weak<Watch>>>,
 }
@@ -121,8 +123,19 @@ impl Cancel {
     /// Passes an interrupt to what runs, and says whether that takes interrupts itself: the command
     /// is then not to be cancelled.
     pub fn interrupt(&self) -> bool {
-        let r = self.running().clone();
-        r.is_some_and(|r| r.interrupt())
+        let Some(r) = self.running().clone() else { return false };
+        // Said first: what is interrupted may have ended before this returns.
+        let before = self.inner.interrupted.swap(true, Ordering::SeqCst);
+        let takes = r.interrupt();
+        if !takes {
+            self.inner.interrupted.store(before, Ordering::SeqCst);
+        }
+        takes
+    }
+
+    /// Whether an interrupt went to something that takes them itself.
+    pub fn passed_interrupt(&self) -> bool {
+        self.inner.interrupted.load(Ordering::SeqCst)
     }
 
     /// Stops what runs where it is, or lets it go on.

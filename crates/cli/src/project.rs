@@ -14,6 +14,7 @@ use rack_workflow::{CanList, CanRef, Env, LockOptions, Part, Pick, What, Which};
 use crate::{Context, Unshown};
 use crate::discover::{cans, versions};
 use crate::json::J;
+use crate::line::shell;
 use crate::speak::{Answer, Session};
 
 /// The CPUs this process may run on.
@@ -273,11 +274,28 @@ pub(crate) fn run(s: &Session) -> Result<i32> {
     let (ctx, m) = (s.ctx, s.manager()?);
     let dir = ctx.cwd()?;
     let pick = program(s, &dir)?;
-    let status = rack_workflow::run(&workflow_env(ctx, m)?, &dir, &pick, s.global.offline, &s.line.rest, ctx.stdout.clone(), ctx.stderr.clone())?;
-    if status != 0 && !s.global.asked.quiet {
-        ctx.err(&format!("rack: the program exited with status {status}\n"));
+    let end = rack_workflow::run(&workflow_env(ctx, m)?, &dir, &pick, s.global.offline, &s.line.rest, ctx.stdout.clone(), ctx.stderr.clone())?;
+    if end.status != 0 && !s.global.asked.quiet {
+        ctx.err(&format!("rack: the program exited with status {}\n", end.status));
+        // Of one that was stopped the cause is known, and it is not the files.
+        if !end.stopped {
+            ctx.err(&format!("rack: it was given none of your files. This starts it with them: {}\n", by_itself(&pick, &s.line.rest)));
+        }
     }
-    Ok(status)
+    Ok(end.status)
+}
+
+/// The line for a shell that starts the program picked with these arguments, and not in rack's sandbox.
+fn by_itself(pick: &Pick, args: &[String]) -> String {
+    fn flags(pick: &Pick) -> String {
+        match pick {
+            Pick::Here | Pick::All => String::new(),
+            Pick::Member(name) => format!(" --member {}", shell(name)),
+            Pick::Bin(of, name) => format!("{} --bin {}", flags(of), shell(name)),
+        }
+    }
+    let args: String = args.iter().map(|a| format!(" {}", shell(a))).collect();
+    format!("\"$(rack path{})\"{args}", flags(pick))
 }
 
 /// What rack path is asked for.
@@ -871,6 +889,20 @@ mod tests {
         assert_eq!(named_check(&[failed(vec![goal])]).unwrap(), format!("`rack check is_space` checks {}", takes.replace("NAME", "is_space")));
         assert_eq!(named_check(&[failed(vec![])]), None);
         assert_eq!(named_check(&[]), None);
+    }
+
+    #[test]
+    fn a_failed_programs_own_command_names_what_was_picked() {
+        let args = ["a b", "-x"].map(String::from);
+        let member = || Pick::Member("probe".into());
+        for (pick, want) in [
+            (Pick::Here, r#""$(rack path)" 'a b' -x"#),
+            (member(), r#""$(rack path --member probe)" 'a b' -x"#),
+            (Pick::Bin(Box::new(Pick::Here), "helper".into()), r#""$(rack path --bin helper)" 'a b' -x"#),
+            (Pick::Bin(Box::new(member()), "helper".into()), r#""$(rack path --member probe --bin helper)" 'a b' -x"#),
+        ] {
+            assert_eq!(by_itself(&pick, &args), want);
+        }
     }
 
     #[test]

@@ -123,7 +123,7 @@ fn run_on(f: &Fixture, e: &Env, m: &Machine, dir: &Path) -> Did {
     m.started.lock().unwrap().clear();
     let did = on(f, e, m, &|e| {
         let sink: Arc<Mutex<Vec<u8>>> = Default::default();
-        assert_eq!(run(e, dir, &Pick::Here, false, &[], sink.clone(), sink).unwrap(), 0);
+        assert_eq!(run(e, dir, &Pick::Here, false, &[], sink.clone(), sink).unwrap().status, 0);
     });
     assert_eq!(*m.started.lock().unwrap(), [b"built".to_vec()], "{did:?}");
     did
@@ -671,7 +671,7 @@ fn a_workspaces_program_is_built_again_for_the_members_that_it_uses() {
     let run_app = || {
         did(&|| {
             let sink: Arc<Mutex<Vec<u8>>> = Default::default();
-            assert_eq!(run(&e, &top, &Pick::Member("app".into()), false, &[], sink.clone(), sink).unwrap(), 0);
+            assert_eq!(run(&e, &top, &Pick::Member("app".into()), false, &[], sink.clone(), sink).unwrap().status, 0);
         })
     };
     let add = |file: &str| {

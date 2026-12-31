@@ -1481,12 +1481,20 @@ fn stage_program(p: &Project, program: &Files) -> Result<PathBuf> {
     })
 }
 
+/// How a program that rack ran ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProgramEnd {
+    /// Its own exit status, or 128 plus the signal that ended it.
+    pub status: i32,
+    /// It did not end of itself: it was passed an interrupt, or rack ended it for a limit.
+    pub stopped: bool,
+}
+
 /// Runs the program frozen from its lock in the sandbox with `args`, its output on stdout and
 /// stderr (rack run). It starts the one that the last build left where a build now would be made
-/// from the same, and builds it first otherwise. It returns the program's exit status: its own from 0, or 128
-/// plus the signal that ended it. A library has nothing to run. Once the program has started, the project is free
+/// from the same, and builds it first otherwise. A library has nothing to run. Once the program has started, the project is free
 /// for other commands.
-pub fn run(e: &Env, dir: &Path, pick: &Pick, offline: bool, args: &[String], stdout: rack_bazel::Sink, stderr: rack_bazel::Sink) -> Result<i32> {
+pub fn run(e: &Env, dir: &Path, pick: &Pick, offline: bool, args: &[String], stdout: rack_bazel::Sink, stderr: rack_bazel::Sink) -> Result<ProgramEnd> {
     let picked = |o: &Open| {
         let name = o.picked_program(pick)?;
         if o.w.by_name(&name).is_some_and(|m| m.manifest.kind != "bin") {
@@ -1540,12 +1548,12 @@ pub fn run(e: &Env, dir: &Path, pick: &Pick, offline: bool, args: &[String], std
     }
     if let Some(why) = res.ended() {
         e.progress.warning(format!("the program was ended: {why}"));
-        return Ok(128 + 9);
+        return Ok(ProgramEnd { status: 128 + 9, stopped: true });
     }
     if !res.started {
         return Err(Error::new(Code::Internal, format!("the sandbox could not start {name} (status {})", res.exit_code)));
     }
-    Ok(res.exit_code)
+    Ok(ProgramEnd { status: res.exit_code, stopped: e.cancel.passed_interrupt() })
 }
 
 /// rack deps's result.

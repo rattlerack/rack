@@ -226,7 +226,8 @@ build's options and rack are the same as then, and builds it first otherwise. It
 which, and what has changed. A program that rack did not build here, or that was changed
 since, is never started. The output is the program's, and so are Ctrl-C and the exit
 status once it has started: rack exits with its status, or 128 plus the signal that
-ended it.",
+ended it. The program is given none of your files: to start it with them, run
+\"$(rack path)\" with its arguments.",
         ..PLAIN
     },
     Command {

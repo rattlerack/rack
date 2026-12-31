@@ -240,7 +240,7 @@ impl Scripted {
         let scratch = Path::new(&std::env::var("RACK_WORLD").unwrap()).join(format!("scratch-{}", std::process::id()));
         fs::create_dir(&scratch).unwrap();
         fs::copy(spec.input.as_ref().unwrap().join(name), scratch.join(name)).unwrap();
-        let mut child = Command::new(scratch.join(name)).args(&spec.command[1..]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).process_group(0).spawn().unwrap();
+        let mut child = Command::new(scratch.join(name)).args(&spec.command[1..]).current_dir(&scratch).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).process_group(0).spawn().unwrap();
         let group = child.id() as libc::pid_t;
         let _known = cancel.runs(Arc::new(Program(group)));
         announce();
@@ -395,6 +395,6 @@ impl Confine for Scripted {
 /// The tests of a project whose tests are run by name.
 const TESTS: [&str; 2] = ["app::adds", "app::clamps"];
 
-/// The program every build makes: it runs until it is interrupted, and then ends as it likes. It ends with its rack too, as
+/// The program every build makes: it greets, or prints a file, or it runs until it is interrupted, and then ends as it likes. It ends with its rack too, as
 /// the real sandbox sees to.
-const PROGRAM: &str = "#!/bin/sh\n[ \"$1\" = once ] && { echo \"hello $2\"; exit 0; }\ntrap 'echo interrupted; exit 7' INT\necho ready\nwhile kill -0 $PPID 2> /dev/null; do sleep 0.05; done\n";
+const PROGRAM: &str = "#!/bin/sh\n[ \"$1\" = once ] && { echo \"hello $2\"; exit 0; }\n[ \"$1\" = reads ] && { cat \"$2\"; exit $?; }\ntrap 'echo interrupted; exit 7' INT\necho ready\nwhile kill -0 $PPID 2> /dev/null; do sleep 0.05; done\n";

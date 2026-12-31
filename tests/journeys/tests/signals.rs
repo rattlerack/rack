@@ -111,6 +111,7 @@ fn a_running_program_has_ctrl_c_and_its_own_status() {
     s.sees("ready").types(CTRL_C);
     let e = s.end();
     assert_eq!(e.code, 7, "{e:?}");
+    // The user stopped it, so nothing is said of files that it was not given.
     let said: Vec<&str> = e.screen.iter().map(|l| l.trim_start_matches("^C")).collect();
     assert_eq!(said, [TOLD_ONCE, "ready", "interrupted", "rack: the program exited with status 7"]);
     // It is built by now, and starts with no build.
@@ -168,6 +169,7 @@ fn a_running_program_leaves_the_project_to_other_commands() {
 fn a_program_that_rack_ends_is_told_of_on_the_terminal_too() {
     let w = world("ended");
     let e = w.rack("app", &["run"]).terminals(true, true, true).build("overruns").run();
+    // The limit is the cause, so nothing is said of files that it was not given.
     assert_eq!(e.screen, [TOLD_ONCE, "ready", "warning: the program was ended: it ran past its time limit", "rack: the program exited with status 137"]);
     assert!(e.code == 137 && e.given_back, "{e:?}");
 

@@ -351,7 +351,7 @@ fn kind(v: &Value) -> String {
 }
 
 /// A word as a shell reads it back.
-fn shell(word: &str) -> String {
+pub(crate) fn shell(word: &str) -> String {
     if !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric() || "_-./@=:,+%".contains(c)) { word.to_string() } else { format!("'{}'", word.replace('\'', r"'\''")) }
 }
 

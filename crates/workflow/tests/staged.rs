@@ -1310,7 +1310,7 @@ fn a_program_calls_the_c_that_its_build_script_compiled() -> Outcome {
     let built = rack_workflow::build(&e, &dir, &here, false).unwrap();
     assert!(built.proofs_checked, "{built:?}");
     let (out, errs) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())));
-    let status = rack_workflow::run(&e, &dir, &here, false, &[], out, errs.clone()).unwrap();
+    let status = rack_workflow::run(&e, &dir, &here, false, &[], out, errs.clone()).unwrap().status;
     assert_eq!(status, 42, "{}", String::from_utf8_lossy(&errs.lock().unwrap()));
     let verified = rack_workflow::verify(&e, &dir, &here, false, None).unwrap();
     assert_eq!((verified.scripts.clone(), verified.over_foreign.is_empty()), (vec!["app".to_string()], !on_mac), "{verified:?}");
