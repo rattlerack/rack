@@ -6,7 +6,7 @@ This extension is independent, community-operated tooling, not affiliated with o
 Rattle is an experimental research language in which a function carries a contract, and the build proves that its code meets it. A *goal* is
 something that has to be proved. This extension shows which goals are still open, and why.
 
-![VS Code with a function named above, whose code takes 1 too much. Beside the code the goals panel says that there is 1 open goal: that the result is value - low. Below it are why it is open, with values that break it, what is known there, folded, and a button that starts its proof.](https://raw.githubusercontent.com/rattlerack/rack/1b542eff894e4b9cce3101b192c834949df1af39/docs/how-to/goal-panel.png)
+![VS Code with a function named above, whose code takes 1 too much. Beside the code the goals panel says that there is 1 open goal: that the result is value - low. Below it are why it is open, with values that break it, what is known there, folded, and a button that starts its proof.](https://raw.githubusercontent.com/rattlerack/rack/6d0ec201489eec01fb99efcf4e05c356df81961d/docs/how-to/goal-panel.png)
 
 ## What you need
 
