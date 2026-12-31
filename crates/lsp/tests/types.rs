@@ -6,7 +6,8 @@ mod editor;
 use std::fs;
 use std::time::{Duration, Instant};
 
-use editor::{Editor, install, lock, text};
+use editor::{COMING, Editor, install, lock, text};
+use rack_lsp::typing::program::{BUSY, FIRST};
 use rack_registrytest::Library;
 use serde_json::{Value, json};
 
@@ -58,6 +59,14 @@ fn able() -> Value {
 }
 
 fn open(name: &str) -> Editor {
+    let mut e = opened(name, |_| ());
+    // None is started while a check runs.
+    e.idle("p/src/lib.rt");
+    e
+}
+
+/// An editor whose project was just opened, so that its first check begins, after `before` did something to its folder.
+fn opened(name: &str, before: impl FnOnce(&Editor)) -> Editor {
     let mut e = Editor::new(&format!("types-{name}"), able());
     e.project("p", "own");
     e.put("p/src/lib.rt", LIB);
@@ -65,6 +74,7 @@ fn open(name: &str) -> Editor {
     lock(&e, "0.3.58", &[]);
     e.put("types", PROGRAM);
     e.answers(json!({"type": "result", "ok": true, "data": {}}));
+    before(&e);
     e.open("p/src/lib.rt");
     e
 }
@@ -242,12 +252,57 @@ fn a_program_that_ends_hangs_or_lies_never_ends_the_server() {
     }
 }
 
+/// The first check of a project may take minutes, and holds what the program needs. Until it has ended a name is shown with the word that its type
+/// comes, and then the type is there, though no text was edited.
+#[test]
+fn a_type_comes_after_a_first_check_however_long_it_takes() {
+    let mut e = opened("long", |e| {
+        e.put("hold", "");
+        // As the real one, which waits for the check.
+        e.put("types", &format!("while [ -e \"$1/hold\" ]; do sleep 0.01; done\n{PROGRAM}"));
+        says(e, LIB, "tooth.^grow", method());
+    });
+    let began = Instant::now();
+    for _ in 0..4 {
+        assert_eq!(hover(&mut e, LIB, "tooth.^grow").as_deref(), Some(COMING));
+    }
+    let named = hover(&mut e, LIB, "{ ^once() }").unwrap();
+    assert!(named.contains("Chews once.") && named.ends_with(COMING), "{named}");
+    // What is no name has no type to come.
+    for around in ["pub ^struct Tooth", "/// Grows ^it."] {
+        assert_eq!(hover(&mut e, LIB, around), None, "{around}");
+    }
+    assert_eq!(definition(&mut e, LIB, "{ ^once() }"), Some((18, 3, 7)));
+    assert_eq!(definition(&mut e, LIB, "tooth.^grow"), None);
+    assert!(began.elapsed() < Duration::from_secs(5), "an answer waits for the check: {:?}", began.elapsed());
+
+    std::thread::sleep((FIRST + Duration::from_millis(500)).saturating_sub(began.elapsed()));
+    assert_eq!(hover(&mut e, LIB, "tooth.^grow").as_deref(), Some(COMING));
+    fs::remove_file(e.dir.join("hold")).unwrap();
+    e.idle("p/src/lib.rt");
+    assert!(hover(&mut e, LIB, "tooth.^grow").unwrap().contains("Gives `u8` here"));
+    assert!(hover(&mut e, LIB, "{ ^once() }").is_some_and(|h| h.contains("Chews once.") && !h.contains(COMING)));
+    assert_eq!(e.text("starts"), "start\n");
+}
+
+/// The same where the project is held by a rack that this server did not start, as by a build in a terminal.
+#[test]
+fn a_type_comes_after_another_rack_lets_go_of_the_project() {
+    let mut e = open("busy");
+    e.put("types", &format!("[ -e \"$1/busy\" ] && exit {BUSY}\n{PROGRAM}"));
+    e.put("busy", "");
+    says(&e, LIB, "tooth.^grow", method());
+    for _ in 0..5 {
+        assert_eq!(hover(&mut e, LIB, "tooth.^grow").as_deref(), Some(COMING));
+    }
+    fs::remove_file(e.dir.join("busy")).unwrap();
+    assert!(hover(&mut e, LIB, "tooth.^grow").unwrap().contains("Gives `u8` here"));
+}
+
 /// Without a program, or before a check has prepared anything, all is as the names alone have it, and the log says so once.
 #[test]
 fn before_a_check_the_names_alone_answer() {
     let mut e = open("none");
-    // The check that opening started has ended: one that ends later is a reason to ask the program again.
-    e.checked();
     fs::remove_file(e.dir.join("types")).unwrap();
     assert!(hover(&mut e, LIB, "{ ^once() }").unwrap().contains("Chews once."));
     assert_eq!(hover(&mut e, LIB, "tooth.^grow"), None);
@@ -324,6 +379,7 @@ fn an_editor_gets_the_form_that_it_can_take() {
     let mut e = e.beside(json!({"textDocument": {"completion": {"completionItem": item}}}));
     assert_eq!(e.said["completionProvider"]["triggerCharacters"], json!([".", ":"]));
     e.open("p/src/lib.rt");
+    e.idle("p/src/lib.rt");
     e.change("p/src/lib.rt", 2, &source);
     let at = byte(&source, "tooth.gr^ow;");
     let push = json!({"name": "grow", "kind": "method", "type": "u8", "lacks": "mut", "item": {"crate": "own", "path": ["impl-Tooth", "grow"]}});
@@ -578,6 +634,7 @@ fn the_names_and_the_types_agree_on_a_crate() {
         let at = format!("p/{file}");
         if *file != opened {
             e.open(&at);
+            e.idle(&at);
             opened = file.clone();
         }
         let params = json!({"textDocument": {"uri": e.uri(&at)}, "position": {"line": line, "character": character}});
@@ -627,6 +684,7 @@ fn names_are_offered_soon_in_a_crate() {
         let source = e.text(&path);
         if opened.insert(file) {
             e.open(&path);
+            e.idle(&path);
         }
         version += 1;
         let first = word.chars().next().unwrap().len_utf8();
@@ -679,6 +737,7 @@ fn a_program_of_src_bin_is_asked_about_as_a_crate_of_its_own() {
             let _ = fs::remove_file(e.dir.join(noted));
         }
         e.open(file);
+        e.idle(file);
         let at = json!({"textDocument": {"uri": e.uri(file)}, "position": {"line": 1, "character": 18}});
         e.ask("textDocument/hover", at);
         assert_eq!(e.text("starts"), format!("{} lsp --types --bin {name}\n", folder.display()), "{file}");

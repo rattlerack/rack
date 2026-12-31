@@ -14,6 +14,9 @@ use rack_registrytest::{Entry, Library, digest, inventory};
 use rack_schema::{Lock, LockedCan, LockedMember};
 use serde_json::{Value, json};
 
+/// What hover says of a name that the toolchain's program is asked about later.
+pub const COMING: &str = "What the types tell of this comes once rack is done with what it does in this project now, such as a check.";
+
 pub fn text(v: &Value) -> &str {
     v.as_str().unwrap_or_else(|| panic!("{v} is no text"))
 }
@@ -200,6 +203,15 @@ impl Editor {
     pub fn checked(&mut self) {
         self.changed();
         self.changed();
+    }
+
+    /// Waits until no check runs of the project of a file that is open.
+    pub fn idle(&mut self, file: &str) {
+        let until = std::time::Instant::now() + Duration::from_secs(20);
+        while self.panel(file, 1)["checking"] == true {
+            assert!(std::time::Instant::now() < until, "the check does not end");
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     pub fn at(&self, file: &str, line: usize) -> Value {

@@ -419,11 +419,12 @@ impl<'a> Quick<'a> {
         }
     }
 
-    /// Holds the shared part as it is, as [`Quick::prepare`] does, but makes nothing: there is none to hold where no check ever ran.
-    pub fn hold(&self, prepared: &Path) -> Result<Option<rack_project::Lock>> {
+    /// Holds the shared part as it is, as [`Quick::prepare`] does, but makes nothing: there is none to hold where no check ever ran. It waits so
+    /// long for a check that prepares it.
+    pub fn hold(&self, prepared: &Path, wait: std::time::Duration) -> Result<Option<rack_project::Lock>> {
         let name = self.shared.dir.file_name().unwrap_or_default().to_string_lossy();
         let at = prepared.join(format!("{name}.lock"));
-        if !at.exists() { Ok(None) } else { rack_project::acquire_shared(&at, None).map(Some) }
+        if !at.exists() { Ok(None) } else { rack_project::acquire_shared(&at, Some(wait)).map(Some) }
     }
 
     /// The interfaces that the crate is compiled with, in the order that the compiler is given them, each by its crate's name: those that a

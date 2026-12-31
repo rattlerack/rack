@@ -19,7 +19,7 @@ use crate::typing::answer::Told;
 use crate::typing::decide::{self, Comes, Reply, Wait};
 use crate::typing::join::Place;
 use crate::typing::offer::{self, Takes, Typed};
-use crate::typing::program::{About as Of, At, Files, Programs, Said, Settled};
+use crate::typing::program::{About as Of, At, Files, Programs, Put, Said, Settled};
 use crate::{layout, place, proofs, wire};
 
 /// What the server runs with.
@@ -187,6 +187,15 @@ struct AskedOf {
     dir: PathBuf,
     files: Files,
     lock: String,
+}
+
+/// What becomes of what the toolchain's program is to be asked.
+enum Asks {
+    /// It has the question, of this number.
+    Waits(u64, Box<AskedOf>),
+    /// It is asked once what holds the project has ended.
+    NotYet,
+    No,
 }
 
 struct Server<W> {
@@ -689,11 +698,18 @@ impl<W: Write> Server<W> {
         }
         // Where a name settled by the source is declared, no type is needed for.
         let settled = self.led(&params)?;
-        if (wanted == Wanted::Hover || !settled) && let Some((number, asked)) = self.ask_types(&params, wanted)? {
-            self.waiting.insert(number, AskedOf { id, ..asked });
-            return Ok(());
+        let mut coming = false;
+        if wanted == Wanted::Hover || !settled {
+            match self.ask_types(&params, wanted)? {
+                Asks::Waits(number, asked) => {
+                    self.waiting.insert(number, AskedOf { id, ..*asked });
+                    return Ok(());
+                }
+                Asks::NotYet => coming = true,
+                Asks::No => {}
+            }
         }
-        let found = self.told_of(&params, wanted, None)?;
+        let found = self.told_of(&params, wanted, None, coming)?;
         self.send(&answer(id, found))
     }
 
@@ -712,11 +728,11 @@ impl<W: Write> Server<W> {
         // The program looks for names while the source's are read here.
         let asked = self.ask_types(&params, Wanted::Names)?;
         self.led(&params)?;
-        if let Some((number, asked)) = asked {
-            self.waiting.insert(number, AskedOf { id, ..asked });
+        if let Asks::Waits(number, asked) = asked {
+            self.waiting.insert(number, AskedOf { id, ..*asked });
             return Ok(());
         }
-        let found = self.told_of(&params, Wanted::Names, None)?;
+        let found = self.told_of(&params, Wanted::Names, None, false)?;
         self.send(&answer(id, found))
     }
 
@@ -786,17 +802,22 @@ impl<W: Write> Server<W> {
         Some((m.clone(), files, rack_project::sha256(&with)))
     }
 
-    /// Has the toolchain's program say what is at a place, where it may be asked, and gives the question's number.
-    fn ask_types(&mut self, params: &Value, wanted: Wanted) -> io::Result<Option<(u64, AskedOf)>> {
-        let Some((file, text, byte, top, true)) = self.place_at(params) else { return Ok(None) };
-        let Some((m, files, lock)) = self.crate_of(&top, &file) else { return Ok(None) };
-        let Some(path) = m.lies.holds(&file).filter(|p| files.contains_key(p)) else { return Ok(None) };
+    /// Has the toolchain's program say what is at a place, where it may be asked.
+    fn ask_types(&mut self, params: &Value, wanted: Wanted) -> io::Result<Asks> {
+        let Some((file, text, byte, top, true)) = self.place_at(params) else { return Ok(Asks::No) };
+        let Some((m, files, lock)) = self.crate_of(&top, &file) else { return Ok(Asks::No) };
+        let Some(path) = m.lies.holds(&file).filter(|p| files.contains_key(p)) else { return Ok(Asks::No) };
+        let checking = self.projects.get(&top).is_some_and(|p| p.checks != Checks::Idle);
         let at = At { dir: m.lies.dir, folder: m.folder, bin: m.program.then_some(m.asked) };
         let version = params["textDocument"]["uri"].as_str().and_then(|u| self.docs.get(u)).and_then(|d| d.version.as_i64()).unwrap_or(0);
         let mut settled = Vec::new();
-        let number = self.programs.ask(Instant::now(), &at, &lock, &files, &path, version, byte, wanted.about(), &mut settled);
+        let put = self.programs.ask(Instant::now(), &at, &lock, &files, &path, version, byte, wanted.about(), checking, &mut settled);
         self.settle(settled)?;
-        Ok(number.map(|n| (n, AskedOf { id: Value::Null, params: params.clone(), wanted, wait: Wait::Waits, text, dir: at.dir, files, lock })))
+        Ok(match put {
+            Put::Asked(n) => Asks::Waits(n, Box::new(AskedOf { id: Value::Null, params: params.clone(), wanted, wait: Wait::Waits, text, dir: at.dir, files, lock })),
+            Put::NotYet => Asks::NotYet,
+            Put::No => Asks::No,
+        })
     }
 
     /// Answers the editor what waited for rattle-names, and logs what is said of it.
@@ -807,7 +828,7 @@ impl<W: Write> Server<W> {
         for (number, given) in settled {
             let Some(asked) = self.waiting.remove(&number) else { continue };
             if decide::turn(asked.wanted.asked(), asked.wait, Comes::Answer).1 == Reply::Found {
-                let found = self.told_of(&asked.params, asked.wanted, Some((given.as_ref(), &asked)))?;
+                let found = self.told_of(&asked.params, asked.wanted, Some((given.as_ref(), &asked)), given == Some(Told::NotYet))?;
                 self.send(&answer(asked.id, found))?;
             }
         }
@@ -815,8 +836,8 @@ impl<W: Write> Server<W> {
     }
 
     /// What to show of a place, where what is there is declared, or which names can stand there: by the names alone or with what rattle-names answered of
-    /// it. Null where neither says. `given` has what was asked, and the answer if one came.
-    fn told_of(&mut self, params: &Value, wanted: Wanted, given: Option<(Option<&Told>, &AskedOf)>) -> io::Result<Value> {
+    /// it. Null where neither says. `given` has what was asked, and the answer if one came; `coming` says that it is asked later.
+    fn told_of(&mut self, params: &Value, wanted: Wanted, given: Option<(Option<&Told>, &AskedOf)>, coming: bool) -> io::Result<Value> {
         self.led(params)?;
         let Some((file, text, byte, of, _)) = self.place_at(params) else { return Ok(Value::Null) };
         // The place is one of the text that it was asked of, whether or not an answer came.
@@ -834,7 +855,7 @@ impl<W: Write> Server<W> {
             return Ok(Typed { names, uri, file: &file, text: &text, byte, answer, fits, current }.list(self.can.takes));
         }
         let answer = told.and_then(|t| if let Told::Place(a) = t { Some(a) } else { None });
-        let place = Place { names, file: &file, text: &text, led: names.at(&file, &text, byte), answer, fits, current };
+        let place = Place { names, file: &file, text: &text, led: names.at(&file, &text, byte), answer, fits, current, coming: coming && place::is_name(&text, byte) };
         let (found, line) = (if wanted == Wanted::Hover { place.hover(self.can.markdown) } else { place.definition() }, place.disagreement());
         if let Some(line) = line {
             self.log(&line)?;

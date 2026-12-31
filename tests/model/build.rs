@@ -81,7 +81,7 @@ fn main() -> lungo_build::Result<()> {
         "Rack.Types.whole",
         "Rack.Types.turn",
         "Rack.Types.step",
-        "Rack.Types.asks",
+        "Rack.Types.put",
         "Rack.Skills.file",
         "Rack.Skills.plan",
         "Rack.Built.decide",

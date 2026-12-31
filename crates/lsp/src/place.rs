@@ -98,6 +98,11 @@ pub fn span(text: &str, bytes: std::ops::Range<usize>) -> Value {
     json!({"start": at(bytes.start), "end": at(bytes.end)})
 }
 
+/// Whether a name of Rattle's stands at this byte, or ends there.
+pub fn is_name(text: &str, byte: usize) -> bool {
+    rack_source::lex(text).iter().any(|t| t.kind == rack_source::Lexeme::Word && !t.antt && !rack_source::is_keyword(t) && (t.at..=t.at + t.text.len()).contains(&byte))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

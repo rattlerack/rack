@@ -118,6 +118,8 @@ pub struct List {
 pub enum Told {
     Place(Answer),
     List(List),
+    /// Nothing yet: another rack holds the project, and it is asked again.
+    NotYet,
 }
 
 /// The program's first answer: the commit it is of, and which compiler's interfaces it reads.

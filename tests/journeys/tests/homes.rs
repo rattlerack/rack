@@ -88,6 +88,20 @@ fn a_program_that_fails_is_shown_how_to_start_with_the_users_files() {
     }
 }
 
+// What rack lsp starts to know the types ends soon where another rack holds the project, by a status of its own: it is no fault of the text.
+#[test]
+fn what_tells_the_types_does_not_wait_for_a_build() {
+    let w = world("types-held");
+    let mut s = w.rack("app", &["build"]).slow(100).start();
+    s.sees("of 100");
+    let began = std::time::Instant::now();
+    let e = w.rack("app", &["lsp", "--types"]).terminals(false, false, false).input("").run();
+    assert!(e.code == 76 && e.stdout.is_empty() && e.stderr.contains("another rack operation holds"), "{e:?}");
+    assert!(began.elapsed() < std::time::Duration::from_secs(8), "{:?}", began.elapsed());
+    s.types("\x03");
+    assert_eq!(s.end().code, 130);
+}
+
 #[test]
 fn rack_path_prints_where_things_are() {
     let w = world("path");

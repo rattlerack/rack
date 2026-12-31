@@ -1,6 +1,6 @@
 //! When what the toolchain's program says of a place is shown, which names are offered where one is being typed, what becomes of a
 //! question that nobody waits for any more, and when the program is asked, started again or left alone. They follow the Lean model in
-//! formal/RackFormal/Types.lean, case for case: [`shown`], [`usable`], [`offered`], [`whole`], [`turn`], [`step`] and [`asks`] are its own of those names. tests/model checks the two against each other; a defect is fixed in the model first.
+//! formal/RackFormal/Types.lean, case for case: [`shown`], [`usable`], [`offered`], [`whole`], [`turn`], [`step`] and [`put`] are its own of those names. tests/model checks the two against each other; a defect is fixed in the model first.
 
 /// What is known of an answer of the program's.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,6 +25,8 @@ pub struct Facts {
     pub heard: Heard,
     /// It names the item that rack's reader settled on, or names none.
     pub agrees: bool,
+    /// The program was not asked yet: what holds the project now will end.
+    pub coming: bool,
 }
 
 /// Whose word it is that the name means the item shown.
@@ -44,6 +46,8 @@ pub struct Shown {
     pub says_before: bool,
     /// The log gets a line: the two name different items.
     pub logs: bool,
+    /// It is said that the type is on its way.
+    pub says_coming: bool,
 }
 
 /// Whether the program's answer may be used at all.
@@ -52,14 +56,14 @@ pub fn usable(h: Heard) -> bool {
 }
 
 /// What the names settle stands, and the program only adds the type. If it means another item, its type is that one's, and is
-/// left out too.
+/// left out too. Where the program was not asked yet, that is said.
 pub fn shown(f: Facts) -> Shown {
-    let nothing = Shown { item: Item::None, ty: false, says_before: false, logs: false };
+    let nothing = Shown { item: Item::None, ty: false, says_before: false, logs: false, says_coming: false };
     match (f.settled, usable(f.heard)) {
-        (true, false) => Shown { item: Item::OfNames, ..nothing },
+        (true, false) => Shown { item: Item::OfNames, says_coming: f.coming, ..nothing },
         (true, true) if f.agrees => Shown { item: Item::OfNames, ty: true, says_before: !f.heard.headers_now, ..nothing },
         (true, true) => Shown { item: Item::OfNames, logs: true, ..nothing },
-        (false, false) => nothing,
+        (false, false) => Shown { says_coming: f.coming, ..nothing },
         (false, true) => Shown { item: Item::OfProgram, ty: true, says_before: !f.heard.headers_now, ..nothing },
     }
 }
@@ -196,7 +200,41 @@ pub fn step(life: Life, event: Event) -> (Life, bool) {
     }
 }
 
-/// Whether a question is put to the program. `ended_on_this` says that it once ended at a question about this very text of the file.
-pub fn asks(life: Life, fits: bool, ended_on_this: bool) -> bool {
-    life == Life::On && fits && !ended_on_this
+/// What is known when a question comes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Asking {
+    pub life: Life,
+    /// It runs, with the interfaces that were prepared for this very lock.
+    pub runs: bool,
+    /// A check of the project runs. It holds the project, which the program has to read before it can begin.
+    pub checking: bool,
+    /// Nothing says that no check has prepared those interfaces.
+    pub prepared: bool,
+    /// It once ended at a question about this very text of the file.
+    pub ended_on_this: bool,
+}
+
+/// What becomes of a question that comes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Put {
+    Asked,
+    /// It is not asked now, and will be when it comes again after the check.
+    NotYet,
+    No,
+}
+
+/// Whether a question is put to the program. It is not started while a check runs, for which it would wait: it would be late, and the text would
+/// be taken to be at fault.
+pub fn put(a: Asking) -> Put {
+    if a.life == Life::Off || a.ended_on_this {
+        Put::No
+    } else if a.runs {
+        Put::Asked
+    } else if a.checking {
+        Put::NotYet
+    } else if a.prepared {
+        Put::Asked
+    } else {
+        Put::No
+    }
 }

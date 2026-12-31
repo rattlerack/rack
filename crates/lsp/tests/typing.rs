@@ -9,7 +9,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use rack_lsp::typing::answer::{Kind, Told};
-use rack_lsp::typing::program::{ANSWER, About, At, FIRST, Files, IDLE, MOST, Programs, Said, Settled};
+use rack_lsp::typing::program::{ANSWER, About, At, FIRST, Files, IDLE, MOST, Programs, Put, Said, Settled};
 
 /// Reads questions as the program does, notes each in `log`, and runs `answer` at each that wants one: `$n`, `$version` and
 /// `$offset` are the question's. A Mac's bash is of version 3.2, whose `read` has no `-N`.
@@ -60,10 +60,18 @@ impl Bench {
         fs::write(self.dir.join(krate).join("answer"), answer).unwrap();
     }
 
-    fn ask_of(&mut self, krate: &str, lock: &str, files: &Files) -> (Option<u64>, Vec<Settled>) {
+    fn put(&mut self, krate: &str, lock: &str, files: &Files, checking: bool) -> (Put, Vec<Settled>) {
         let mut settled = vec![];
-        let n = self.programs.ask(self.now, &At { dir: self.dir.join(krate), folder: self.dir.join(krate), bin: None }, lock, files, "src/lib.rt", 5, 1, About::Place, &mut settled);
-        (n, settled)
+        let put = self.programs.ask(self.now, &At { dir: self.dir.join(krate), folder: self.dir.join(krate), bin: None }, lock, files, "src/lib.rt", 5, 1, About::Place, checking, &mut settled);
+        (put, settled)
+    }
+
+    fn ask_of(&mut self, krate: &str, lock: &str, files: &Files) -> (Option<u64>, Vec<Settled>) {
+        match self.put(krate, lock, files, false) {
+            (Put::Asked(n), settled) => (Some(n), settled),
+            (Put::No, settled) => (None, settled),
+            (Put::NotYet, _) => panic!("no check runs"),
+        }
     }
 
     fn ask(&mut self, text: &str) -> Option<u64> {
@@ -243,6 +251,31 @@ fn one_that_nothing_is_prepared_for_waits_for_a_check() {
     b.programs.checked(&b.dir.join("a"));
     b.ask("ab").expect("the text was not at fault");
     while b.hear().is_empty() {}
+}
+
+/// None is started while a check runs, and one that runs already is asked on: by the lock that it was started with.
+#[test]
+fn none_is_started_while_a_check_runs() {
+    let mut b = Bench::new("checking", RIGHT);
+    let f = files(&[("src/lib.rt", "ab")]);
+    assert_eq!((b.put("a", "lock", &f, true), b.starts("a")), ((Put::NotYet, vec![]), 0));
+    assert!(b.ask("ab").is_some());
+    while b.hear().is_empty() {}
+    assert!(matches!(b.put("a", "lock", &f, true).0, Put::Asked(_)));
+    while b.hear().is_empty() {}
+    assert_eq!(b.put("a", "another", &f, true), (Put::NotYet, vec![]));
+    assert_eq!((b.starts("a"), b.programs.running()), (1, 1));
+}
+
+/// One that ends since another rack holds the project says nothing against the text, however often.
+#[test]
+fn one_that_finds_the_project_held_is_asked_again() {
+    let mut b = Bench::new("held", "exit 76");
+    for _ in 0..5 {
+        let n = b.ask("ab").expect("the text is not at fault");
+        assert_eq!(b.hear(), [(n, Some(Told::NotYet))]);
+    }
+    assert!(b.programs.log().is_empty());
 }
 
 #[test]

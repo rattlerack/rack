@@ -17,7 +17,7 @@ use rack_failure::{Code, Error, Result};
 use rack_workflow::{Compiled, Env};
 
 use super::answer::{self, MAX_ANSWER};
-use super::program::UNREADY;
+use super::program::{BUSY, UNREADY};
 use super::question::{MAX_FILE, OUT_DIR, Question};
 
 /// The program in a toolchain, and what its folder is called inside.
@@ -36,15 +36,24 @@ const LIMITS: Limits = Limits {
     timeout: Duration::from_secs(365 * 24 * 60 * 60),
 };
 
+/// How long it waits for another rack that holds the project: less than `rack lsp` waits for a first answer, so that what is late is the program.
+pub const WAIT: Duration = Duration::from_secs(3);
+
 /// Runs it until `input` ends, or it does, and gives the status to exit with: [`UNREADY`] where the toolchain has no such program or no check has
-/// prepared what the crate names.
+/// prepared what the crate names, and [`BUSY`] where another rack holds the project for longer than `e` waits.
 pub fn serve(e: &Env, dir: &Path, bin: Option<&str>, mut input: impl Read + Send + 'static, output: impl Write + Send + 'static) -> Result<i32> {
     let unready = |why: &str| {
         eprintln!("{why}");
         Ok(UNREADY)
     };
-    let Some(compiled) = rack_workflow::compiled(e, dir, bin)? else {
-        return unready("no check has prepared what the crate names since its lock or its toolchain changed");
+    let compiled = match rack_workflow::compiled(e, dir, bin) {
+        Ok(Some(compiled)) => compiled,
+        Ok(None) => return unready("no check has prepared what the crate names since its lock or its toolchain changed"),
+        Err(why) if why.code == Code::Locked => {
+            eprintln!("{why}");
+            return Ok(BUSY);
+        }
+        Err(why) => return Err(why),
     };
     let top = rack_project::locate(dir)?.top;
     let Some((l, _)) = rack_project::read_lock(&top)? else { return unready("the project has no rack.lock") };

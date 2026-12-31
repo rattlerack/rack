@@ -51,6 +51,8 @@ structure Facts where
   heard : Heard
   /-- It names the item that rack's own reader settled on, or names none. -/
   agrees : Bool
+  /-- The program was not asked yet: what holds the project now will end. -/
+  coming : Bool
   deriving DecidableEq, Repr
 
 /-- Whose word it is that the name means the item shown. -/
@@ -68,6 +70,8 @@ structure Shown where
   saysBefore : Bool
   /-- The log gets a line: the two name different items. -/
   logs : Bool
+  /-- It is said that the type is on its way. -/
+  saysComing : Bool
   deriving DecidableEq, Repr
 
 /-- Whether the program's answer may be used at all. -/
@@ -76,15 +80,16 @@ def usable (h : Heard) : Bool :=
 
 /-- What hover and go to definition show of a place. What the names settle
 stands, and the program only adds the type. If it means another item, its type
-is that one's, and is left out too. -/
+is that one's, and is left out too. Where the program was not asked yet, that is
+said. -/
 def shown (f : Facts) : Shown :=
   match f.names, usable f.heard with
-  | .settled, false => ⟨.ofNames, false, false, false⟩
+  | .settled, false => ⟨.ofNames, false, false, false, f.coming⟩
   | .settled, true =>
-    if f.agrees then ⟨.ofNames, true, !f.heard.headersNow, false⟩
-    else ⟨.ofNames, false, false, true⟩
-  | .nothing, false => ⟨.none, false, false, false⟩
-  | .nothing, true => ⟨.ofProgram, true, !f.heard.headersNow, false⟩
+    if f.agrees then ⟨.ofNames, true, !f.heard.headersNow, false, false⟩
+    else ⟨.ofNames, false, false, true, false⟩
+  | .nothing, false => ⟨.none, false, false, false, f.coming⟩
+  | .nothing, true => ⟨.ofProgram, true, !f.heard.headersNow, false, false⟩
 
 /-- What the program's list has of a name. -/
 inductive Listed where
@@ -208,9 +213,36 @@ def step : Life → Event → Step
   | .off, .ended _ => ⟨.off, false⟩
   | _, .saved => ⟨.on, false⟩
 
-/-- Whether a question is put to the program. `endedOnThis` says that it once
-ended at a question about this very text of the file. -/
-def asks (l : Life) (fits endedOnThis : Bool) : Bool :=
-  l = .on && fits && !endedOnThis
+/-- What is known when a question comes. -/
+structure Asking where
+  life : Life
+  /-- It runs, with the interfaces that were prepared for this very lock. -/
+  runs : Bool
+  /-- A check of the project runs. It holds the project, which the program has to
+  read before it can begin. -/
+  checking : Bool
+  /-- Nothing says that no check has prepared those interfaces. -/
+  prepared : Bool
+  /-- It once ended at a question about this very text of the file. -/
+  endedOnThis : Bool
+  deriving DecidableEq, Repr
+
+/-- What becomes of a question that comes. -/
+inductive Put where
+  | asked
+  /-- It is not asked now, and will be when it comes again after the check. -/
+  | notYet
+  | no
+  deriving DecidableEq, Repr
+
+/-- Whether a question is put to the program. It is not started while a check
+runs, for which it would wait: it would be late, and the text would be taken to be
+at fault. -/
+def put (a : Asking) : Put :=
+  if a.life = .off || a.endedOnThis then .no
+  else if a.runs then .asked
+  else if a.checking then .notYet
+  else if a.prepared then .asked
+  else .no
 
 end Rack.Types

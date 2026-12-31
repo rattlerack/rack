@@ -1163,7 +1163,7 @@ pub fn compiled(e: &Env, dir: &Path, bin: Option<&str>) -> Result<Option<Compile
         let inventory = pr.inst().inventory()?;
         let prepared = e.manager.dirs.prepared();
         let q = Quick::new(&st, &inventory, &|| Ok(()), &prepared, &pr.inst().record.archive_sha256, &pr.lock_bytes, &|_| {})?;
-        let Some(_held) = q.hold(&prepared)? else { return Ok(None) };
+        let Some(_held) = q.hold(&prepared, e.lock_wait)? else { return Ok(None) };
         let Some(interfaces) = q.interfaces()? else { return Ok(None) };
         let m = st.member(&pr.picked[0]);
         let root = m.root(&st.top);

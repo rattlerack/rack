@@ -2,7 +2,7 @@
 //! (`formal/RackFormal/Types.lean`), run through the Rust package lungo generates from it.
 
 use rack_lsp::typing::decide::{
-    Asked, Candidate, Comes, Event, Facts, Heard, Item, Life, Listed, Offer, Offered, Reply, Shown, TOO_MANY, Wait, asks, offered, shown, step, turn, usable, whole,
+    Asked, Asking, Candidate, Comes, Event, Facts, Heard, Item, Life, Listed, Offer, Offered, Put, Reply, Shown, TOO_MANY, Wait, offered, put, shown, step, turn, usable, whole,
 };
 use rack_model::types as formal;
 
@@ -30,15 +30,15 @@ fn names(settled: bool) -> formal::Names {
 /// All that can be known of a place.
 #[test]
 fn what_is_shown_agrees() {
-    for ((heard, model), bits) in all_heard().flat_map(|h| (0..4).map(move |bits| (h.clone(), bits))) {
-        let f = Facts { settled: bits & 1 != 0, heard, agrees: bits & 2 != 0 };
-        let want = formal::shown(formal::Facts { names: names(f.settled), heard: model.clone(), agrees: f.agrees });
+    for ((heard, model), bits) in all_heard().flat_map(|h| (0..8).map(move |bits| (h.clone(), bits))) {
+        let f = Facts { settled: bits & 1 != 0, heard, agrees: bits & 2 != 0, coming: bits & 4 != 0 };
+        let want = formal::shown(formal::Facts { names: names(f.settled), heard: model.clone(), agrees: f.agrees, coming: f.coming });
         let item = match want.item {
             formal::Item::None => Item::None,
             formal::Item::OfNames => Item::OfNames,
             formal::Item::OfProgram => Item::OfProgram,
         };
-        assert_eq!(shown(f), Shown { item, ty: want.r#type, says_before: want.says_before, logs: want.logs }, "{f:?}");
+        assert_eq!(shown(f), Shown { item, ty: want.r#type, says_before: want.says_before, logs: want.logs, says_coming: want.says_coming }, "{f:?}");
         assert_eq!(usable(heard), formal::usable(model), "{f:?}");
     }
 }
@@ -100,9 +100,14 @@ fn when_it_is_left_alone_agrees() {
             let (next, tells) = step(l, e);
             assert_eq!((life(next), tells), (want.life, want.tells), "{l:?} {e:?}");
         }
-        for bits in 0..4 {
-            let (fits, ended) = (bits & 1 != 0, bits & 2 != 0);
-            assert_eq!(asks(l, fits, ended), formal::asks(life(l), fits, ended), "{l:?} {fits} {ended}");
+        for bits in 0..16 {
+            let a = Asking { life: l, runs: bits & 1 != 0, checking: bits & 2 != 0, prepared: bits & 4 != 0, ended_on_this: bits & 8 != 0 };
+            let becomes = match put(a) {
+                Put::Asked => formal::Put::Asked,
+                Put::NotYet => formal::Put::NotYet,
+                Put::No => formal::Put::No,
+            };
+            assert_eq!(becomes, formal::put(formal::Asking { life: life(l), runs: a.runs, checking: a.checking, prepared: a.prepared, ended_on_this: a.ended_on_this }), "{a:?}");
         }
     }
 }

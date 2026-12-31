@@ -11,7 +11,7 @@ use std::sync::mpsc::{Sender, channel};
 use std::time::{Duration, Instant};
 
 use super::answer::{self, Asked, Told};
-use super::decide::{Event, Life, asks, step};
+use super::decide::{self, Asking, Event, Life, step};
 use super::question::{MAX_CRATE, MAX_FILE, MAX_NAME, Question};
 
 /// How long an answer may take, and the first of a run, which has its start and all of the crate before it. Measured over the protocol,
@@ -31,6 +31,8 @@ const GRACE: Duration = Duration::from_secs(if cfg!(target_os = "macos") { 10 } 
 
 /// The status with which a run ends that cannot begin until a check has prepared what the crate names.
 pub const UNREADY: i32 = 75;
+/// The one with which it ends where another rack holds the project for longer than [`super::confined::WAIT`].
+pub const BUSY: i32 = 76;
 
 /// A crate's files, by path from its folder, as a question finds them.
 pub type Files = BTreeMap<String, Arc<str>>;
@@ -59,6 +61,16 @@ pub enum About {
     Place,
     /// What can stand there, as far as so many milliseconds tell. The program keeps to them by itself.
     List { within: u64 },
+}
+
+/// What became of a question that was put.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Put {
+    /// Its number.
+    Asked(u64),
+    /// What holds the project has to end first.
+    NotYet,
+    No,
 }
 
 struct Waiting {
@@ -122,19 +134,27 @@ impl Programs {
         Programs { start, hear, all: BTreeMap::new(), runs: 0, questions: 0, said: vec![] }
     }
 
-    /// Asks about a byte of a file, and gives the question's number, or nothing when it is not to be asked. `lock` tells one
-    /// rack.lock from another: a run that was given another's interfaces is ended first. What that leaves unanswered is added to `settled`.
+    /// Asks about a byte of a file, if it is to be asked, and `checking` says whether a check of the project runs. `lock` tells one rack.lock from
+    /// another: a run that was given another's interfaces is ended first. What that leaves unanswered is added to `settled`.
     #[allow(clippy::too_many_arguments)]
-    pub fn ask(&mut self, now: Instant, at: &At, lock: &str, files: &Files, path: &str, version: i64, offset: usize, about: About, settled: &mut Vec<Settled>) -> Option<u64> {
+    pub fn ask(&mut self, now: Instant, at: &At, lock: &str, files: &Files, path: &str, version: i64, offset: usize, about: About, checking: bool, settled: &mut Vec<Settled>) -> Put {
+        self.asked(now, at, lock, files, path, version, offset, about, checking, settled).unwrap_or(Put::No)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn asked(&mut self, now: Instant, at: &At, lock: &str, files: &Files, path: &str, version: i64, offset: usize, about: About, checking: bool, settled: &mut Vec<Settled>) -> Option<Put> {
         let (text, dir) = (files.get(path)?.clone(), at.dir.as_path());
-        let p = self.all.entry(dir.into()).or_insert_with(|| Program { life: Life::On, ends: VecDeque::new(), ended_on: VecDeque::new(), unready: false, run: None, last: now });
-        let ended_on_this = !p.ended_on.is_empty() && p.ended_on.contains(&digest(path, &text));
-        if !asks(p.life, !p.unready, ended_on_this) {
-            return None;
-        }
         // The program would end at more than it takes.
         if text.len() > MAX_FILE || files.keys().any(|f| f.len() > MAX_NAME) || files.values().map(|t| t.len()).sum::<usize>() > MAX_CRATE {
             return None;
+        }
+        let p = self.all.entry(dir.into()).or_insert_with(|| Program { life: Life::On, ends: VecDeque::new(), ended_on: VecDeque::new(), unready: false, run: None, last: now });
+        let ended_on_this = !p.ended_on.is_empty() && p.ended_on.contains(&digest(path, &text));
+        let runs = p.run.as_ref().is_some_and(|r| r.lock == lock);
+        match decide::put(Asking { life: p.life, runs, checking, prepared: !p.unready, ended_on_this }) {
+            decide::Put::Asked => {}
+            decide::Put::NotYet => return Some(Put::NotYet),
+            decide::Put::No => return None,
         }
         p.last = now;
         if p.run.as_ref().is_some_and(|r| r.lock != lock) {
@@ -166,7 +186,7 @@ impl Programs {
             run.since = now;
         }
         run.waiting.push_back(Waiting { number, about, path: path.into(), text, version, offset });
-        Some(number)
+        Some(Put::Asked(number))
     }
 
     /// Takes what a run said, and gives the questions that this settles.
@@ -197,6 +217,10 @@ impl Programs {
                     p.unready = true;
                     self.said.push(format!("no types are shown for {} until a check has ended: {}", dir.display(), tame(&stderr)));
                     return p.stop();
+                }
+                // The text is not at fault, and is asked about again.
+                if !run.has_answered && status.as_ref().is_ok_and(|s| s.code() == Some(BUSY)) {
+                    return p.stop().into_iter().map(|(number, _)| (number, Some(Told::NotYet))).collect();
                 }
                 format!("it ended with {}{}", ended(status), if stderr.is_empty() { String::new() } else { format!(": {}", tame(&stderr)) })
             }

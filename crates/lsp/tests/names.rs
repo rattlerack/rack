@@ -6,7 +6,7 @@ mod editor;
 use std::fs;
 use std::path::PathBuf;
 
-use editor::{Editor, install, line, lock, text};
+use editor::{COMING, Editor, install, line, lock, text};
 use rack_registrytest::{Library, digest};
 use serde_json::{Value, json};
 
@@ -66,6 +66,7 @@ fn open(name: &str, can_do: Value) -> Editor {
     lock(&e, "0.3.58", &[can("1.0.0", BITE)]);
     e.answers(json!({"type": "result", "ok": true, "data": {}}));
     e.open("p/src/lib.rt");
+    e.idle("p/src/lib.rt");
     e
 }
 
@@ -78,10 +79,15 @@ fn place(uri: String, source: &str, around: &str) -> Value {
     json!({"textDocument": {"uri": uri}, "position": {"line": before.matches('\n').count(), "character": before[start..].encode_utf16().count()}})
 }
 
+/// What a hover shows of the names. A lock that changes is checked, and the types come after that.
+fn of_names_alone(h: &Value) -> Option<String> {
+    let shown = h["contents"]["value"].as_str()?.strip_suffix(COMING).map(str::trim_end).or(h["contents"]["value"].as_str())?;
+    (!shown.is_empty()).then(|| shown.to_string())
+}
+
 fn hover(e: &mut Editor, file: &str, source: &str, around: &str) -> Option<String> {
     let at = place(e.uri(file), source, around);
-    let h = e.ask("textDocument/hover", at);
-    (!h.is_null()).then(|| text(&h["contents"]["value"]).to_string())
+    of_names_alone(&e.ask("textDocument/hover", at))
 }
 
 /// The file that a definition opens, its line from 1, and the text that it selects there.
@@ -173,7 +179,6 @@ fn a_text_that_is_not_saved_or_not_whole_is_read_as_it_is() {
 #[test]
 fn a_file_of_a_can_or_of_the_library_is_read_and_not_checked() {
     let mut e = open("laid-out", able());
-    e.checked();
     let (file, ..) = definition(&mut e, "p/src/lib.rt", OWN, "    ^bite(&[v])").unwrap();
     let library = e.dir.join("toolchains/0.3.58/rattle/library/core/src/prelude.rt");
     for (file, around, name) in [(file, "    ^helper()", "hexbite::helper"), (library, "option::^Option::", "core::option::Option")] {
@@ -219,7 +224,7 @@ fn a_new_lock_and_a_new_toolchain_are_seen_by_a_server_that_runs() {
     loop {
         let m = e.hear("answer", |m| m["id"] == id || m["method"] == "window/logMessage");
         if m["id"] == id {
-            assert!(m["result"].is_null(), "{m}");
+            assert_eq!(of_names_alone(&m["result"]), None, "{m}");
             break;
         }
         said.push(text(&m["params"]["message"]).to_string());
@@ -317,7 +322,7 @@ fn a_crate_of_the_project_that_does_not_read_is_said_once() {
         loop {
             let m = e.hear("answer", |m| m["id"] == id || m["method"] == "window/logMessage");
             if m["id"] == id {
-                assert!(m["result"].is_null(), "{m}");
+                assert_eq!(of_names_alone(&m["result"]), None, "{m}");
                 break;
             }
             log.extend(of_names(&m));

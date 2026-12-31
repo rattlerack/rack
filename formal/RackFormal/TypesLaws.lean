@@ -3,7 +3,7 @@ Copyright 2026 RattleRack contributors
 SPDX-License-Identifier: Apache-2.0
 
 What rack lsp's decisions about rattle-names guarantee, proved, and registered
-with lungo as claims about `shown`, `offered`, `whole`, `turn`, `step` and `asks`.
+with lungo as claims about `shown`, `offered`, `whole`, `turn`, `step` and `put`.
 -/
 import Lungo
 import RackFormal.Types
@@ -14,7 +14,7 @@ abbrev Showing := Facts → Shown
 abbrev Offering := Heard → Candidate → Offered
 abbrev Turning := Asked → Wait → Comes → Turn
 abbrev Living := Life → Event → Step
-abbrev Asking := Life → Bool → Bool → Bool
+abbrev Putting := Asking → Put
 
 /-- Nothing of the program's is shown unless it is of the lock's toolchain and
 its answer is about the text that the editor has. -/
@@ -44,7 +44,7 @@ def NamesStand (s : Showing) : Prop :=
 @[lungo_spec "lungo.state"]
 def NamesAlone (s : Showing) : Prop :=
   ∀ f, f.heard.program = .nothing →
-    s f = ⟨if f.names = .settled then .ofNames else .none, false, false, false⟩
+    s f = ⟨if f.names = .settled then .ofNames else .none, false, false, false, f.coming⟩
 
 /-- A type is shown beside an item only if both are the program's, or if the two
 agree on the item; and where they do not, the log says so. -/
@@ -54,34 +54,45 @@ def TypeIsTheItems (s : Showing) : Prop :=
     ((s f).type = true → f.agrees = true) ∧
     ((s f).logs = true ↔ usable f.heard = true ∧ f.agrees = false)
 
+/-- A type is said to be on its way only where none is shown and the program was
+not asked yet, and always there. -/
+@[lungo_spec "lungo.state"]
+def SaysWhenComing (s : Showing) : Prop :=
+  ∀ f, (s f).saysComing = true ↔ f.coming = true ∧ usable f.heard = false
+
 @[lungo_claim "lungo.law" subject shown spec OnlyWhatFits]
 theorem shown_only_what_fits : OnlyWhatFits shown := by
-  rintro ⟨n, ⟨p, a, b, c, d⟩, e⟩
+  rintro ⟨n, ⟨p, a, b, c, d⟩, e, g⟩
   cases n <;> cases p <;> cases a <;> cases b <;> cases c <;> cases d <;> cases e <;> simp [shown, usable]
 
 @[lungo_claim "lungo.law" subject shown spec SaysWhenBefore]
 theorem shown_says_when_before : SaysWhenBefore shown := by
-  rintro ⟨n, ⟨p, a, b, c, d⟩, e⟩
+  rintro ⟨n, ⟨p, a, b, c, d⟩, e, g⟩
   cases n <;> cases p <;> cases a <;> cases b <;> cases c <;> cases d <;> cases e <;> simp [shown, usable]
 
 @[lungo_claim "lungo.law" subject shown spec NoDoubt]
 theorem shown_no_doubt : NoDoubt shown := by
-  rintro ⟨n, ⟨p, a, b, c, d⟩, e⟩
+  rintro ⟨n, ⟨p, a, b, c, d⟩, e, g⟩
   cases n <;> cases p <;> cases a <;> cases b <;> cases c <;> cases d <;> cases e <;> simp [shown, usable]
 
 @[lungo_claim "lungo.law" subject shown spec NamesStand]
 theorem shown_names_stand : NamesStand shown := by
-  rintro ⟨n, ⟨p, a, b, c, d⟩, e⟩
+  rintro ⟨n, ⟨p, a, b, c, d⟩, e, g⟩
   cases n <;> cases p <;> cases a <;> cases b <;> cases c <;> cases d <;> cases e <;> simp [shown, usable]
 
 @[lungo_claim "lungo.law" subject shown spec NamesAlone]
 theorem shown_names_alone : NamesAlone shown := by
-  rintro ⟨n, ⟨p, a, b, c, d⟩, e⟩
+  rintro ⟨n, ⟨p, a, b, c, d⟩, e, g⟩
   cases n <;> cases p <;> simp [shown, usable]
 
 @[lungo_claim "lungo.law" subject shown spec TypeIsTheItems]
 theorem shown_type_is_the_items : TypeIsTheItems shown := by
-  rintro ⟨n, ⟨p, a, b, c, d⟩, e⟩
+  rintro ⟨n, ⟨p, a, b, c, d⟩, e, g⟩
+  cases n <;> cases p <;> cases a <;> cases b <;> cases c <;> cases d <;> cases e <;> simp [shown, usable]
+
+@[lungo_claim "lungo.law" subject shown spec SaysWhenComing]
+theorem shown_says_when_coming : SaysWhenComing shown := by
+  rintro ⟨n, ⟨p, a, b, c, d⟩, e, g⟩
   cases n <;> cases p <;> cases a <;> cases b <;> cases c <;> cases d <;> cases e <;> simp [shown, usable]
 
 /-- Where the program's list may be used, only what it has is offered, but for
@@ -262,16 +273,29 @@ theorem step_save_brings_back : SaveBringsBack step := by
     · simp [step, h]
     · simp [step, h]; omega
 
-/-- It is never asked about a text that ended it, while it is left alone, or
-when it is not the lock's toolchain's. -/
+/-- It is never asked about a text that ended it, or while it is left alone; nor
+started before a check has prepared what it is given, or while one runs. -/
 @[lungo_spec "lungo.state"]
-def AsksOnlyWhatIsSafe (a : Asking) : Prop :=
-  ∀ l fits endedOnThis, a l fits endedOnThis = true ↔
-    l = .on ∧ fits = true ∧ endedOnThis = false
+def AsksOnlyWhatIsSafe (p : Putting) : Prop :=
+  ∀ a, p a = .asked ↔
+    a.life = .on ∧ a.endedOnThis = false ∧
+      (a.runs = true ∨ (a.checking = false ∧ a.prepared = true))
 
-@[lungo_claim "lungo.law" subject asks spec AsksOnlyWhatIsSafe]
-theorem asks_only_what_is_safe : AsksOnlyWhatIsSafe asks := by
-  intro l fits endedOnThis
-  cases l <;> cases fits <;> cases endedOnThis <;> simp [asks]
+/-- A question is held back for a check alone; and the same one is asked once the
+check has ended and prepared what there is to give. -/
+@[lungo_spec "lungo.state"]
+def AsksAfterTheCheck (p : Putting) : Prop :=
+  ∀ a, p a = .notYet →
+    a.checking = true ∧ p { a with checking := false, prepared := true } = .asked
+
+@[lungo_claim "lungo.law" subject put spec AsksOnlyWhatIsSafe]
+theorem put_only_what_is_safe : AsksOnlyWhatIsSafe put := by
+  rintro ⟨l, r, c, f, e⟩
+  cases l <;> cases r <;> cases c <;> cases f <;> cases e <;> simp [put]
+
+@[lungo_claim "lungo.law" subject put spec AsksAfterTheCheck]
+theorem put_after_the_check : AsksAfterTheCheck put := by
+  rintro ⟨l, r, c, f, e⟩
+  cases l <;> cases r <;> cases c <;> cases f <;> cases e <;> simp [put]
 
 end Rack.Types

@@ -12,6 +12,9 @@ use crate::hover::{self, coded, fenced};
 use crate::place;
 use crate::sources::Names;
 
+/// What hover says of a name that the program is asked about later.
+const COMING: &str = "What the types tell of this comes once rack is done with what it does in this project now, such as a check.";
+
 /// A question about a place, with what is known of it when the answer comes.
 pub struct Place<'a> {
     pub names: &'a Names,
@@ -24,6 +27,8 @@ pub struct Place<'a> {
     pub answer: Option<&'a Answer>,
     pub fits: bool,
     pub current: bool,
+    /// It is a name that the program was not asked about yet.
+    pub coming: bool,
 }
 
 impl Place<'_> {
@@ -63,6 +68,7 @@ impl Place<'_> {
                 doubt: found.is_some_and(|f| f.doubt),
             },
             agrees,
+            coming: self.coming,
         })
     }
 
@@ -91,6 +97,7 @@ impl Place<'_> {
         };
         let mut parts = Vec::new();
         match (s.item, found) {
+            (Item::None, _) if s.says_coming => {}
             (Item::None, _) => return Value::Null,
             (Item::OfNames, _) => {
                 parts.push(hover::said(self.names, self.led.expect("the names settle it"), markdown));
@@ -124,6 +131,9 @@ impl Place<'_> {
         }
         if let Some(b) = self.answer.and_then(|a| a.before.as_ref()).filter(|_| s.says_before) {
             parts.push(format!("From before the error in {}: {}", quoted(&b.path), quoted(&b.text)));
+        }
+        if s.says_coming {
+            parts.push(COMING.into());
         }
         json!({"contents": {"kind": if markdown { "markdown" } else { "plaintext" }, "value": parts.join("\n\n")}})
     }

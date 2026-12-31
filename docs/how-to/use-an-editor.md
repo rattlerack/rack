@@ -171,7 +171,7 @@ It needs two things:
 
 - **A toolchain with `bin/rattle-names`.** Toolchain 0.3.58 and those before it have none, and neither has a Mac's: there the source alone answers.
 - **A check of the project**, since you last changed `rack.lock` or the toolchain. The editor starts one when you open a file; the types come once
-  it has prepared what your code uses.
+  it has ended. Until then the editor says of a name that they are on their way: point at it again after the check.
 
 An error in a declaration, such as a missing brace, can keep the declarations of the crate from being read. What is shown then rests on
 those from before it, and says so: *From before the error in …*. What the types cannot tell is not shown:
