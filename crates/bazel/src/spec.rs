@@ -521,7 +521,7 @@ mod tests {
         }
         // What a smaller computer gives, by the example of the reference.
         let small = BUILD_LIMITS.within(11980 << 20, None);
-        let says = format!("a build gets {} GiB, and may write {}. With\nless than {} GiB nothing is run", gib(small.memory_bytes), gib(small.scratch_bytes), gib(LEAST_MEMORY));
+        let says = format!("a build gets {} GiB, and may write {}. Where\nless than {} GiB is left for the sandbox, as on a computer with less than {} GiB, nothing is run", gib(small.memory_bytes), gib(small.scratch_bytes), gib(LEAST_MEMORY), gib(LEAST_MEMORY + LEFT_TO_THE_MACHINE));
         let left = format!("the computer's memory less {} GiB, or the limit of the cgroup that rack runs in, such as a container's, less {} MiB", gib(LEFT_TO_THE_MACHINE), LEFT_TO_RACK >> 20);
         for says in [says, left, format!("all of that but {} GiB", gib(BESIDE_THE_SCRATCH))] {
             assert!(include_str!("../../../docs/reference/cli.md").contains(&says), "{says}");
