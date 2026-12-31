@@ -98,6 +98,8 @@ fn fixture_cans(home: &Home, toolchain_id: &str) -> (PathBuf, Vec<CanRecord>) {
 fn new_project(home: &Home, toolchain: &ToolchainManifest, name: &str, kind: &str, deps: &BTreeMap<String, String>, source: &str) -> (PathBuf, Manifest) {
     let dir = rack_project::init(home.path(), name, kind, toolchain).unwrap().path;
     let mut m = rack_project::read_manifest(&dir).unwrap();
+    // rack init writes const-eval. What a test says of it is the test's own.
+    m.const_eval = false;
     m.dependencies = deps.clone();
     fs::write(dir.join(rack_project::MANIFEST_FILE), m.text()).unwrap();
     fs::write(dir.join(rack_project::MODULE_FILE), rack_project::generate_module(&m, toolchain).unwrap()).unwrap();
@@ -473,11 +475,12 @@ fn a_build_that_fills_its_scratch_decides_nothing() -> Outcome {
     let (dir, m) = new_project(&home, &toolchain, "example", "lib", &BTreeMap::new(), "");
     let whole = staged(&dir, &m, &toolchain_dir, &toolchain, vec![], None);
     type Runs = fn(&Cancel, &dyn Confine, &Staged, &Path) -> (Option<StagedRun>, rack_failure::Result<()>);
+    // With 500 MiB Bazel fills it as it resolves the modules already, and with 700 a build passes.
     let cases: [(&str, i64, Runs, &str); 4] = [
         ("resolving", 64 << 20, |c, s, st, out| build_staged(c, s, st, out), "bazel mod graph"),
-        ("build", 700 << 20, |c, s, st, out| build_staged(c, s, st, out), "bazel build"),
-        ("test", 700 << 20, |c, s, st, out| test_staged(c, s, st, out), "bazel test"),
-        ("verify", 700 << 20, |c, s, st, out| check_staged(c, s, st, out), "bazel build"),
+        ("build", 600 << 20, |c, s, st, out| build_staged(c, s, st, out), "bazel build"),
+        ("test", 600 << 20, |c, s, st, out| test_staged(c, s, st, out), "bazel test"),
+        ("verify", 600 << 20, |c, s, st, out| check_staged(c, s, st, out), "bazel build"),
     ];
     for (what, bytes, runs, by) in cases {
         let (_, err) = runs(&Cancel::new(), &s, &within(&whole, bytes), &home.path().join(format!("out-{what}")));
@@ -641,7 +644,7 @@ fn a_large_crate_is_proved_with_few_threads() -> Outcome {
     toolchain.bazel.build_flags.push(format!("--execution_log_json_file={}/scratch/{STEPS}", s.root()));
     let home = Home::new("large");
     let (dir, mut m) = named_library(&home, &toolchain, |source| source.replace("seven() == 8", "seven() == 7"));
-    // A store of proof results with none in it, so that each step packs its own.
+    // A store of proof results with none in it, and results that are gathered, so that each step packs its own.
     let none = home.path().join("none");
     fs::create_dir(&none).unwrap();
     let mut proofs = |large: bool, out: &str| {
@@ -651,7 +654,7 @@ fn a_large_crate_is_proved_with_few_threads() -> Outcome {
         let st = staged(&dir, &m, &toolchain_dir, &toolchain, vec![], None);
         let out = home.path().join(out);
         let results = [STEPS.to_string()];
-        let kept = rack_bazel::KeptResults { folders: vec![("none".into(), none.clone())], gather: false };
+        let kept = rack_bazel::KeptResults { folders: vec![("none".into(), none.clone())], gather: true };
         // One step at a time: the proofs of a crate alone need little memory.
         let ws = rack_bazel::Workspace { results: Some(kept), jobs: 1, ..workspace(&s, &st) };
         let (ran, err) = rack_bazel::build(&Cancel::new(), &s, &ws, &["//:example".into()], &results, &out);
