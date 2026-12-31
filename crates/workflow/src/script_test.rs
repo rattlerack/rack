@@ -594,7 +594,7 @@ fn the_registry_runs_the_scripts_and_tells_foreign_code_that_is_not_named() {
         s.on(|e, dir| {
             let inst = e.manager.use_toolchain(e.cancel, "0.1.0")?;
             let req = rack_publish::CheckRequest { dir: dir.into(), toolchain: inst.manifest.clone(), releases: vec![release("tool"), release("crc")], cas: e.manager.dirs.cas() };
-            let r = registry_prove(e, &inst, None, &req);
+            let r = registry_prove(e, &inst, None, None, &req);
             inst.release()?;
             r
         })

@@ -436,6 +436,7 @@ pub fn scale_libraries(toolchain: &str) -> Vec<Library> {
             };
             libraries.push(Library {
                 given: vec![],
+                large: false,
                 build_deps: Default::default(),
                 more: Default::default(),
                 name: format!("scale_{n:03}"),

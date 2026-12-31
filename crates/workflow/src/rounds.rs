@@ -9,12 +9,14 @@ use std::path::{Path, PathBuf};
 use rack_bazel::KeptResults;
 use rack_failure::{Code, Error, Result};
 use rack_project::{Build, PlannedMember, Purpose, builds};
+use rack_schema::ReadFrom;
 
 use crate::consumer::Env;
 use crate::frozen::{Prepared, frozen_staged};
 use crate::kept::io_err;
 use crate::proofs::{Origin, Step, left_by_steps, member_proved_here, note_member, takes_results};
 use crate::staged::{Staged, StagedRun};
+use crate::without;
 
 /// One build of a command: the members it is for, and whether for their own sake, with their tests, or for the proofs that
 /// the builds after it need.
@@ -65,6 +67,28 @@ fn planned(e: &Env, pr: &Prepared, names: &[String], purpose: Purpose) -> Result
         }
     };
     Ok(reached.into_iter().map(of).collect())
+}
+
+/// The builds that prove cans before that of the one crate that `st` stages, which is not among them: each of the large ones that it uses alone,
+/// after all that it uses itself. What is small is proved in the first build that uses it. `reads` says whether the cans of the crate's tests are
+/// used too, and `proved` which cans have all their results at hand. The cans stand for members here, in the same decision.
+pub(crate) fn rounds_of_cans(st: &Staged, reads: ReadFrom, proved: &BTreeSet<String>) -> Vec<Round> {
+    let graph = st.expect.as_deref().unwrap_or_default();
+    let owned = |names: BTreeSet<&str>| names.into_iter().map(String::from).collect::<Vec<_>>();
+    let (name, large) = {
+        let m = &st.member(&st.targets[0]).manifest;
+        (m.name.clone(), m.large)
+    };
+    let mut used = owned(without::reached_from(st.targets.iter().flat_map(|n| st.member(n).manifest.is_made_of(reads)), graph));
+    let uses = |can: &String| {
+        let direct = graph.iter().find(|c| c.name == *can).into_iter().flat_map(|c| c.dependencies.keys());
+        without::reached_from(direct, graph)
+    };
+    // One that uses another reaches all that the other does, and it: so it comes after it.
+    used.sort_by_key(|can| uses(can).len());
+    let mut ms: Vec<PlannedMember> = used.iter().map(|can| PlannedMember { name: can.clone(), large: st.cans.get(can).is_some_and(|c| c.manifest.large), asked: false, proved: proved.contains(can), uses: owned(uses(can)) }).collect();
+    ms.push(PlannedMember { name: name.clone(), large, asked: true, proved: false, uses: used });
+    rounds_of(&ms).into_iter().filter(|r| !r.members.contains(&name)).collect()
 }
 
 /// The builds of a command that is for these members.
@@ -123,6 +147,16 @@ impl SoFar {
         let folder = parent.join(Origin::Now.folder());
         rack_project::ensure_private_dir(&folder)?;
         Ok(SoFar { folder, keys: BTreeSet::new(), steps: vec![], imported: BTreeMap::new() })
+    }
+
+    /// What an earlier command left in `parent`, or nothing yet: a build takes that as if this command had proved it.
+    pub fn left_in(parent: &Path) -> Result<SoFar> {
+        let mut so_far = SoFar::new(parent)?;
+        for e in fs::read_dir(&so_far.folder).map_err(io_err("cannot read", &so_far.folder))? {
+            let path = e.map_err(io_err("cannot read", &so_far.folder))?.path();
+            so_far.keys.extend(path.file_stem().map(|key| key.to_string_lossy().into_owned()).filter(|key| rack_transport::is_digest(key)));
+        }
+        Ok(so_far)
     }
 
     /// What a build is given: what those before it proved, and then these results, if it may take any.

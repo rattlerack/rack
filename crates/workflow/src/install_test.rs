@@ -352,7 +352,7 @@ fn a_can_may_have_several_programs() {
     let (proved, tested) = s.on(|e, dir| {
         let inst = e.manager.use_toolchain(e.cancel, "0.1.0").unwrap();
         let req = rack_publish::CheckRequest { dir: dir.into(), toolchain: inst.manifest.clone(), releases: vec![], cas: e.manager.dirs.cas() };
-        let r = (registry_prove(e, &inst, None, &req).unwrap(), registry_test(e, &inst, None, &req).unwrap().unwrap());
+        let r = (registry_prove(e, &inst, None, None, &req).unwrap(), registry_test(e, &inst, None, None, &req).unwrap().unwrap());
         inst.release().unwrap();
         Ok(r)
     }).0.unwrap();

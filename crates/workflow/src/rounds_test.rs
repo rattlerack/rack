@@ -554,7 +554,7 @@ fn a_can_with_large_programs_is_checked_one_program_after_another() {
             let st = crate::staged::Staged { targets: targets.map(String::from).into(), results: crate::proofs::recording(&pr.inst().manifest, &pr.p.state("")).unwrap(), ..crate::frozen::frozen_staged(e, &pr) };
             let (s, out) = ((e.sandbox)().unwrap(), f.temp("turns-out"));
             fs::create_dir_all(&out).unwrap();
-            let (proved, records) = crate::turns::prove(e, &*s, &st, &out.join("build"));
+            let (proved, records) = crate::turns::prove(e, &*s, &st, &out.join("build"), None);
             let (steps, made) = records.unwrap().unwrap();
             let (tested, done) = crate::turns::test(e, &*s, &crate::staged::Staged { results: None, ..st }, &out.join("test"));
             done.unwrap();

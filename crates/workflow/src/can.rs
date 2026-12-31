@@ -9,7 +9,7 @@ use rack_failure::{Code, Detail, Error, Result};
 use rack_publish::{CheckRequest, Prepared, Proved, Tested};
 use rack_project::{Given, Member, Project, Work, Workspace};
 use rack_registry::{Catalogs, Mode};
-use rack_schema::{LockedCan, Manifest, ProofReportStep, ToolchainRecord};
+use rack_schema::{LockedCan, Manifest, ProofReportStep, ReadFrom, ToolchainRecord};
 use rack_toolchain::Installed;
 use rack_transport::{Cas, Held};
 use rack_trust::Catalog;
@@ -20,6 +20,7 @@ use crate::consumer::{count_of, Env, frozen_releases, lockable_toolchain, record
 use crate::frozen::{BUILD_REPORTS, TEST_REPORTS, frozen_staged, prepare, take_back};
 use crate::pick::Pick;
 use crate::staged::{Staged, StagedRun, check_staged, graph_text, same_graph};
+use crate::rounds::{self, Round, SoFar};
 use crate::turns::{self, Records};
 
 /// What the step of the tests comes to for a crate without any.
@@ -40,7 +41,7 @@ fn check_crate(e: &Env, s: &dyn Confine, st: &Staged, export_dir: &Path) -> (Che
     if let Err(err) = fs::create_dir(export_dir) {
         return (c, Err(Error::wrap(Code::Io, err, format!("cannot make the export folder {}", export_dir.display()))));
     }
-    let (build, err) = prove_crate(e, s, st, &export_dir.join("build"));
+    let (build, err) = prove_crate(e, s, st, &export_dir.join("build"), None);
     c.build = build;
     if let Err(err) = err {
         return (c, Err(err));
@@ -66,10 +67,10 @@ fn check_crate(e: &Env, s: &dyn Confine, st: &Staged, export_dir: &Path) -> (Che
     (c, Ok(()))
 }
 
-/// Builds the crate with every proof checked, which runs none of its code, and exports its logs to `export_dir`.
-fn prove_crate(e: &Env, s: &dyn Confine, st: &Staged, export_dir: &Path) -> (Option<StagedRun>, Result<Option<Records>>) {
+/// Builds the crate with every proof checked, which runs none of its code, and exports its logs to `export_dir`. `earlier` is as for [`turns::prove`].
+fn prove_crate(e: &Env, s: &dyn Confine, st: &Staged, export_dir: &Path, earlier: Option<&mut SoFar>) -> (Option<StagedRun>, Result<Option<Records>>) {
     let step = e.progress.begin("build");
-    let (build, err) = turns::prove(e, s, &Staged { links: true, ..st.clone() }, export_dir);
+    let (build, err) = turns::prove(e, s, &Staged { links: true, ..st.clone() }, export_dir, earlier);
     if err.is_ok() {
         step.done("every proof checked");
     }
@@ -239,16 +240,43 @@ fn registry_staged(e: &Env, inst: &Installed, shared: Option<&Path>, req: &Check
     Ok((st, exports))
 }
 
+/// Proves the cans that need a build of their own before the crate's, one after another: `rounds` of them, of the `of` builds that the command makes.
+/// Each takes what `so_far` holds, and adds what it proves. Returns the runs.
+fn prove_cans(e: &Env, s: &dyn Confine, st: &Staged, rounds: &[Round], so_far: &mut SoFar, exports: &Path) -> Result<Vec<StagedRun>> {
+    let mut runs = vec![];
+    for (n, round) in rounds.iter().enumerate() {
+        let step = e.progress.begin("build");
+        rounds::say(e, round, (n, rounds.len() + 1));
+        let out = exports.join(format!("cans-{n}"));
+        let (run, err) = Staged { results: Some(so_far.given(None, true)), ..st.clone() }.prove_cans(e.cancel, s, &round.members, &out);
+        err?;
+        so_far.take_in(&out, true)?;
+        step.done("every proof checked");
+        runs.extend(run);
+    }
+    Ok(runs)
+}
+
 /// The build that rack registry build runs ([`rack_publish::Prover`]): the staged crate, built in the sandbox with every proof
 /// checked, with the toolchain `inst`. The proof report's step and graph are what Bazel reported, and its evidence the build's
 /// events. What the crate's own proof steps gave is packed here, and none of the crate's code has run by then. `shared` is
 /// what [`registry_shared`] made of the same toolchain, or none.
-pub fn registry_prove(e: &Env, inst: &Installed, shared: Option<&Path>, req: &CheckRequest) -> Result<Proved> {
+///
+/// Every proof is checked here, those of the cans below too, and no result is taken that this command did not itself prove. Where a can below is
+/// large, that is done in several builds, one after another. `results` is a new folder that all the results are left in, for [`registry_test`].
+pub fn registry_prove(e: &Env, inst: &Installed, shared: Option<&Path>, results: Option<&Path>, req: &CheckRequest) -> Result<Proved> {
     let (mut st, exports) = registry_staged(e, inst, shared, req)?;
     st.results = crate::proofs::recording(&req.toolchain, &st.state)?;
-    let (build, err) = prove_crate(e, &*(e.sandbox)()?, &st, &exports.join("build"));
+    let (s, able) = ((e.sandbox)()?, st.results.is_some());
+    let first = if able { rounds::rounds_of_cans(&st, ReadFrom::Registry, &Default::default()) } else { vec![] };
+    let mut so_far = (able && (results.is_some() || !first.is_empty())).then(|| SoFar::new(results.unwrap_or(&exports))).transpose()?;
+    let before = match &mut so_far {
+        Some(so_far) => prove_cans(e, &*s, &st, &first, so_far, &exports)?,
+        None => vec![],
+    };
+    let (build, err) = prove_crate(e, &*s, &st, &exports.join("build"), so_far.as_mut());
     let records = err?;
-    let b = build.expect("a finished build");
+    let b = turns::together(build.expect("a finished build"), before)?;
     let packed = st.state.join("proof-results.tar.gz");
     let own = |step: &str| st.targets.iter().any(|n| step.starts_with(&st.label(n, "")));
     let results = match records {
@@ -268,14 +296,28 @@ pub fn registry_prove(e: &Env, inst: &Installed, shared: Option<&Path>, req: &Ch
 /// The run of the tests that rack registry test runs ([`rack_publish::Tester`]), in the sandbox and from the same staged crate. It runs
 /// the crate's own code, so nothing is taken out of it but its logs. A crate without tests has no run: its build had the compiler
 /// confirm that there is none.
-pub fn registry_test(e: &Env, inst: &Installed, shared: Option<&Path>, req: &CheckRequest) -> Result<Option<Tested>> {
+///
+/// `results` is the folder that [`registry_prove`] left what it proved in, before any of the crate's code ran: that is taken, and the crate with its
+/// tests is proved here. Without it everything is proved again, and nothing of either goes into what is published.
+pub fn registry_test(e: &Env, inst: &Installed, shared: Option<&Path>, results: Option<&Path>, req: &CheckRequest) -> Result<Option<Tested>> {
     let progress = e.progress.begin("tests");
     if !rack_project::project_shows_tests(&req.dir)? {
         progress.done(NO_TESTS);
         return Ok(None);
     }
-    let (st, exports) = registry_staged(e, inst, shared, req)?;
-    let (test, err) = turns::test(e, &*(e.sandbox)()?, &st, &exports.join("test"));
+    let (mut st, exports) = registry_staged(e, inst, shared, req)?;
+    let s = (e.sandbox)()?;
+    if crate::proofs::takes_results(&req.toolchain) {
+        // The build proved the cans that the crate itself uses, and not those that its tests alone do.
+        let proved = results.map(|_| st.cans_made_of()).unwrap_or_default();
+        let first = rounds::rounds_of_cans(&st, ReadFrom::Folder, &proved);
+        if results.is_some() || !first.is_empty() {
+            let mut so_far = SoFar::left_in(results.unwrap_or(&exports))?;
+            prove_cans(e, &*s, &st, &first, &mut so_far, &exports)?;
+            st.results = Some(so_far.given(None, false));
+        }
+    }
+    let (test, err) = turns::test(e, &*s, &st, &exports.join("test"));
     err?;
     let t = test.expect("finished tests");
     let test = step(st.targets.iter().filter(|n| !t.untested.contains(n)).map(|n| st.label(n, &rack_project::test_target(n))).collect(), &t)?;

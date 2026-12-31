@@ -610,7 +610,7 @@ not](../how-to/troubleshoot.md#a-build-that-fills-its-scratch-space) is to split
 
 This needs a toolchain that can take proof results. With another, such as 0.3.58, all members are in one build.
 
-**For a can**, `large = true` has its programs proved and tested one after another too, by `rack can prepare` and by the registry, which checks such a can on a computer with more memory.
+**For a can**, `large = true` has its programs proved and tested one after another too, by `rack can prepare` and by the registry, which checks such a can on a computer with more memory. The registry proves every can below the one that it checks too, and each large one of them in a build of its own first.
 
 ### Tests by name
 

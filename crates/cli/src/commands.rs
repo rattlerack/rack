@@ -681,19 +681,23 @@ library's of the same repository otherwise.",
     Command {
         name: "registry build",
         confines: true,
-        flags: &[REPO, INDEX, NAME, VERSION, SOURCE, flag("toolchain", "ID", true, "the installed toolchain to check it with"), flag("out", "DIR", true, "where the build output goes"), SHARED],
+        flags: &[REPO, INDEX, NAME, VERSION, SOURCE, flag("toolchain", "ID", true, "the installed toolchain to check it with"), flag("out", "DIR", true, "where the build output goes"), SHARED, flag("results", "DIR", false, "leave every proof result in DIR, a new folder, for rack registry test")],
         steps: &["build"],
         what: "review a version again and build it with every proof checked",
         more: "Writes its archive, proof report, proof results where the toolchain's rules can record
 them, release record and build evidence to DIR. None of the can's code runs. A can with
-tests is published only once `rack registry test` has run them.",
+tests is published only once `rack registry test` has run them.
+
+It checks every proof, those of the cans below too, and takes no result that it did not
+prove itself. A can below whose rack.toml says that it is large has a build of its own
+first.",
         result: "{name, version, toolchain, change, archiveSha256, proofReportSha256, out}",
         ..PLAIN
     },
     Command {
         name: "registry test",
         confines: true,
-        flags: &[REPO, INDEX, SOURCE, flag("build", "DIR", true, "the output of rack registry build"), SHARED],
+        flags: &[REPO, INDEX, SOURCE, flag("build", "DIR", true, "the output of rack registry build"), SHARED, flag("results", "DIR", false, "the proof results that rack registry build left, taken in place of proving them again")],
         steps: &["tests"],
         what: "run the tests of a version that was built",
         more: "Reviews the version again, runs its tests, and adds the run to the proof report in DIR and

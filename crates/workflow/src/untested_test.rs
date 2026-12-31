@@ -162,7 +162,7 @@ fn registry_sharing(e: &Env, dir: &Path, cas: &Path, shared: Option<&Path>) -> R
     let inst = e.manager.use_toolchain(&Cancel::new(), "0.1.0").unwrap();
     let shared = shared.map(|folder| registry_shared(e, &inst, folder)).transpose()?;
     let req = rack_publish::CheckRequest { dir: dir.into(), toolchain: inst.manifest.clone(), releases: vec![], cas: cas.into() };
-    let result = registry_prove(e, &inst, shared.as_deref(), &req).and_then(|proved| Ok((proved, registry_test(e, &inst, shared.as_deref(), &req)?)));
+    let result = registry_prove(e, &inst, shared.as_deref(), None, &req).and_then(|proved| Ok((proved, registry_test(e, &inst, shared.as_deref(), None, &req)?)));
     inst.release().unwrap();
     result
 }

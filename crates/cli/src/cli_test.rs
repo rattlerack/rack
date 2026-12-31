@@ -178,7 +178,7 @@ fn test_help_lists_commands() {
         ("--help", "can prepare "),
         ("--help", "--no-input"),
         ("registry --help", "registry add-toolchain"),
-        ("registry build --help", "rack registry build --repo DIR --index INDEX --name NAME --version V --source CLONE --toolchain ID --out DIR [--shared DIR]"),
+        ("registry build --help", "rack registry build --repo DIR --index INDEX --name NAME --version V --source CLONE --toolchain ID --out DIR [--shared DIR] [--results DIR]"),
         ("toolchain --help", "toolchain remove   remove"),
         ("doctor --help", "delegated"),
         ("lock --help", "--regenerate"),
@@ -710,7 +710,7 @@ fn registry_from_nothing_to_yank(review: ReviewPolicy) {
     f.cli(0, &["toolchain", "install", "0.1.0"]);
 
     // A library, in a repository of its own, that its owner lists in the index.
-    let lib = rack_registrytest::Library { build_deps: Default::default(), more: Default::default(), given: vec![],
+    let lib = rack_registrytest::Library { build_deps: Default::default(), more: Default::default(), given: vec![], large: false,
         name: "hexbite".into(),
         version: "1.0.0".into(),
         deps: Default::default(),

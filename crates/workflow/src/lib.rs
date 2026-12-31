@@ -78,6 +78,8 @@ mod members_test;
 #[cfg(test)]
 mod rounds_test;
 #[cfg(test)]
+mod registry_rounds_test;
+#[cfg(test)]
 mod proofs_test;
 #[cfg(test)]
 mod proof_files_test;

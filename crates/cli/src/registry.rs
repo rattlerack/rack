@@ -314,7 +314,9 @@ fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, toolchains: 
             let inst = held.iter().find(|h| h.id == c.toolchain.id).expect("the toolchain just held");
             let env = workflow_env(ctx, m)?;
             let shared = opts.paths.get("shared").map(|dir| rack_workflow::registry_shared(&env, inst, dir)).transpose()?;
-            let prove = |req: &rack_publish::CheckRequest| rack_workflow::registry_prove(&env, inst, shared.as_deref(), req);
+            let results = opts.paths.get("results").map(PathBuf::as_path);
+            results.map(rack_publish::prepare_out).transpose()?;
+            let prove = |req: &rack_publish::CheckRequest| rack_workflow::registry_prove(&env, inst, shared.as_deref(), results, req);
             let out = opts.path("out");
             let rec = rack_publish::build(s, &c, &prove, &m.cache(), ctx.cancel, &m.archive_policy, out, now)?;
             let report = rec.proof_report_sha256_by_toolchain.get(&c.toolchain.id).cloned().unwrap_or_default();
@@ -341,7 +343,8 @@ fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, toolchains: 
             let inst = held.iter().find(|h| h.id == *id).expect("the toolchain just held");
             let env = workflow_env(ctx, m)?;
             let shared = opts.paths.get("shared").map(|dir| rack_workflow::registry_shared(&env, inst, dir)).transpose()?;
-            let run = |req: &rack_publish::CheckRequest| rack_workflow::registry_test(&env, inst, shared.as_deref(), req);
+            let results = opts.paths.get("results").map(PathBuf::as_path);
+            let run = |req: &rack_publish::CheckRequest| rack_workflow::registry_test(&env, inst, shared.as_deref(), results, req);
             let rec = rack_publish::test(s, &c, dir, &run, &m.cache(), ctx.cancel, &m.archive_policy, now)?;
             let res = J::sorted(vec![
                 ("name".into(), J::str(name)),
@@ -367,8 +370,8 @@ fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, toolchains: 
             let inst = held.iter().find(|h| h.id == id).expect("the toolchain just held");
             let env = workflow_env(ctx, m)?;
             let shared = opts.paths.get("shared").map(|dir| rack_workflow::registry_shared(&env, inst, dir)).transpose()?;
-            let prove = |req: &rack_publish::CheckRequest| rack_workflow::registry_prove(&env, inst, shared.as_deref(), req);
-            let test = |req: &rack_publish::CheckRequest| rack_workflow::registry_test(&env, inst, shared.as_deref(), req);
+            let prove = |req: &rack_publish::CheckRequest| rack_workflow::registry_prove(&env, inst, shared.as_deref(), None, req);
+            let test = |req: &rack_publish::CheckRequest| rack_workflow::registry_test(&env, inst, shared.as_deref(), None, req);
             let (out, platform) = (opts.path("out"), m.host.platform());
             let proof = rack_publish::prove(s, (&name, &version), &platform, &inst.manifest, &inst.record.archive_sha256, (&prove, &test), &m.cache(), ctx.cancel, &m.archive_policy, out, now)?;
             let res = J::sorted(vec![

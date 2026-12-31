@@ -23,7 +23,7 @@ fn turns(st: &Staged) -> Vec<Vec<String>> {
 }
 
 /// `last` with all that the runs before it gave: their events, one run's after another's, are in the file of its own.
-fn together(mut last: StagedRun, before: Vec<StagedRun>) -> Result<StagedRun> {
+pub(crate) fn together(mut last: StagedRun, before: Vec<StagedRun>) -> Result<StagedRun> {
     let mut events = vec![];
     for run in &before {
         events.extend(run.events_log.as_ref().map(|log| fs::read(log).map_err(io_err("cannot read", log))).transpose()?.unwrap_or_default());
@@ -50,21 +50,38 @@ fn together(mut last: StagedRun, before: Vec<StagedRun>) -> Result<StagedRun> {
 }
 
 /// Builds what `st` is for with every proof checked, which runs none of its code, and exports its logs to `export_dir`. Where `st` keeps results, it
-/// gives the records too.
-pub(crate) fn prove(e: &Env, s: &dyn Confine, st: &Staged, export_dir: &Path) -> (Option<StagedRun>, Result<Option<Records>>) {
+/// gives the records too. `earlier` is what the command proved before this, which the build takes, and to which what it proves is added.
+pub(crate) fn prove(e: &Env, s: &dyn Confine, st: &Staged, export_dir: &Path, earlier: Option<&mut SoFar>) -> (Option<StagedRun>, Result<Option<Records>>) {
     let turns = turns(st);
     if turns.len() == 1 {
-        let (run, err) = build_staged(e.cancel, s, st, export_dir);
-        let records = err.and_then(|()| st.results.as_ref().map(|_| left_by_steps(&export_dir.join(rack_bazel::GATHERED), true)).transpose());
-        return (run, records);
+        let Some(earlier) = earlier else {
+            let (run, err) = build_staged(e.cancel, s, st, export_dir);
+            let records = err.and_then(|()| st.results.as_ref().map(|_| left_by_steps(&export_dir.join(rack_bazel::GATHERED), true)).transpose());
+            return (run, records);
+        };
+        let (run, err) = build_staged(e.cancel, s, &Staged { results: Some(earlier.given(None, true)), ..st.clone() }, export_dir);
+        return (run, err.and_then(|()| earlier.take_in(export_dir, true)).map(|records| st.results.is_some().then_some(records)));
     }
     let mut before: Vec<StagedRun> = vec![];
     let mut records: Records = (vec![], vec![]);
-    let begun = rack_project::ensure_private_dir(export_dir).and_then(|()| SoFar::new(export_dir)).and_then(|so_far| Ok((so_far, recording(&st.toolchain, &st.state)?)));
-    let (mut so_far, fresh) = match begun {
-        Ok(begun) => begun,
-        Err(err) => return (None, Err(err)),
+    let (mut own, fresh);
+    let so_far = match earlier {
+        Some(earlier) => {
+            fresh = None;
+            earlier
+        }
+        None => {
+            let begun = rack_project::ensure_private_dir(export_dir).and_then(|()| SoFar::new(export_dir)).and_then(|so_far| Ok((so_far, recording(&st.toolchain, &st.state)?)));
+            (own, fresh) = match begun {
+                Ok(begun) => begun,
+                Err(err) => return (None, Err(err)),
+            };
+            &mut own
+        }
     };
+    if let Err(err) = rack_project::ensure_private_dir(export_dir) {
+        return (None, Err(err));
+    }
     for (n, names) in turns.into_iter().enumerate() {
         e.progress.working_on(names.join(", "));
         let (one, out) = (Staged { targets: names, results: Some(so_far.given(fresh.clone(), true)), ..st.clone() }, export_dir.join(format!("turn-{n}")));
@@ -78,11 +95,11 @@ pub(crate) fn prove(e: &Env, s: &dyn Confine, st: &Staged, export_dir: &Path) ->
         }
         before.extend(run);
     }
-    records.0 = std::mem::take(&mut so_far.steps);
+    records.0 = so_far.steps.clone();
     ended(before, st.results.is_some().then_some(records))
 }
 
-/// Runs the tests of what `st` is for, each program's from nothing: nothing is taken out of a run of its code.
+/// Runs the tests of what `st` is for, one program's after another's: nothing is taken out of a run of its code.
 pub(crate) fn test(e: &Env, s: &dyn Confine, st: &Staged, export_dir: &Path) -> (Option<StagedRun>, Result<()>) {
     let turns = turns(st);
     if turns.len() == 1 {

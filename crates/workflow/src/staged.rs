@@ -389,6 +389,11 @@ impl Staged {
         without::reached_from(members.iter().flat_map(|m| m.manifest.dependencies.keys()), graph)
     }
 
+    /// The cans that the members asked for are made of themselves, and those below them.
+    pub(crate) fn cans_made_of(&self) -> BTreeSet<String> {
+        self.targets.iter().flat_map(|n| self.cans_within(n)).map(String::from).collect()
+    }
+
     /// The cans that the members asked for or their tests use, and those below them.
     pub(crate) fn cans_used(&self) -> BTreeSet<String> {
         self.targets.iter().flat_map(|n| self.cans_below(n)).map(String::from).collect()
@@ -590,6 +595,19 @@ impl Staged {
 
     /// Has Bazel compile the build scripts of these members and cans, and exports their programs to `export_dir`. No proof is asked of them.
     pub(crate) fn compile_scripts(&self, cancel: &Cancel, s: &dyn Confine, names: &[&str], export_dir: &Path) -> (Option<StagedRun>, Result<()>) {
+        let programs: Vec<String> = names.iter().map(|n| self.script_label(n)).collect();
+        let results: Vec<String> = names.iter().flat_map(|n| self.script_results(n)).collect();
+        self.build_these(cancel, s, |w| rack_bazel::Workspace { validations: false, results: None, ..w }, &programs, &results, export_dir)
+    }
+
+    /// Has Bazel prove these cans, and what they use, as whoever uses them builds them: without their tests.
+    pub(crate) fn prove_cans(&self, cancel: &Cancel, s: &dyn Confine, names: &[String], export_dir: &Path) -> (Option<StagedRun>, Result<()>) {
+        let crates: Vec<String> = names.iter().map(|n| without::can_crate(n)).collect();
+        self.build_these(cancel, s, |w| rack_bazel::Workspace { validations: true, ..w }, &crates, &[], export_dir)
+    }
+
+    /// Has Bazel build targets that are no member's own crate, by `with` of the staged workspace, and exports these files.
+    fn build_these(&self, cancel: &Cancel, s: &dyn Confine, with: impl Fn(rack_bazel::Workspace) -> rack_bazel::Workspace, targets: &[String], results: &[String], export_dir: &Path) -> (Option<StagedRun>, Result<()>) {
         let staged = self.validate().and_then(|()| self.check_c_compiler(find_program)).and_then(|()| self.stage(s.root()));
         let input = match staged {
             Ok(input) => input,
@@ -600,10 +618,7 @@ impl Staged {
             if let Some(expect) = self.expect.as_ref().filter(|expect| !same_graph(&graph, expect)) {
                 return Err(other_graph(&graph, expect));
             }
-            let w = rack_bazel::Workspace { validations: false, results: None, ..self.bazel_workspace(&input) };
-            let programs: Vec<String> = names.iter().map(|n| self.script_label(n)).collect();
-            let results: Vec<String> = names.iter().flat_map(|n| self.script_results(n)).collect();
-            let (outcome, err) = rack_bazel::build(cancel, s, &w, &programs, &results, export_dir);
+            let (outcome, err) = rack_bazel::build(cancel, s, &with(self.bazel_workspace(&input)), targets, results, export_dir);
             let events_log = Some(export_dir.join("logs").join(rack_bazel::EVENTS_LOG)).filter(|p| p.exists());
             Ok((StagedRun { graph, outcome, events_log, artifacts: vec![], untested: vec![], left_out: BTreeMap::new(), reach: BTreeMap::new(), assumed: BTreeMap::new(), read: BTreeMap::new(), made_from: BTreeMap::new() }, err))
         })();

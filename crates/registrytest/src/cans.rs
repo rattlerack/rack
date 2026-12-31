@@ -20,6 +20,8 @@ pub struct Library {
     pub const_eval: bool,
     /// The library that its rack.toml says is its own, if it says any.
     pub links: Option<String>,
+    /// Its rack.toml says that it is large.
+    pub large: bool,
     /// It is a program, and no library.
     pub program: bool,
     /// src/lib.rt, or src/main.rt.
@@ -84,6 +86,7 @@ impl Library {
             toolchains: toolchains.iter().map(|s| s.to_string()).collect(),
             state: Status::Active,
             reason: String::new(),
+            large: false,
             program: false,
             given: vec![],
         }
@@ -113,6 +116,7 @@ impl Library {
         m.build_dependencies = self.build_deps.clone();
         m.const_eval = self.const_eval;
         m.links = self.links.clone();
+        m.large = self.large;
         let module = rack_project::generate_module(&m, &generation_toolchain(&self.toolchains[0]))?;
         let own = if self.program && self.source.is_empty() { vec![] } else { vec![(if self.program { "src/main.rt" } else { "src/lib.rt" }, self.source.as_str()), ("proofs/Lib.antt", PROOF)] };
         let given = rack_project::Given { own: self.given.iter().map(|l| rack_schema::Libraries::named(l).expect("a library")).collect(), ..Default::default() };
