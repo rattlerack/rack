@@ -150,6 +150,9 @@ In a `.rt` file, point at the name of a function, a type or another item, where 
 
 **Go to Definition** opens it there. In Neovim, `K` and `:lua vim.lsp.buf.definition()` do the two.
 
+A type is shown wherever it is written: in a parameter, a result, a field or a `let`, also behind `&` and `&mut` and inside another, as in `Option<Tooth>`.
+A type that Rattle itself has, such as `u8`, has no declaration to show.
+
 This works for the items of your project, of the cans in `rack.lock`, and of Rattle's own library. It needs no check and reads the text as
 you type it, so also a file that is not saved or whose code is not complete.
 

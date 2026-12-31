@@ -119,6 +119,80 @@ fn a_local_may_stand_for_a_function_and_for_nothing_else() {
     ]);
 }
 
+/// No value is named where a type stands, so none of the type's name can be meant there.
+#[test]
+fn a_type_leads_to_its_declaration_wherever_it_stands() {
+    let places = [
+        "fn t(x: ^Tooth) {}",
+        "fn t(x: &^Tooth) {}",
+        "fn t(x: &mut ^Tooth) {}",
+        "fn t<'a>(x: &'a ^Tooth) {}",
+        "fn t<'a>(x: &'a mut ^Tooth) {}",
+        "fn t(x: *mut ^Tooth) {}",
+        "fn t(x: Of<^Tooth>) {}",
+        "fn t(x: Of<&mut ^Tooth>) {}",
+        "fn t(x: Two<u8, ^Tooth>, y: u8) {}",
+        "fn t(x: Of<Of<u8>>, y: ^Tooth) {}",
+        "fn t(x: Two<Of<u8>, ^Tooth>, y: u8) {}",
+        "fn t(x: [^Tooth; 2]) {}",
+        "fn t(x: &[^Tooth]) {}",
+        "fn t(x: (u8, ^Tooth)) {}",
+        "fn t((x, y): (u8, ^Tooth)) {}",
+        "fn t(x: fn(^Tooth) -> u8) {}",
+        "fn t<F: Fn(^Tooth) -> u8>(x: F) {}",
+        "fn t<F: Fn(u8) -> u8>(x: F, y: &^Tooth) {}",
+        "fn t(x: fn(a: u8, b: ^Tooth) -> u8, y: u8) {}",
+        "fn t(x: impl Fn(^Tooth) -> u8, y: u8) {}",
+        "fn t(x: &dyn for<'a> Fn(&'a ^Tooth) -> u8) {}",
+        "fn t(x: u8) -> ^Tooth {}",
+        "fn t(x: u8) -> &mut ^Tooth {}",
+        "fn t(x: Tooth) -> Of<^Tooth> {}",
+        "fn t(x: &mut Tooth) { let y: &mut ^Tooth = x; }",
+        "fn t(x: &Tooth) { let y: ^Tooth = x; }",
+        "fn t() { let y: Of<^Tooth> = x; }",
+        "fn t() { let (x, y): (u8, ^Tooth) = z; }",
+        "fn t() { g(|x: ^Tooth| x) }",
+        "fn t() { g(|a, x: &mut ^Tooth, y| x) }",
+        "fn t() { g(|a: Two<u8, ^Tooth>, y| x) }",
+        "fn t(x: &Tooth) { ^Tooth { n: 1 }; }",
+        "struct S { x: ^Tooth }",
+        "struct S { x: &'static mut ^Tooth }",
+        "struct S { x: Of<^Tooth>, y: Tooth }",
+        "struct S(u8, ^Tooth);",
+        "enum E { A { x: &mut ^Tooth }, B(Tooth) }",
+        "trait N { fn t(&self, x: &^Tooth) -> u8; }",
+        "trait N {} impl N for ^Tooth {}",
+        "trait N {} impl N for Of<^Tooth> {}",
+        "impl Tooth { fn t(&self, x: &^Tooth) {} }",
+        "impl Tooth { fn t(&mut self, x: &mut ^Tooth) -> u8 { 0 } }",
+        "fn t(x: &mut ^Tooth) {\n    if x {\n}\nfn u() {}\n",
+    ];
+    let whole: Vec<String> = places.iter().map(|p| format!("struct Of<T>(T); struct Two<T, U>(T, U); struct Tooth {{ n: u8 }}\n{p}")).collect();
+    all(&whole.iter().map(|c| (c.as_str(), "own::Tooth")).collect::<Vec<_>>());
+}
+
+/// What stands beside a type may still name a value.
+#[test]
+fn a_local_beside_a_type_still_hides_a_function() {
+    all(&[
+        ("fn f() {} fn t(a: Two<u8, u8>, f: u8) { ^f }", "nothing"),
+        ("fn f() {} fn t(a: Of<Of<u8>>, f: u8) { ^f }", "nothing"),
+        ("fn f() {} fn t((a, f): (u8, u8)) { ^f }", "nothing"),
+        ("fn f() {} fn t(P { a: f }: P) { ^f }", "nothing"),
+        ("fn f() {} fn t(P { f }: P) { ^f }", "nothing"),
+        ("fn f() {} fn t(&mut f: &mut u8) { ^f }", "nothing"),
+        ("fn f() {} fn t(mut f: u8) { ^f }", "nothing"),
+        ("fn f() {} fn t<F: Fn(u8) -> Of<u8>>((a, f): (F, u8)) { ^f }", "nothing"),
+        ("fn f() {} fn t() { let &mut f = x; ^f }", "nothing"),
+        ("fn f() {} fn t() { match x { &mut f => ^f } }", "nothing"),
+        ("fn f() {} fn t() { let P { ref mut f } = x; ^f }", "nothing"),
+        ("fn f() {} fn t() { g(|a: Two<u8, u8>, f| ^f) }", "nothing"),
+        ("fn f() {} fn t() { g(|a: fn(u8) -> u8, f| ^f) }", "nothing"),
+        ("fn f() {} fn t() { g(|(a, f): (u8, u8)| ^f) }", "nothing"),
+        ("fn f() {} fn t() { for &mut f in x { ^f } }", "nothing"),
+    ]);
+}
+
 #[test]
 fn a_path_leads_through_types_and_crates() {
     all(&[
@@ -276,7 +350,7 @@ fn items_that_do_not_end_are_read_soon() {
 
 #[test]
 fn code_that_repeats_is_read_soon() {
-    let pieces = ["(", "{", "use a::b; {", "vec!{", "assert!(", "a => ", "let x ", "(|x ", "for x ", "fn a< ", "fn a( ", "fn x ", "use a::b; ", "use a::*; ", "{} use a ", "{} use x ", "m!(x); ", "a::", "a::<"];
+    let pieces = ["(", "{", "use a::b; {", "vec!{", "assert!(", "a => ", "let x ", "(|x ", "for x ", "fn a< ", "fn a( ", "fn x ", "use a::b; ", "use a::*; ", "|x: a, ", "(|x: a< ", "fn a(x: ", "fn a<b: c(", "fn a<b>(x: c<", "{} use a ", "{} use x ", "m!(x); ", "a::", "a::<"];
     all_end_soon(&pieces.map(|p| ("fn t() { ", p, "^x() }")));
     all_end_soon(&[("fn t() { match a { ", "a => ", "^x } }"), ("fn t() { ", "(…)", " ^x() }"), ("fn t() { ", "{…}", " ^x() }"), ("fn t() { ", "vec!{…}", " ^x() }")]);
 }
@@ -415,6 +489,10 @@ fn a_place_is_offered_what_it_takes() {
         ("fn t<T: ^>() {}", "Chew deep -Tooth -f -u8"),
         ("fn t<T>() where T: ^ {}", "Chew -Tooth"),
         ("fn t(x: impl ^) {}", "Chew -Tooth"),
+        ("fn t() { f(|x: ^| 1) }", "Tooth -f"),
+        ("fn t() { f(|x: &mut ^| 1) }", "Tooth -f"),
+        ("fn t() { f(|a, x: Vec<^>| 1) }", "Tooth -f"),
+        ("fn t() { f(|x: u8, ^| 1) }", "-f -S"),
         ("fn t(x: &dyn ^) {}", "Chew -Tooth"),
         ("fn t() -> ^ {}", "Tooth -f -Chew"),
         ("struct A { x: ^ }", "Tooth -f"),

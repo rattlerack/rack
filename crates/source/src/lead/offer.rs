@@ -567,7 +567,8 @@ fn in_body(code: &Code, i: usize, open: &[usize]) -> Option<Wants> {
         of_let = marks.last() == Some(":");
     }
     let turbofish = angle_around(tokens, start.max(open.last().map_or(0, |o| *o)), i).is_some_and(|a| before(tokens, a, 1) == "::");
-    if of_let || turbofish || matches!(before(tokens, i, 1), "->" | "impl" | "dyn") {
+    let places = code.places();
+    if of_let || turbofish || places.types[i] || matches!(before(tokens, i, 1), "->" | "impl" | "dyn") {
         let mut p = i;
         while matches!(before(tokens, p, 1), "&" | "&&" | "mut" | "*") || p.checked_sub(1).is_some_and(|n| tokens[n].kind == Lexeme::Lifetime) {
             p -= 1;
@@ -578,9 +579,8 @@ fn in_body(code: &Code, i: usize, open: &[usize]) -> Option<Wants> {
             _ => None,
         };
     }
-    if code.patterns.get_or_init(|| patterns(code))[i] {
+    if places.patterns[i] {
         return match before(tokens, i, 1) {
-            ":" => Some(Wants::Type),
             "mut" | "ref" | "@" | ".." => None,
             _ => Some(Wants::Pattern),
         };

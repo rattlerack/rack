@@ -137,8 +137,8 @@ struct Code<'a> {
     opened: Vec<Option<usize>>,
     /// Where each word is.
     words: HashMap<&'a str, Vec<usize>>,
-    /// By each token whether a pattern may name a value there, and the first after it that ends what has generic parameters: once asked for.
-    patterns: OnceCell<Vec<bool>>,
+    /// What each token stands in, and the first after it that ends what has generic parameters: once asked for.
+    places: OnceCell<Places>,
     generic_ends: OnceCell<Vec<usize>>,
 }
 
@@ -159,7 +159,7 @@ impl<'a> Code<'a> {
                 words.entry(t.text).or_default().push(i);
             }
         }
-        Code { tokens, after, opened, words, patterns: OnceCell::new(), generic_ends: OnceCell::new() }
+        Code { tokens, after, opened, words, places: OnceCell::new(), generic_ends: OnceCell::new() }
     }
 
     /// The text of the token so many places after another.
@@ -197,6 +197,10 @@ impl<'a> Code<'a> {
             out.push(if i == 0 || matches!(self.tokens[i - 1].text, ";" | "{" | "}") { i } else { out[i - 1] });
         }
         out
+    }
+
+    fn places(&self) -> &Places {
+        self.places.get_or_init(|| places(self))
     }
 
     /// The macros that it calls; none when their calls nest too deep to be told.
@@ -813,21 +817,69 @@ fn import_to(tokens: &[Lexed], i: usize) -> Option<(Vec<String>, bool, usize)> {
     (!path.is_empty()).then(|| (path, before(tokens, from + 2, 1) == "::", from))
 }
 
-/// By each token, whether it stands where a pattern may name a value.
-fn patterns(code: &Code) -> Vec<bool> {
-    let tokens = &code.tokens;
-    // How many such places start at each token, less those that end there.
-    let mut edges = vec![0i64; tokens.len() + 1];
-    let mut place = |from: usize, to: usize| {
+/// By each token, what a function, a closure, a `let`, a loop or an arm has there.
+struct Places {
+    /// A pattern, which may name a value.
+    patterns: Vec<bool>,
+    /// The type of a function's or a closure's parameter, which names none.
+    types: Vec<bool>,
+}
+
+/// Some ranges of tokens, which may lie in each other.
+struct Ranges(Vec<i64>);
+
+impl Ranges {
+    fn add(&mut self, from: usize, to: usize) {
         if from < to {
-            edges[from] += 1;
-            edges[to] -= 1;
+            self.0[from] += 1;
+            self.0[to] -= 1;
         }
-    };
+    }
+
+    /// By each token whether it is in one.
+    fn covered(&self) -> Vec<bool> {
+        let mut open = 0;
+        self.0[..self.0.len() - 1].iter().map(|e| { open += e; open > 0 }).collect()
+    }
+}
+
+fn places(code: &Code) -> Places {
+    let tokens = &code.tokens;
+    let (mut patterns, mut types) = (Ranges(vec![0; tokens.len() + 1]), Ranges(vec![0; tokens.len() + 1]));
     let ends_let = code.next(|t| matches!(t.text, "=" | ";" | ":"));
     let ends_for = code.next(|t| matches!(t.text, "in" | "{" | ";"));
     let ends_closure = code.next(|t| matches!(t.text, "|" | ";"));
-    let ends_name = code.next_anywhere(|t| matches!(t.text, "(" | "{" | ";"));
+    let ends_pattern = code.next(|t| matches!(t.text, ":" | ","));
+    // The `(` after generic parameters, whose bounds may have a `(` too, as in `<F: Fn(u8)>`.
+    let mut after_generics = vec![tokens.len(); tokens.len() + 1];
+    for (i, t) in tokens.iter().enumerate().rev() {
+        after_generics[i] = if matches!(t.text, "{" | ";") || (t.text == "(" && matches!(before(tokens, i, 1), ">" | ">>")) { i } else { after_generics[i + 1] };
+    }
+    // Parameters: each a pattern to its `:`, and then a type to the `,` that is in no `<…>`.
+    let mut parameters = |from: usize, to: usize| {
+        let mut i = from;
+        while i < to {
+            let colon = ends_pattern[i].min(to);
+            patterns.add(i, colon);
+            i = colon + 1;
+            if code.text(colon) != ":" || colon == to {
+                continue;
+            }
+            let mut angles = 0i32;
+            while i < to && !closes(&tokens[i]) && (angles > 0 || tokens[i].text != ",") {
+                angles += match tokens[i].text {
+                    "<" => 1,
+                    "<<" => 2,
+                    ">" => -1,
+                    ">>" => -2,
+                    _ => 0,
+                };
+                i = if opens(&tokens[i]) { code.after[i].min(to) } else { i + 1 };
+            }
+            types.add(colon + 1, i);
+            i += 1;
+        }
+    };
     // Where the pattern starts that would end before each token: after the arm before it.
     let mut arms: Vec<usize> = Vec::with_capacity(tokens.len());
     for i in 0..tokens.len() {
@@ -843,16 +895,27 @@ fn patterns(code: &Code) -> Vec<bool> {
     }
     for (i, t) in tokens.iter().enumerate().filter(|(_, t)| !t.antt) {
         match t.text {
-            "let" => place(i + 1, ends_let[i + 1]),
-            "for" => place(i + 1, ends_for[i + 1]),
-            "|" if i == 0 || matches!(tokens[i - 1].text, "(" | "," | "=" | "{" | ";" | "}" | "=>" | "move" | "return" | "&&" | "||" | "[" | ":" | "else" | "in") => place(i + 1, ends_closure[i + 1]),
-            "fn" if code.text(ends_name[i + 1]) == "(" => place(ends_name[i + 1] + 1, code.after[ends_name[i + 1]]),
-            "=>" => place(arms[i], i),
+            "|" if i == 0 || matches!(tokens[i - 1].text, "(" | "," | "=" | "{" | ";" | "}" | "=>" | "move" | "return" | "&&" | "||" | "[" | ":" | "else" | "in") => parameters(i + 1, ends_closure[i + 1]),
+            // The type `fn(u8)` names no value.
+            "fn" if tokens.get(i + 1).is_some_and(is_name) => {
+                let open = if code.text(i + 2) == "<" { after_generics[i + 2] } else { i + 2 };
+                if code.text(open) == "(" {
+                    parameters(open + 1, code.after[open]);
+                }
+            }
             _ => {}
         }
     }
-    let mut open = 0;
-    edges[..tokens.len()].iter().map(|e| { open += e; open > 0 }).collect()
+    for (i, t) in tokens.iter().enumerate().filter(|(_, t)| !t.antt) {
+        match t.text {
+            "let" => patterns.add(i + 1, ends_let[i + 1]),
+            // A loop's, and not that of `impl Trait for Type` or `for<'a>`.
+            "for" if code.text(ends_for[i + 1]) == "in" || !(code.text(i + 1) == "<" || i.checked_sub(1).is_some_and(|n| is_name(&tokens[n]) || matches!(tokens[n].text, ">" | ">>" | ")"))) => patterns.add(i + 1, ends_for[i + 1]),
+            "=>" => patterns.add(arms[i], i),
+            _ => {}
+        }
+    }
+    Places { patterns: patterns.covered(), types: types.covered() }
 }
 
 /// Whether a piece of code may give a name to a value of its own: a parameter, or what a pattern takes apart.
@@ -863,10 +926,12 @@ fn binds(code: &Code, name: &str) -> bool {
     if all.peek().is_none() {
         return false;
     }
-    let places = code.patterns.get_or_init(|| patterns(code));
+    let patterns = &code.places().patterns;
     all.any(|i| {
         let (next, last) = (code.text(i + 1), before(tokens, i, 1));
-        matches!(next, ":" | "@") || matches!(last, "let" | "mut" | "ref") || (places[i] && last != "::" && !matches!(next, "(" | "{" | "::" | "!"))
+        // The `mut` of `&mut T` and `*mut T` names nothing: in a pattern the place says that.
+        let of_pointer = last == "mut" && (matches!(before(tokens, i, 2), "&" | "&&" | "*") || i.checked_sub(2).is_some_and(|n| tokens[n].kind == Lexeme::Lifetime));
+        matches!(next, ":" | "@") || (matches!(last, "let" | "mut" | "ref") && !of_pointer) || (patterns[i] && last != "::" && !matches!(next, "(" | "{" | "::" | "!"))
     })
 }
 

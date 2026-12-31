@@ -138,14 +138,58 @@ fn what_only_the_types_tell_is_shown_and_gone_to() {
     assert_eq!(definition(&mut e, LIB, "+ tooth.^length"), Some((4, 8, 14)));
     assert_eq!(hover(&mut e, LIB, "grow(^1)").unwrap(), "```rattle\nu8\n```");
     assert_eq!(definition(&mut e, LIB, "grow(^1)"), None);
-    // The source alone does not settle a word that a pattern could bind.
-    assert_eq!(hover(&mut e, LIB, "chew(tooth: ^Tooth"), None);
-    says(&e, LIB, "chew(tooth: ^Tooth", json!({"kind": "type", "type": "Tooth", "item": {"crate": "own", "path": ["Tooth"]}}));
-    assert!(hover(&mut e, LIB, "chew(tooth: ^Tooth").unwrap().contains("A tooth."));
     // What the program does not know, and names alone do not, is nothing.
     assert_eq!(hover(&mut e, LIB, "let ^sum"), None);
     // One process answered all of it.
     assert_eq!(e.text("starts"), "start\n");
+}
+
+/// A type is shown and gone to wherever it stands, by the source alone: where the toolchain has no program for names, where that knows nothing of the
+/// place, and where it says the same.
+#[test]
+fn a_type_is_shown_and_gone_to_where_it_is_used() {
+    let source = "/// A tooth.
+pub struct Tooth { pub length: u8 }
+
+pub struct Jaw<'a> { first: Tooth, second: &'a Tooth, third: &'a mut Tooth, all: Option<Tooth> }
+
+pub fn measured(tooth: &Tooth) -> u8 { tooth.length }
+pub fn taken(tooth: Tooth, by: u8) -> u8 { by }
+pub fn changed(tooth: &mut Tooth) -> &mut Tooth { tooth }
+pub fn perhaps(tooth: Option<Tooth>) -> Option<Tooth> { tooth }
+pub fn lent(tooth: &Tooth) -> &Tooth { tooth }
+pub fn given(by: u8) -> Tooth { Tooth { length: by } }
+pub fn named(tooth: &mut Tooth, other: Tooth) {
+    let one: Tooth = other;
+    let two: &Tooth = &one;
+    let three: &mut Tooth = tooth;
+    let four: Option<Tooth> = None;
+}
+";
+    let places = [
+        "measured(tooth: &^Tooth)", "taken(tooth: ^Tooth", "changed(tooth: &mut ^Tooth", "perhaps(tooth: Option<^Tooth>",
+        "-> &mut ^Tooth", "-> Option<^Tooth>", "-> &^Tooth", "-> ^Tooth",
+        "first: ^Tooth", "second: &'a ^Tooth", "third: &'a mut ^Tooth", "all: Option<^Tooth>",
+        "one: ^Tooth", "two: &^Tooth", "three: &mut ^Tooth", "four: Option<^Tooth>",
+    ];
+    for (name, has_program, says_type) in [("without", false, false), ("silent", true, false), ("agreeing", true, true)] {
+        let mut e = opened(&format!("used-{name}"), |e| {
+            e.put("p/src/lib.rt", source);
+            if !has_program {
+                install_with(e, "0.3.58", "One or none.", &[]);
+            }
+        });
+        e.idle("p/src/lib.rt");
+        for around in places {
+            if says_type {
+                says(&e, source, around, json!({"kind": "type", "type": "Tooth", "item": {"crate": "own", "path": ["Tooth"]}}));
+            }
+            let h = hover(&mut e, source, around).unwrap_or_else(|| panic!("{name}: nothing is shown at {around}"));
+            assert!(h.contains("pub struct Tooth { pub length: u8 }") && h.contains("A tooth."), "{name}: {around}: {h}");
+            assert_eq!(definition(&mut e, source, around), Some((1, 11, 16)), "{name}: {around}");
+        }
+        assert_eq!(e.dir.join("asked").exists(), has_program, "{name}");
+    }
 }
 
 #[test]
