@@ -305,7 +305,7 @@ with no names, every time 0, and a gzip header with no time or name. rack downlo
 
 ### What a can's build may take
 
-The registry builds and tests a can that it has not seen before, so `rack registry build`, `test` and `prove` hold it to limits. `rack can prepare` has the same, to show
+The registry builds and tests a can that it has not seen before, within limits of its own. `rack can prepare` has the same, to show
 beforehand what the registry will see. No other command has them, so a can may pass `rack test` and not these:
 
 | | At most |
