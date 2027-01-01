@@ -30,7 +30,7 @@ pub use index::{CANS_DIR, Index, IndexSource, Indexed, Listing, RECIPES_DIR, Rec
 pub use ledger::{Dep, Event, Facts, Ledger, MAX_RELEASES, Owner, Refusal, describe, event_of, refusal_of, step};
 pub use platforms::{PlatformEvent, PlatformFacts, PlatformRefusal, platform_event_of, step_platforms};
 pub use policy::*;
-pub use prepare::{Prepared, Project, Reader, Source, VERSION_FILE, allowances_remark, compare_with_commit, left_out, prepare, read_project, repository_root, require_committed, source_of, write_prepared};
+pub use prepare::{Prepared, Project, Reader, Source, VERSION_FILE, allowances_remark, compare_with_commit, left_out, prepare, read_project, repository_root, require_committed, source_of, terms_of, write_prepared};
 pub use publication::{Built, ENTRY_FILE, EVIDENCE_DIR, RELEASE_FILE, Uploads, add_platform_file, add_toolchain, publish, read_built, set_owner, set_platform_file, set_release, set_toolchain, write_built};
 pub use news::{Brought, Can as KnownCan, Followed, Listed as ListedVersion, News, Next, Tag, followed, match_seen, next};
 pub use proof::{PROOF_FILE, add_proof, prove};

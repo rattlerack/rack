@@ -51,14 +51,27 @@ pub fn read_project(dir: &Path) -> Result<Project> {
     let Some(root) = root.filter(|root| *root != resolved) else {
         return Ok(Project { tree: here, from_root: vec![], not_held });
     };
-    let (top, not_at_root) = read_held(&root, true, false, &|rel| terms(rel).is_some())?;
-    let names = |t: &Tree| t.files.iter().filter_map(|f| Name::of(&f.path, &Extent::default())).collect::<Vec<_>>();
-    let from_top = given(&names(&here), &names(&top));
-    let is_given = |path: &str| Name::of(path, &Extent::default()).is_some_and(|n| from_top.contains(&(n, Origin::Top)));
-    let top: Vec<File> = top.files.into_iter().filter(|f| is_given(&f.path)).collect();
+    let (top, not_at_root) = given_by_root(&root, &here)?;
     let has = |path: &str| here.files.iter().any(|f| terms(&f.path).map(str::to_lowercase) == terms(path).map(str::to_lowercase));
     not_held.extend(not_at_root.into_iter().filter(|n| !has(&n.path)));
     Ok(Project { from_root: top.iter().map(|f| f.path.clone()).collect(), tree: Tree::new([here.files, top].concat()), not_held })
+}
+
+/// The files of terms that a project's can has, from the project's folder and from the root of its repository.
+pub fn terms_of(dir: &Path) -> Result<Tree> {
+    let (resolved, root) = repository(dir)?;
+    let (here, _) = read_held(dir, false, false, &|rel| terms(rel).is_some())?;
+    let top = root.filter(|root| *root != resolved).map(|root| given_by_root(&root, &here)).transpose()?;
+    Ok(Tree::new([here.files, top.map_or_else(Vec::new, |(top, _)| top)].concat()))
+}
+
+/// The files of terms at a repository's root that a can has beside those `here`, which are from its own folder; and those there that no can holds.
+fn given_by_root(root: &Path, here: &Tree) -> Result<(Vec<File>, Vec<NotHeld>)> {
+    let (top, not_held) = read_held(root, true, false, &|rel| terms(rel).is_some())?;
+    let names = |t: &Tree| t.files.iter().filter_map(|f| Name::of(&f.path, &Extent::default())).collect::<Vec<_>>();
+    let from_top = given(&names(here), &names(&top));
+    let is_given = |path: &str| Name::of(path, &Extent::default()).is_some_and(|n| from_top.contains(&(n, Origin::Top)));
+    Ok((top.files.into_iter().filter(|f| is_given(&f.path)).collect(), not_held))
 }
 
 /// Reads those files below a folder that `wanted` names, but for what is hidden, for files of terms that a can cannot hold, and without a build `script` for

@@ -58,6 +58,39 @@ fn the_pages_hold_the_project_and_all_its_locked_cans() {
     assert!(left.is_empty(), "{left:?}");
 }
 
+// A project's own crate shows the licences and notices that its can would have: by whatever names, those of a folder, and those at the root of its repository.
+#[test]
+fn the_licences_and_notices_of_a_crates_can_are_among_its_files() {
+    let f = Fixture::new();
+    let top = f.temp("repository");
+    std::fs::create_dir_all(top.join(".git")).unwrap();
+    let made = locked(&f);
+    let dir = top.join("mine");
+    std::fs::rename(made, &dir).unwrap();
+    std::fs::create_dir(dir.join("licenses")).unwrap();
+    for (at, data) in [
+        (dir.join("LICENSE-MIT"), &b"MIT, by Zoe\n"[..]),
+        (dir.join("licenses/zlib.txt"), b"The zlib terms\n"),
+        (dir.join("COPYING"), b"By Zo\xeb\n"),
+        (dir.join("notes.txt"), b"no part of it\n"),
+        (top.join("NOTICE.md"), b"Of the whole repository\n"),
+        (top.join("LICENSE-MIT"), b"another text\n"),
+    ] {
+        std::fs::write(at, data).unwrap();
+    }
+    let r = doc(&f.env(), &dir, &Pick::Here, false, false, None).unwrap();
+    let pages = tree(r.index.parent().unwrap());
+    let page = |file: &str| String::from_utf8(pages.get(file).unwrap_or_else(|| panic!("no {file} in {:?}", pages.keys())).clone()).unwrap();
+    for (file, text) in [("LICENSE-MIT", "MIT, by Zoe"), ("licenses/zlib.txt", "The zlib terms"), ("NOTICE.md", "Of the whole repository"), ("COPYING", "This file is not text, so it is not shown here. It has 7 bytes."), ("LICENSE", "Apache License")] {
+        assert!(page("crates/mine/source.html").contains(&format!(">{file}</a>")) && page(&format!("crates/mine/source/{file}.html")).contains(text), "{file}");
+    }
+    assert!(!page("crates/mine/source.html").contains("notes.txt") && !page("crates/mine/source/LICENSE-MIT.html").contains("another text"));
+    // They are those that a can of it has.
+    let can = rack_publish::read_project(&dir).unwrap().tree;
+    let listed = can.files.iter().filter(|f| rack_licenses::terms(&f.path).is_some()).map(|f| f.path.as_str()).collect::<Vec<_>>();
+    assert_eq!(listed, ["COPYING", "LICENSE", "LICENSE-MIT", "NOTICE.md", "licenses/zlib.txt"]);
+}
+
 // The cans of the tests are among the pages, and are told from the others, also where another can brings one.
 #[test]
 fn the_cans_of_the_tests_are_told_apart() {

@@ -476,7 +476,8 @@ in a list of their own. Each crate has:
 
 - its reference: every module, and each item with its declaration, its documentation, whether it is total, and what it
   implements, with the ghosts that an impl gives. A contract is word for word the source's;
-- its files, with numbered lines. Of a can these are all that it has, and the page of one that is not text says so and leads to it in the can's
+- its files, with numbered lines. Of your own crate these are its source, its `rack.toml`, Bazel files and README, and the [licences and notices](registry.md#licence-files) that its can would
+  have. Of a can these are all that it has, and the page of one that is not text says so and leads to it in the can's
   repository.
 
 A `source` link leads to an item's line, a name after `specs.` to its definition in the crate's specs, and the name of a type to its

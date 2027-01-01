@@ -26,8 +26,8 @@ const PAGES: &str = "rack-pages.sha256";
 /// The stylesheet beside a registry's pages.
 const REFERENCE_STYLE: &str = "reference.css";
 
-/// The files of a crate that its pages show, besides those in its source folders.
-const TOP_FILES: [&str; 6] = [MANIFEST_FILE, rack_project::MODULE_FILE, rack_project::BUILD_FILE, "LICENSE", "NOTICE", "README.md"];
+/// The files of a crate that its pages show, besides those in its source folders and its files of terms.
+const TOP_FILES: [&str; 4] = [MANIFEST_FILE, rack_project::MODULE_FILE, rack_project::BUILD_FILE, "README.md"];
 
 fn io_err(what: impl Into<String>) -> impl FnOnce(std::io::Error) -> Error {
     let what = what.into();
@@ -68,7 +68,13 @@ fn files<'a>(dir: &Path, shown: &str, from: impl IntoIterator<Item = &'a str>) -
     Ok(out)
 }
 
-/// The same of the files that every crate's pages show, each of which has to be text.
+/// A file as text, or how many bytes it has where it is none.
+fn text_or_size(data: Vec<u8>) -> std::result::Result<String, usize> {
+    let size = data.len();
+    String::from_utf8(data).ok().filter(|text| !text.contains('\0')).ok_or(size)
+}
+
+/// Reads the files that every crate's pages show, as [`files`] does: each of them has to be text.
 fn texts(dir: &Path, shown: &str) -> Result<BTreeMap<String, String>> {
     let text = |(path, data): (String, Vec<u8>)| match String::from_utf8(data) {
         Ok(text) => Ok((path, text)),
@@ -115,11 +121,10 @@ fn can_subject(r: &CanRecord, archive: impl std::io::Read, scratch: &Path, depen
     of_can(archive, &r.name, &r.version, scratch, |dir| {
         let (mut texts, mut others) = (BTreeMap::new(), BTreeMap::new());
         for (path, data) in files(dir, ".", [""])? {
-            let size = data.len();
-            match String::from_utf8(data) {
-                Ok(text) if !text.contains('\0') => _ = texts.insert(path, text),
-                _ if rack_publish::is_read_as_text(&path) => return Err(no_text(path)),
-                _ => _ = others.insert(path, size),
+            match text_or_size(data) {
+                Ok(text) => _ = texts.insert(path, text),
+                Err(_) if rack_publish::is_read_as_text(&path) => return Err(no_text(path)),
+                Err(size) => _ = others.insert(path, size),
             }
         }
         let manifest = texts.get(MANIFEST_FILE).ok_or_else(|| Error::new(Code::Integrity, format!("it has no {MANIFEST_FILE}")))?;
@@ -198,8 +203,16 @@ fn write(e: &Env, pr: &Prepared, private: bool, out: Option<&Path>) -> Result<Do
         let uses = if let Some(member) = pr.w.by_name(&name) {
             let m = &member.manifest;
             let uses = m.asks(ReadFrom::Folder);
+            // Its licences and notices are those of its can, by whatever names, also from the root of its repository.
+            let (mut files, mut others) = (member_texts(&pr.p.dir, member)?, BTreeMap::new());
+            for f in rack_publish::terms_of(&pr.p.dir.join(&member.folder))?.files {
+                match text_or_size(f.data) {
+                    Ok(text) => _ = files.insert(f.path, text),
+                    Err(size) => _ = others.insert(f.path, size),
+                }
+            }
             own.push(Local {
-                subject: Subject { name: name.clone(), version: m.version.clone(), files: member_texts(&pr.p.dir, member)?, others: BTreeMap::new(), program: m.kind == "bin", private, dependencies: locked(&uses), published: None },
+                subject: Subject { name: name.clone(), version: m.version.clone(), files, others, program: m.kind == "bin", private, dependencies: locked(&uses), published: None },
                 description: m.description.clone().unwrap_or_default(),
                 part: Part::Own,
             });
