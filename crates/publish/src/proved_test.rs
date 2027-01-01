@@ -7,7 +7,7 @@ use std::io::Read;
 use rack_failure::Code;
 use rack_schema::{LockedCan, Manifest, ProofReport, Statement};
 
-use crate::{Derived, derive};
+use crate::{Derived, TRUSTED, derive};
 
 const DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/proved/");
 
@@ -56,8 +56,8 @@ impl Can {
     }
 }
 
-const TOTAL: &str = "Every function gives a result for every input. None runs forever, or stops the program with an error. None reads or writes outside an array.";
-const BUT: &str = "Every function but those named under Not proved gives a result for every input. None of them runs forever, or stops the program with an error. No function at all reads or writes outside an array.";
+const TOTAL: &str = "Under Rattle's assumptions, every function gives a result for every input. None runs forever, panics (stops the program with an error) or accesses an array out of bounds.";
+const BUT: &str = "Under Rattle's assumptions, every function but those named under Not proved gives a result for every input. None of them runs forever or panics (stops the program with an error). No function at all accesses an array out of bounds.";
 const MEMORY: &str = "The functions may use memory, and do nothing else: they reach no file, network or clock.";
 const NO_UNSAFE: &str = "There is no `unsafe` code.";
 
@@ -158,19 +158,36 @@ fn what_is_not_proved_is_said() {
 fn a_function_that_never_panics_is_said_to_though_it_may_not_end() {
     let calm = |name: &str| Can::read(name).with("src/lib.rt", "#![total]", "#![never_panics]");
     let d = calm("shed").derived();
-    assert_eq!(d.proved[0], "No function stops the program with an error, or reads or writes outside an array.");
+    assert_eq!(d.proved[0], "Under Rattle's assumptions, no function panics (stops the program with an error) or accesses an array out of bounds.");
     assert!(d.not_proved.iter().any(|s| s.starts_with("That `") && s.ends_with(" end.")), "{:?}", d.not_proved);
     assert!(d.not_proved.iter().all(|s| !s.contains("panic")), "{:?}", d.not_proved);
     // One with a mark of its own ends, and the others never panic.
     let d = calm("shed").with("src/lib.rt", "/// The SHA-224 digest of `data`.", "#[total]").derived();
-    assert_eq!(d.proved[0], "Every function but those named under Not proved gives a result for every input. None of them runs forever. No function at all stops the program with an error, or reads or writes outside an array.");
+    assert_eq!(d.proved[0], "Under Rattle's assumptions, every function but those named under Not proved gives a result for every input. None of them runs forever. No function at all panics (stops the program with an error) or accesses an array out of bounds.");
     // Where only some never panic, they are named.
     let d = Can::read("shed").with("src/lib.rt", "/// The SHA-224 digest of `data`.", "#[partial]\n#[never_panics]").with("src/words32.rt", "    /// Adds a byte", "    #[partial]\n    /// Adds a byte").derived();
-    assert_eq!(d.proved[..2], [BUT, "`sha224` never stops the program with an error."]);
+    assert_eq!(d.proved[..2], [BUT, "Under Rattle's assumptions, `sha224` never panics (stops the program with an error)."]);
     assert_eq!(d.not_proved, ["That `sha224` ends.", "That 1 of the crate's inner functions ends and never panics."]);
+    let d = Can::read("shed").with("src/lib.rt", "/// The SHA-224 digest of `data`.", "#[partial]\n#[never_panics]").with("src/lib.rt", "/// The SHA-256 digest of `data`.", "#[partial]\n#[never_panics]").with("src/words32.rt", "    /// Adds a byte", "    #[partial]\n    /// Adds a byte").derived();
+    assert_eq!(d.proved[1], "Under Rattle's assumptions, `sha224` and `sha256` never panic (stop the program with an error).");
     // The crate's mark holds for what its types derive too.
     let d = Can::read("hexbite").with("src/lib.rt", "/// Why text", "#![never_panics]\n/// Why text").derived();
     assert_eq!(d.not_proved, ["That what `HexError` derives, such as a comparison, ends."]);
+}
+
+#[test]
+fn where_no_function_is_proved_to_end_or_never_to_panic_only_arrays_are_spoken_of() {
+    let d = Can::read("shed").with("src/lib.rt", "#![total]", "").derived();
+    assert_eq!(d.proved[0], "Under Rattle's assumptions, no function accesses an array out of bounds.");
+    assert!(d.not_proved.iter().any(|s| s.starts_with("That `") && s.ends_with(" end and never panic.")), "{:?}", d.not_proved);
+}
+
+#[test]
+fn what_every_proof_rests_on_is_said_with_a_link_to_the_security_notes_of_rattle() {
+    assert_eq!(
+        TRUSTED,
+        "The Rattle compiler, proof checker and standard library, and their model of the computer, are trusted: a mistake in one of them could let a false proof pass. [Rattle's security notes](https://github.com/anthropics/rattle#security-considerations) say more about this, and about the holes that are known. A program can still stop when it runs out of memory or stack."
+    );
 }
 
 #[test]
