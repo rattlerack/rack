@@ -12,7 +12,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rack_bazel::{REGISTRY_LIMITS, Confine, Limits, Sandbox};
 use rack_failure::{Code, Failure};
@@ -35,7 +35,7 @@ fn main() {
         quick(&s, &staged(&dir, &m, &toolchain_dir, &toolchain, vec![], None), Path::new(&args[3]), None).0.unwrap();
         return;
     }
-    let tests: [Test; 26] = [
+    let tests: [Test; 27] = [
         ("a_build_script_reaches_nothing_at_the_registry", a_build_script_reaches_nothing_at_the_registry),
         ("a_build_script_leaves_plain_files_and_no_more_than_so_many", a_build_script_leaves_plain_files_and_no_more_than_so_many),
         ("a_new_library_takes_specs_of_its_own", a_new_library_takes_specs_of_its_own),
@@ -48,6 +48,7 @@ fn main() {
         ("a_step_that_a_signal_ended_decides_nothing", a_step_that_a_signal_ended_decides_nothing),
         ("a_name_runs_its_tests_with_every_proof_checked", a_name_runs_its_tests_with_every_proof_checked),
         ("a_name_changes_nothing_that_is_built", a_name_changes_nothing_that_is_built),
+        ("a_slow_test_goes_on_and_is_named", a_slow_test_goes_on_and_is_named),
         ("a_limit_that_stops_a_build_or_check_is_named", a_limit_that_stops_a_build_or_check_is_named),
         ("a_library_without_tests_is_built_as_one", a_library_without_tests_is_built_as_one),
         ("tests_pass_only_with_the_shipped_crate_proved", tests_pass_only_with_the_shipped_crate_proved),
@@ -654,6 +655,50 @@ fn a_name_runs_its_tests_with_every_proof_checked() -> Outcome {
     edit(&dir.join("src/lib.rt"), "result ≡ 7", "result ≡ 8");
     let (ran, err) = run("example::is_seven", "out-false");
     assert_eq!(err.as_ref().err().map(|e| e.code), Some(Code::ProofFailed), "a false proof: {err:?}\n{}", diagnostics(&ran));
+    Ok(())
+}
+
+/// What a command notes, with when it did.
+struct Noted(Arc<Mutex<Vec<(String, Instant)>>>);
+
+impl rack_progress::Listener for Noted {
+    fn hear(&self, event: rack_progress::Event) {
+        if let rack_progress::Event::Note(text) = event {
+            self.0.lock().unwrap().push((text, Instant::now()));
+        }
+    }
+}
+
+// On a person's own computer a test that takes longer than the runner and Bazel give one goes on to its end, and is named while it runs; what the
+// build writes lies on the disk. Where one test has a limit, as at the registry, the runner ends it, and says so.
+fn a_slow_test_goes_on_and_is_named() -> Outcome {
+    // Over the runner's 60 seconds, and over Bazel's 300 for all of a crate's.
+    const SLEEPS: u64 = 310;
+    let (s, toolchain_dir, toolchain) = real_toolchain()?;
+    let home = Home::new("slow");
+    let sleeps = format!("#[unconfined]\nfn is_seven_again() {{\n    std::thread::sleep(std::time::Duration::from_secs({SLEEPS}));\n");
+    let (dir, m) = named_library(&home, &toolchain, |source| source.replace("seven() == 8", "seven() == 7").replace("fn is_seven_again() {\n", &sleeps));
+    let noted = Arc::new(Mutex::new(vec![]));
+    let person = Limits { memory_bytes: Some(12 << 30), ..rack_bazel::NO_LIMITS };
+    let st = Staged { limits: person, progress: rack_progress::Progress::to(Noted(noted.clone())), ..staged(&dir, &m, &toolchain_dir, &toolchain, vec![], None) };
+    let (ran, err) = test_staged(&Cancel::new(), &s, &st, &home.path().join("out"));
+    let ended = Instant::now();
+    if let Err(e) = err {
+        panic!("a slow test: {e}\n{}", diagnostics(&ran));
+    }
+    let o = ran.unwrap().outcome.unwrap();
+    assert_eq!(o.passed_tests().unwrap()["//:example_test"].len(), 3);
+    assert!(o.result.scratch_disk.is_some() && o.result.scratch_held.is_none(), "{:?}", o.result);
+    let noted = noted.lock().unwrap();
+    let named: Vec<_> = noted.iter().filter(|(text, _)| text.contains("has been running")).collect();
+    let [(text, at)] = named[..] else { panic!("{noted:?}") };
+    assert_eq!(text, "example::is_seven_again has been running for over a minute");
+    assert!(ended - *at > Duration::from_secs(SLEEPS / 2), "it was named only when it had ended");
+
+    let held = Staged { limits: Limits { test_time: Some(Duration::from_secs(5)), ..test_limits() }, ..staged(&dir, &m, &toolchain_dir, &toolchain, vec![], None) };
+    let (ran, err) = test_staged(&Cancel::new(), &s, &held, &home.path().join("out-held"));
+    let e = err.unwrap_err();
+    assert!(e.code == Code::TestFailed && matches!(&e.failures[..], [Failure::Test { name, reason, .. }] if name == "example::is_seven_again" && reason == "timed out"), "{e:?}\n{}", diagnostics(&ran));
     Ok(())
 }
 
