@@ -550,7 +550,7 @@ fn test_an_unreviewed_can_is_published_where_review_is_optional() {
     // A rack whose trust root asks for the review refuses the same catalog, whoever signed it.
     let mut root = f.state.root();
     root.review = ReviewPolicy::Required;
-    let dir = f.temp("production-client");
+    let dir = f.temp("client-that-asks");
     rack_project::ensure_private_dir(&dir).unwrap();
     let err = f.taken(&Store::new(root, dir), &envelope).unwrap_err();
     assert!(code_of(&err) == Code::Integrity && err.to_string().contains("nobody but its author"), "{err}");
@@ -601,7 +601,7 @@ fn test_a_later_toolchain_is_added_to_a_can_reviewed_or_not() {
     }
 }
 
-// Where review is required, as production's is, the same can is refused at publication, and
+// Where review is required, which production's registry does not ask, the same can is refused at publication, and
 // passes every check before it, since it may yet be reviewed; and a ledger
 // that took one while its registry's review was optional does not open once it is required.
 #[test]
@@ -626,14 +626,14 @@ fn test_an_unreviewed_can_is_refused_where_review_is_required() {
 }
 
 // An optional review is only for the registry a rack is built for, and only when that rack's
-// trust root says so: registry.json cannot make production's review optional.
+// trust root says so: registry.json alone cannot make a review optional.
 #[test]
 fn test_optional_review_needs_the_racks_own_trust_root() {
     let f = Fixture::with(ReviewPolicy::Optional);
     let own = f.state.root();
     check_review_policy(&f.state.config, || Ok(own.clone())).expect("the registry's own rack");
     let roots = [
-        ("a production rack", rack_trust::Root { review: ReviewPolicy::Required, ..own.clone() }),
+        ("a rack that asks for the review", rack_trust::Root { review: ReviewPolicy::Required, ..own.clone() }),
         ("a rack of another registry", rack_trust::Root { registry_id: "3f1c2a64-7b1e-4c0d-9a55-2f6b8e9d1c42".into(), ..own.clone() }),
         ("a rack of another key", rack_trust::Root { public_key: [1; 32], ..own }),
     ];
