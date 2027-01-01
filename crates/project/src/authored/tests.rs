@@ -116,8 +116,14 @@ fn features_edition_and_variables_are_settled_by_the_same_value() {
     m.crate_features = ["std", "rattle"].map(String::from).into();
     m.crate_edition = Some("2021".into());
     m.crate_env = [("VERSION".to_string(), "1.2.3".to_string())].into();
-    let says = |attribute: &str| short(&of(&m, &format!("rattle_library(name = \"wire\", {attribute})\n"))).into_iter().map(|(name, fate)| (name.to_string(), fate)).collect::<Vec<_>>();
-    for same in ["crate_features = [\"rattle\", \"std\"]", "crate_edition = \"2021\"", "crate_env = {\"VERSION\": \"1.2.3\"}"] {
+    // The rule says all three, each as the rack.toml does but for the one that is tried.
+    let same = ["crate_features = [\"rattle\", \"std\"]", "crate_edition = \"2021\"", "crate_env = {\"VERSION\": \"1.2.3\"}"];
+    let says = |attribute: &str| {
+        let name = attribute.split(' ').next().unwrap();
+        let all: Vec<&str> = same.iter().copied().filter(|s| !s.starts_with(name)).chain([attribute]).collect();
+        short(&of(&m, &format!("rattle_library(name = \"wire\", {})\n", all.join(", ")))).into_iter().map(|(name, fate)| (name.to_string(), fate)).collect::<Vec<_>>()
+    };
+    for same in same {
         assert_eq!(says(same), [], "{same}");
     }
     for (other, name) in [
@@ -130,6 +136,27 @@ fn features_edition_and_variables_are_settled_by_the_same_value() {
     ] {
         assert_eq!(says(other), [(name.to_string(), Fate::Named)], "{other}");
     }
+}
+
+// What the rack.toml says and the author's rule does not is told too, since an author who takes it out of a later version says so by nothing else. Of an
+// edition, none and 2024 are the same.
+#[test]
+fn what_the_author_no_longer_says_of_how_a_crate_is_compiled_is_told() {
+    let plain = manifest("lib");
+    let set = |change: fn(&mut Manifest)| { let mut m = plain.clone(); change(&mut m); m };
+    let (features, edition, env) = (set(|m| m.crate_features = ["rattle".to_string()].into()), set(|m| m.crate_edition = Some("2021".into())), set(|m| m.crate_env = [("VERSION".to_string(), "1.2".to_string())].into()));
+    let rule = |more: &str| format!("rattle_library(name = \"wire\"{more})\n");
+    for (m, name, line) in [(&features, "crate_features", "`crate-features = [\"rattle\"]`"), (&edition, "crate_edition", "`crate-edition = \"2021\"`"), (&env, "crate_env", "`VERSION = \"1.2\"` in [crate-env]")] {
+        for none in ["".to_string(), format!(", {name} = None"), format!(", {name} = {}", match name { "crate_features" => "[]", "crate_edition" => "\"\"", _ => "{}" })] {
+            let found = of(m, &rule(&none));
+            assert!(short(&found) == [(name, Fate::Named)] && found[0].line == Some(2) && found[0].why.contains(line), "{none}: {found:?}");
+        }
+        // What is there by a name that rack reads is compared, and what it cannot read is told as that alone.
+        assert!(of(m, &rule(&format!(", **{{\"{name}\": {}}}", match name { "crate_features" => "[\"rattle\"]", "crate_edition" => "\"2021\"", _ => "{\"VERSION\": \"1.2\"}" }))).is_empty(), "{name}");
+        assert_eq!(short(&of(m, &rule(", **COMMON"))), [("", Fate::Note)], "{name}");
+    }
+    assert_eq!(of(&set(|m| m.crate_edition = Some("2024".into())), &rule("")), []);
+    assert_eq!(of(&plain, &rule(", crate_edition = \"2024\"")), []);
 }
 
 // A file that rack has written says nothing that rack does not take over, whatever the crate is.

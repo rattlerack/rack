@@ -276,6 +276,7 @@ impl Comparison<'_> {
     /// What the rule of a crate says, and those of its tests and of its build script.
     fn crate_of(&mut self, rules: &[(Rule, &Call)], (rule, call): (Rule, &Call)) {
         self.call(rule, call);
+        self.no_longer(rule, call);
         let named_in = |call: &Call, by: &str| if let Some(Value::Text(text)) = argument(call, by).map(|a| &a.value) { Some(label(text).target.to_string()) } else { None };
         let own = target_of(call);
         for (_, test) in rules.iter().filter(|(rule, test)| *rule == Rule::Test && own.is_some() && named_in(test, "crate").as_deref() == own) {
@@ -284,6 +285,29 @@ impl Comparison<'_> {
         let script = named_in(call, "build_script");
         for (_, call) in rules.iter().filter(|(rule, call)| *rule == Rule::Script && script.is_some() && target_of(call) == script.as_deref()) {
             self.call(Rule::Script, call);
+        }
+    }
+
+    /// What rack.toml says of how the crate is compiled and its author's rule does not. An author who takes it out of a later version says so by nothing
+    /// else. Where rack cannot read which attributes the rule has, it says that alone.
+    fn no_longer(&mut self, rule: Rule, call: &Call) {
+        let m = self.manifest;
+        let features = (!m.crate_features.is_empty()).then(|| format!("`crate-features = [{}]`", m.crate_features.iter().map(|f| format!("\"{f}\"")).collect::<Vec<_>>().join(", ")));
+        // Without an edition the rules are those of 2024.
+        let edition = m.crate_edition.as_ref().filter(|e| *e != "2024").map(|e| format!("`crate-edition = \"{e}\"`"));
+        let env = (!m.crate_env.is_empty()).then(|| format!("{} in [crate-env]", m.crate_env.iter().map(|(name, value)| format!("`{name} = \"{value}\"`")).collect::<Vec<_>>().join(", ")));
+        for (name, line) in [("crate_features", features), ("crate_edition", edition), ("crate_env", env)] {
+            let gives = |value: &Value| !known(rule, name).is_some_and(|(unsaid, ..)| unsaid.is(value));
+            let may_say = |a: &Argument| match (name_of(a), &a.value) {
+                (Some(given), value) => given == name && gives(value),
+                (None, Value::Dict(all)) if a.given == Given::Spread => all.iter().any(|(key, value)| if let Value::Text(key) = key { key == name && gives(value) } else { true }),
+                (None, _) => true,
+            };
+            if let Some(line) = line
+                && !call.arguments.iter().any(may_say)
+            {
+                self.add(Some(call.line), Some(name), Fate::Named, format!("{name}: the author gives none here, and {} has {line}: take that out", self.whence));
+            }
         }
     }
 

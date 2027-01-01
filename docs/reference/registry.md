@@ -107,14 +107,14 @@ compares what it says of this crate with the recipe:
 |---|---|
 | `const_eval = True` or `large = True` | refuses the recipe until it has the line for it: `const-eval = true` or `large = true` |
 | `deps` or `test_deps` on another crate that the recipe does not name | refuses the recipe until it has the crate as a can in `[dependencies]` or `[test-dependencies]`, or until `--leave-out` names the attribute, where the crate does not need it |
-| `crate_features`, `crate_edition` or `crate_env` | refuses the recipe until it has [the line for it](cli.md#how-a-crate-is-compiled) with the same value, or until `--leave-out` names the attribute. So a recipe for a new version whose author has changed the value is refused too |
+| `crate_features`, `crate_edition` or `crate_env` | refuses the recipe until it has [the line for it](cli.md#how-a-crate-is-compiled) with the same value, or until `--leave-out` names the attribute. So a recipe for a new version whose author has changed the value is refused too. The recipe is refused as well where it has such a line and the author's rule for the crate gives none, as when a new version has dropped it: take the line out. No edition and `"2024"` are the same |
 | `processor`, `debug_assertions = False`, `foreign_stack`, `stack_size` or `table_space`; `specs` or `proofs` in other folders; an attribute that rack does not know | refuses the recipe until `--leave-out` names it, since the crate may run or be proved otherwise without it |
 | `logic`, an axiom of a logic such as `Prim.Axiom.lem`, `unproved`, `unproved_tests`, `rust_deps` or `uses_core = False` | refuses the recipe: rack has no way to build such a crate |
 | `threads`, `proof_megabytes`; `proved = False`, `whole_program`, `fallback`, `profile`, `fuel`, `baseline`, `sliced`, `proves_on_build`, `needs_type_depth`; `size`, `timeout`, `args` and `flaky` of a test; `cc_deps` that name a library, where there is no build script; other crates of the same folder | goes on with a note |
 | [Rattle's own libraries](cli.md#rattles-libraries), such as `alloc`; `cc_deps = []`; the axioms of foreign code; `o3`; `visibility`, `tags` | says nothing: rack finds it out itself, or it changes nothing |
 
-One refusal (rule `recipe`) names all that is to be settled, each with its line and what to do; `details.attributes` has the names. To go without some of them,
-give their names, parted by commas, once you know that the can is right without them:
+One refusal (rule `recipe`) names all that is to be settled, each with its line and what to do; `details.attributes` has the names. To go on without settling some of them,
+give their names, parted by commas, once you know that the can is right as the recipe has it:
 
 ```sh
 rack can prepare --recipe ~/cans/recipes/snakebyte/1.0.0.toml --out ~/prepared --leave-out processor,stack_size

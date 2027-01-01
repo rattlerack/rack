@@ -185,9 +185,9 @@ fn what_the_author_says_beside_the_recipe_has_to_be_settled() {
         e.message,
         "the crate's author says in BUILD.bazel what the recipe does not take over, and each of these has to be settled first:\n  \
          BUILD.bazel:5: const_eval = True: the crate's constants need the code or the types of another crate: write `const-eval = true` in the recipe\n  \
-         BUILD.bazel:7: crate_features = [\"simd\"]: without it a .rs file is built without what stands under one: write `crate-features` with these in the recipe. If the can is right without it, leave it out by name: `--leave-out crate_features`"
+         BUILD.bazel:7: crate_features = [\"simd\"]: without it a .rs file is built without what stands under one: write `crate-features` with these in the recipe. If the can is right as the recipe has it, say so by name: `--leave-out crate_features`"
     );
-    assert_eq!(e.hinted(), Some("once you know that the can is right without them: `--leave-out processor,crate_features`"));
+    assert_eq!(e.hinted(), Some("once you know that the can is right as the recipe has it: `--leave-out processor,crate_features`"));
     assert!(ran.is_empty() && !out.exists(), "{ran:?}");
 
     let text = std::fs::read_to_string(&recipe).unwrap();
@@ -201,7 +201,7 @@ fn what_the_author_says_beside_the_recipe_has_to_be_settled() {
     let told: Vec<_> = made.not_taken.iter().map(|n| (n.name.as_deref().unwrap_or(""), n.line)).collect();
     assert_eq!(told, [("processor", Some(6)), ("crate_features", Some(7)), ("proved", Some(8))]);
     let said = f.said();
-    assert!(said.contains("BUILD.bazel:8: proved = False: rack proves the crate all the same") && said.contains("BUILD.bazel:6: processor = \"x86-64-v3\": it changes which code runs, and rack has no line for it. It is left out, as you say"), "{said}");
+    assert!(said.contains("BUILD.bazel:8: proved = False: rack proves the crate all the same") && said.contains("BUILD.bazel:6: processor = \"x86-64-v3\": it changes which code runs, and rack has no line for it. The can is as the recipe has it, as you say"), "{said}");
     // They are no licence files, which are all that the version's table names.
     let (_, table) = made.version.unwrap();
     assert!(!table.contains("processor") && !table.contains("left-out"), "{table}");
@@ -226,6 +226,13 @@ fn a_recipe_says_what_the_crate_is_compiled_with() {
     author("1.3");
     let e = with(&f, "", |e| can_prepare_by_recipe(e, &clone.join("lib"), &recipe, &[], &f.temp("later"))).0.unwrap_err();
     assert!(e.text("attributes") == Some("crate_env") && e.message.contains("crate_env = {\"VERSION\": \"1.3\"}"), "{e}");
+    // So it is once he says none of them any longer, and the recipe stands where the packager says that it is right.
+    says(&clone, "    const_eval = True,\n    deps = [\"@rattle//library/std\"],\n");
+    let prepare = |left_out: &[&str], out: &str| with(&f, "", |e| can_prepare_by_recipe(e, &clone.join("lib"), &recipe, &left_out.iter().map(|n| n.to_string()).collect::<Vec<_>>(), &f.temp(out))).0;
+    let e = prepare(&[], "dropped").unwrap_err();
+    assert!(e.text("rule") == Some("recipe") && e.text("attributes") == Some("crate_edition,crate_env,crate_features"), "{e}");
+    assert!(e.message.contains("crate_features: the author gives none here, and the recipe has `crate-features = [\"simd\"]`: take that out. If the can is right as the recipe has it, say so by name"), "{e}");
+    assert_eq!(prepare(&["crate_features", "crate_edition", "crate_env"], "kept").unwrap().not_taken.len(), 3);
 }
 
 // A build file is a stranger's, and in no can: whatever it is, it is only said that rack could not read it.

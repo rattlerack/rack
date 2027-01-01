@@ -35,7 +35,7 @@ pub(crate) fn check_named(found: &[NotTaken], names: &[String]) -> Result<()> {
 pub(crate) fn settle(progress: &Progress, found: Vec<NotTaken>, names: &[String]) -> Result<Vec<NotTaken>> {
     let tell = |found: &[NotTaken]| {
         for n in found.iter().take(MAX_LINES) {
-            let left = if n.fate == Fate::Named { ". It is left out, as you say" } else { "" };
+            let left = if n.fate == Fate::Named { ". The can is as the recipe has it, as you say" } else { "" };
             progress.note(format!("{}{left}", n.told()));
         }
     };
@@ -52,7 +52,7 @@ pub(crate) fn settle(progress: &Progress, found: Vec<NotTaken>, names: &[String]
         .stopping
         .iter()
         .map(|n| match (&n.name, n.fate) {
-            (Some(name), Fate::Named) => format!("{}. If the can is right without it, leave it out by name: `--leave-out {name}`", n.told()),
+            (Some(name), Fate::Named) => format!("{}. If the can is right as the recipe has it, say so by name: `--leave-out {name}`", n.told()),
             _ => n.told(),
         })
         .collect();
@@ -66,7 +66,7 @@ pub(crate) fn settle(progress: &Progress, found: Vec<NotTaken>, names: &[String]
     let mut all: Vec<&str> = names.iter().map(String::as_str).filter(|name| !why.unknown.iter().any(|u| u == name)).chain(can_go).collect();
     let mut met = std::collections::HashSet::new();
     all.retain(|name| met.insert(*name));
-    Err(e.hint(format!("once you know that the can is right without them: `--leave-out {}`", all.join(","))))
+    Err(e.hint(format!("once you know that the can is right as the recipe has it: `--leave-out {}`", all.join(","))))
 }
 
 /// What the build files that somebody edited by hand say of the members' crates, and rack's own do not.
