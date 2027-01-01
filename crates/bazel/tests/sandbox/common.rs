@@ -351,9 +351,16 @@ fn export_of_a_folder() -> Outcome {
     assert!(dir.path().join("failed/trees/kept/k").exists(), "the folder kept for a failure was not exported");
     assert!(!dir.path().join("failed/trees/t").exists(), "a failed command's folder was exported");
 
-    for (name, bad) in [("host", "ln -s /etc/passwd /scratch/t/x"), ("dangling", "ln -s /scratch/none /scratch/t/x"), ("loop", "ln -s /scratch/t /scratch/t/x")] {
+    // What is wrong is told by the entry's name and, of a link, by where it leads. A Mac's sandbox does not let a file of the host's be looked up.
+    let host = if cfg!(target_os = "macos") { "trees/t/x, a link to /etc/passwd, cannot be resolved: Operation not permitted" } else { "trees/t/x resolves to /etc/passwd, outside /scratch" };
+    let none = format!("trees/t/x, a link to {}/scratch/none, cannot be resolved: No such file or directory", s.root());
+    for (name, bad, why) in [
+        ("host", "ln -s /etc/passwd /scratch/t/x", host),
+        ("dangling", "ln -s /scratch/none /scratch/t/x", &none),
+        ("loop", "ln -s /scratch/t /scratch/t/x", "trees/t holds more than 16384 files"),
+    ] {
         let (res, _, stderr) = run(&s, spec(format!("{make} && {bad}"), name));
-        assert!(res.exit_code == 125 && stderr.contains("cannot export"), "{name}: exit {}, {stderr}", res.exit_code);
+        assert!(res.exit_code == 125 && stderr.contains(&format!("cannot export: {why}")), "{name}: exit {}, {stderr}", res.exit_code);
         assert!(!dir.path().join(name).exists(), "{name}: something was exported");
     }
     Ok(())

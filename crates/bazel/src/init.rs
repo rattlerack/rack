@@ -352,7 +352,7 @@ fn write_exports<W: Write>(at: &Inside, tw: &mut tar::Builder<W>, results: &[Str
     if let Some(g) = gather {
         match fs::canonicalize(at.scratch(&g.under)) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            under => gather_folders(at, tw, &under?, "", g, &mut count)?,
+            under => gather_folders(at, tw, &under.map_err(of_entry(&g.under, &at.scratch(&g.under), "resolved"))?, "", g, &mut count)?,
         }
     }
     Ok(())
@@ -398,13 +398,27 @@ fn folder_sizes(under: &Path) -> io::Result<BTreeMap<String, u64>> {
     Ok(sizes)
 }
 
+/// An error of the system at an entry of the export, with the entry's name, what was being done and, of a link, where it
+/// leads, which is what its author has to change.
+fn of_entry(name: &str, path: &Path, done: &str) -> impl FnOnce(io::Error) -> io::Error {
+    move |e| {
+        let link = fs::read_link(path).map(|to| format!(", a link to {},", to.display())).unwrap_or_default();
+        io::Error::new(e.kind(), format!("{name}{link} cannot be {done}: {e}"))
+    }
+}
+
+/// The entries of the folder `dir`, which the export calls `name`, a `/` at its end or not.
+fn entries(dir: &Path, name: &str) -> io::Result<Vec<fs::DirEntry>> {
+    fs::read_dir(dir).and_then(Iterator::collect).map_err(of_entry(name.trim_end_matches('/'), dir, "read"))
+}
+
 /// Exports each folder below `dir`, at `rel` in it, whose path ends with one of the suffixes.
 fn gather_folders<W: Write>(at: &Inside, tw: &mut tar::Builder<W>, dir: &Path, rel: &str, g: &Gather, count: &mut usize) -> io::Result<()> {
-    let mut entries: Vec<_> = fs::read_dir(dir)?.collect::<io::Result<_>>()?;
+    let mut entries = entries(dir, &format!("{GATHERED}/{rel}"))?;
     entries.sort_by_key(|e| e.file_name());
     for e in entries {
         // Of the entry itself: a link to a folder is none.
-        if !e.file_type()?.is_dir() {
+        if !e.file_type().map_err(of_entry(&Path::new(GATHERED).join(rel).join(e.file_name()).to_string_lossy(), &e.path(), "read"))?.is_dir() {
             continue;
         }
         let name = e.file_name().into_string().map_err(|n| io::Error::other(format!("{} is not a name rack exports", n.to_string_lossy())))?;
@@ -420,20 +434,21 @@ fn gather_folders<W: Write>(at: &Inside, tw: &mut tar::Builder<W>, dir: &Path, r
 
 /// Exports all that a gathered folder holds, `dir` at `rel`.
 fn gather_files<W: Write>(at: &Inside, tw: &mut tar::Builder<W>, dir: &Path, rel: &str, most: usize, count: &mut usize) -> io::Result<()> {
-    for file in fs::read_dir(dir)? {
-        let file = file?;
+    for file in entries(dir, &format!("{GATHERED}/{rel}"))? {
         *count += 1;
         if *count > most {
             return Err(io::Error::other(format!("there are more than {most} files to gather")));
         }
         let name = file.file_name().into_string().map_err(|n| io::Error::other(format!("{} is not a name rack exports", n.to_string_lossy())))?;
-        let (rel, kind) = (format!("{rel}/{name}"), file.file_type()?);
+        let rel = format!("{rel}/{name}");
+        let (path, to) = (file.path(), format!("{GATHERED}/{rel}"));
+        let kind = file.file_type().map_err(of_entry(&to, &path, "read"))?;
         if kind.is_dir() {
-            gather_files(at, tw, &file.path(), &rel, most, count)?;
+            gather_files(at, tw, &path, &rel, most, count)?;
         } else if kind.is_file() {
-            append_file(at, tw, &format!("{GATHERED}/{rel}"), &file.path())?;
+            append_file(at, tw, &to, &path, &path)?;
         } else {
-            return Err(io::Error::other(format!("{rel} is not a regular file")));
+            return Err(io::Error::other(format!("{to} is not a regular file")));
         }
     }
     Ok(())
@@ -444,7 +459,7 @@ fn gather_files<W: Write>(at: &Inside, tw: &mut tar::Builder<W>, dir: &Path, rel
 /// loop of links ends at the bound on the export's entries.
 #[allow(clippy::too_many_arguments)]
 fn export_folder<W: Write>(at: &Inside, tw: &mut tar::Builder<W>, to: &str, dir: &Path, rel: &str, links: &mut BTreeMap<String, String>, count: &mut usize) -> io::Result<()> {
-    let mut entries: Vec<_> = fs::read_dir(dir)?.collect::<io::Result<_>>()?;
+    let mut entries = entries(dir, &format!("{to}/{rel}"))?;
     entries.sort_by_key(|e| e.file_name());
     for e in entries {
         *count += 1;
@@ -453,44 +468,46 @@ fn export_folder<W: Write>(at: &Inside, tw: &mut tar::Builder<W>, to: &str, dir:
         }
         let name = e.file_name().into_string().map_err(|n| io::Error::other(format!("{} is not a name rack exports", n.to_string_lossy())))?;
         let rel = if rel.is_empty() { name } else { format!("{rel}/{name}") };
-        let resolved = fs::canonicalize(e.path())?;
+        let (path, name) = (e.path(), format!("{to}/{rel}"));
+        let resolved = fs::canonicalize(&path).map_err(of_entry(&name, &path, "resolved"))?;
         if let Some(known) = at.known(&resolved) {
             links.insert(rel, known.to_string_lossy().into_owned());
             continue;
         }
         if resolved.is_dir() {
             if !at.in_scratch(&resolved) {
-                return Err(io::Error::other(format!("{rel} leads to {}, outside {SCRATCH_PATH}", resolved.display())));
+                return Err(io::Error::other(format!("{name} leads to {}, outside {SCRATCH_PATH}", resolved.display())));
             }
             export_folder(at, tw, to, &resolved, &rel, links, count)?;
         } else {
-            append_file(at, tw, &format!("{to}/{rel}"), &resolved)?;
+            append_file(at, tw, &name, &path, &resolved)?;
         }
     }
     Ok(())
 }
 
 fn export_file<W: Write>(at: &Inside, tw: &mut tar::Builder<W>, prefix: &str, p: &str) -> io::Result<()> {
-    append_file(at, tw, &format!("{prefix}/{p}"), &fs::canonicalize(at.scratch(p))?)
+    let (path, name) = (at.scratch(p), format!("{prefix}/{p}"));
+    let resolved = fs::canonicalize(&path).map_err(of_entry(&name, &path, "resolved"))?;
+    append_file(at, tw, &name, &path, &resolved)
 }
 
-/// Appends the regular file `resolved`, a path with no link in it, which must lie in the scratch.
-fn append_file<W: Write>(at: &Inside, tw: &mut tar::Builder<W>, p: &str, resolved: &Path) -> io::Result<()> {
+/// Appends the regular file that the entry at `path` is or leads to: `resolved`, a path with no link in it, which must lie in the scratch.
+fn append_file<W: Write>(at: &Inside, tw: &mut tar::Builder<W>, p: &str, path: &Path, resolved: &Path) -> io::Result<()> {
     if !at.in_scratch(resolved) {
         return Err(io::Error::other(format!("{p} resolves to {}, outside {SCRATCH_PATH}", resolved.display())));
     }
     // Looked at before it is opened: to open a pipe waits for whoever writes to it.
-    if !fs::metadata(resolved)?.is_file() {
+    if !fs::metadata(resolved).map_err(of_entry(p, path, "read"))?.is_file() {
         return Err(io::Error::other(format!("{p} is not a regular file")));
     }
-    let f = File::open(resolved)?;
-    let info = f.metadata()?;
+    let (f, info) = File::open(resolved).and_then(|f| f.metadata().map(|info| (f, info))).map_err(of_entry(p, path, "read"))?;
     let mut h = tar::Header::new_gnu();
     h.set_entry_type(tar::EntryType::Regular);
     h.set_size(info.len());
     h.set_mode(if info.permissions().mode() & 0o111 != 0 { 0o755 } else { 0o644 });
     h.set_mtime(0);
-    tw.append_data(&mut h, p, io::Read::take(f, info.len()))
+    tw.append_data(&mut h, p, io::Read::take(f, info.len())).map_err(of_entry(p, path, "copied"))
 }
 
 /// Makes a link in the workspace, at a clean relative path, to an absolute path inside the

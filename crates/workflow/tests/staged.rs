@@ -1536,8 +1536,11 @@ fn a_build_script_leaves_plain_files_and_no_more_than_so_many() -> Outcome {
         assert_eq!(left.keys().map(String::as_str).collect::<Vec<_>>(), ["out/deep/made.rt", "out/libone.a", "out/link.rt", "out/one.o", "said"]);
         assert_eq!((&left["out/link.rt"][..], &left["said"][..]), (&b"made\n"[..], &b"cargo::rustc-env=BY=@OUT_DIR@\n"[..]));
     }
+    // A Mac's sandbox does not let the file be looked up that the link leads to.
+    let outside = if cfg!(target_os = "macos") { ", a link to /etc/passwd, cannot be resolved: Operation not permitted" } else { " resolves to /etc/passwd, outside /scratch" };
+    let outside = format!("left files that rack does not take: trees/script-out/x{outside}");
     for (what, script, why) in [
-        ("a link to the system's", "ln -s /etc/passwd \"$OUT_DIR/x\"", "left files that rack does not take: trees/script-out/x resolves to "),
+        ("a link to the system's", "ln -s /etc/passwd \"$OUT_DIR/x\"", outside.as_str()),
         ("a link to its crate's files", "ln -s \"$PWD/src\" \"$OUT_DIR/x\"", "left a link in OUT_DIR that leads out of it: x"),
         ("a pipe", "mkfifo \"$OUT_DIR/x\"", "left files that rack does not take: trees/script-out/x is not a regular file"),
         ("two names that a Mac takes for one", "echo > \"$OUT_DIR/x\"; echo > \"$OUT_DIR/X\"", "left files that rack does not take"),
