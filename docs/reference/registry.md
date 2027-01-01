@@ -107,7 +107,8 @@ compares what it says of this crate with the recipe:
 |---|---|
 | `const_eval = True` or `large = True` | refuses the recipe until it has the line for it: `const-eval = true` or `large = true` |
 | `deps` or `test_deps` on another crate that the recipe does not name | refuses the recipe until it has the crate as a can in `[dependencies]` or `[test-dependencies]`, or until `--leave-out` names the attribute, where the crate does not need it |
-| `processor`, `crate_features`, `crate_edition`, `crate_env`, `debug_assertions = False`, `foreign_stack`, `stack_size` or `table_space`; `specs` or `proofs` in other folders; an attribute that rack does not know | refuses the recipe until `--leave-out` names it, since the crate may run or be proved otherwise without it |
+| `crate_features`, `crate_edition` or `crate_env` | refuses the recipe until it has [the line for it](cli.md#how-a-crate-is-compiled) with the same value, or until `--leave-out` names the attribute. So a recipe for a new version whose author has changed the value is refused too |
+| `processor`, `debug_assertions = False`, `foreign_stack`, `stack_size` or `table_space`; `specs` or `proofs` in other folders; an attribute that rack does not know | refuses the recipe until `--leave-out` names it, since the crate may run or be proved otherwise without it |
 | `logic`, an axiom of a logic such as `Prim.Axiom.lem`, `unproved`, `unproved_tests`, `rust_deps` or `uses_core = False` | refuses the recipe: rack has no way to build such a crate |
 | `threads`, `proof_megabytes`; `proved = False`, `whole_program`, `fallback`, `profile`, `fuel`, `baseline`, `sliced`, `proves_on_build`, `needs_type_depth`; `size`, `timeout`, `args` and `flaky` of a test; `cc_deps` that name a library, where there is no build script; other crates of the same folder | goes on with a note |
 | [Rattle's own libraries](cli.md#rattles-libraries), such as `alloc`; `cc_deps = []`; the axioms of foreign code; `o3`; `visibility`, `tags` | says nothing: rack finds it out itself, or it changes nothing |
@@ -116,7 +117,7 @@ One refusal (rule `recipe`) names all that is to be settled, each with its line 
 give their names, parted by commas, once you know that the can is right without them:
 
 ```sh
-rack can prepare --recipe ~/cans/recipes/snakebyte/1.0.0.toml --out ~/prepared --leave-out processor,crate_features
+rack can prepare --recipe ~/cans/recipes/snakebyte/1.0.0.toml --out ~/prepared --leave-out processor,stack_size
 ```
 
 A name that the file does not say is refused. `version.toml` does not have the attributes, so say in the pull request which you
@@ -365,7 +366,8 @@ Some cans are of a kind that a rack from before it does not know. They stand in 
 - a can that is given one of [Rattle's libraries](cli.md#rattles-libraries) beside `std`, for itself, its tests or its build script. It needs rack 0.439 or newer;
 - a can without a build script that has [licences or notices](#licence-files) by names that an older rack does not take, such as `THIRD_PARTY.md` or a folder `licenses`. It needs rack 0.492 or newer.
   Every rack takes `LICENSE` and `NOTICE`. Under any other licence than those six alone, a file beside them whose name begins with `LICENSE`, `LICENCE`, `COPYING` or `UNLICENSE`, such as
-  `LICENSE-MIT`, does not need that rack either.
+  `LICENSE-MIT`, does not need that rack either;
+- a can whose `rack.toml` says [how it is compiled](cli.md#how-a-crate-is-compiled), by `crate-features`, `crate-edition` or `crate-env`. It needs rack 0.500 or newer.
 
 rack 0.409 and older never read that list. They use every other can as before, and of a can whose newest version they cannot use they take the newest that they can. Of the others they say:
 

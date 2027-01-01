@@ -185,7 +185,7 @@ fn what_the_author_says_beside_the_recipe_has_to_be_settled() {
         e.message,
         "the crate's author says in BUILD.bazel what the recipe does not take over, and each of these has to be settled first:\n  \
          BUILD.bazel:5: const_eval = True: the crate's constants need the code or the types of another crate: write `const-eval = true` in the recipe\n  \
-         BUILD.bazel:7: crate_features = [\"simd\"]: rack has no features yet, so a .rs file is built without what stands under one. If the can is right without it, leave it out by name: `--leave-out crate_features`"
+         BUILD.bazel:7: crate_features = [\"simd\"]: without it a .rs file is built without what stands under one: write `crate-features` with these in the recipe. If the can is right without it, leave it out by name: `--leave-out crate_features`"
     );
     assert_eq!(e.hinted(), Some("once you know that the can is right without them: `--leave-out processor,crate_features`"));
     assert!(ran.is_empty() && !out.exists(), "{ran:?}");
@@ -206,6 +206,26 @@ fn what_the_author_says_beside_the_recipe_has_to_be_settled() {
     let (_, table) = made.version.unwrap();
     assert!(!table.contains("processor") && !table.contains("left-out"), "{table}");
     assert_eq!(can_list_by_recipe(&dir, &recipe, &names(&["processor"])).unwrap().name, "wire");
+}
+
+// A recipe says with which features, edition and variables the crate is compiled, as its author does: then nothing is left to settle, and the can has both
+// files. Once the author says another value, the recipe is out of date, and is told so.
+#[test]
+fn a_recipe_says_what_the_crate_is_compiled_with() {
+    let f = Fixture::new();
+    let (clone, recipe) = authors(&f);
+    let text = std::fs::read_to_string(&recipe).unwrap();
+    std::fs::write(&recipe, text.replacen("\n\n[dependencies]", "\nconst-eval = true\ncrate-features = [\"simd\"]\ncrate-edition = \"2021\"\n\n[crate-env]\nVERSION = \"1.2\"\n\n[dependencies]", 1)).unwrap();
+    let author = |version: &str| says(&clone, &format!("    const_eval = True,\n    crate_features = [\"simd\"],\n    crate_edition = \"2021\",\n    crate_env = {{\"VERSION\": \"{version}\"}},\n    deps = [\"@rattle//library/std\"],\n"));
+    author("1.2");
+    let made = with(&f, "", |e| can_prepare_by_recipe(e, &clone.join("lib"), &recipe, &[], &f.temp("prepared"))).0.unwrap();
+    assert!(made.not_taken.is_empty(), "{:?}", made.not_taken);
+    let build = rack_transport::read_member(std::fs::File::open(&made.archive_path).unwrap(), "wire-0.1.0/BUILD.bazel", 1 << 20).unwrap().unwrap();
+    let build = String::from_utf8(build).unwrap();
+    assert!(build.contains("    crate_edition = \"2021\",\n    crate_env = {\n        \"VERSION\": \"1.2\",\n    },\n    crate_features = [\"simd\"],\n"), "{build}");
+    author("1.3");
+    let e = with(&f, "", |e| can_prepare_by_recipe(e, &clone.join("lib"), &recipe, &[], &f.temp("later"))).0.unwrap_err();
+    assert!(e.text("attributes") == Some("crate_env") && e.message.contains("crate_env = {\"VERSION\": \"1.3\"}"), "{e}");
 }
 
 // A build file is a stranger's, and in no can: whatever it is, it is only said that rack could not read it.

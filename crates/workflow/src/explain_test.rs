@@ -85,8 +85,8 @@ fn each_cause_in_a_projects_own_crate_has_its_sentence() {
         ("", &[], error(&format!("module `Rattle.process.specs`: not found: `Rattle` {NOT_FOUND}"), "src/lib.rt:1:8"), "`process` is a library of the toolchain that BUILD.bazel does not give this crate yet: run `rack lock`"),
         ("use heap::S;", &["heap"], error("`heap` could mean more than one thing", at), "`heap` is a library of the toolchain that this crate is given, and the name of something else in it: write `self::heap` or `crate::heap` for a module of your own, or run `rack lock` if you no longer use the library"),
         ("static N: AtomicUsize = AtomicUsize::new(0);", &[], error(NO_CODE, "src/lib.rt:1:1"), "a constant of this crate needs another crate's code or layout: write `const-eval = true` in rack.toml, above [dependencies], then run `rack lock`"),
-        ("use env!(\"KEY\");", &[], error(NO_VARIABLE, at), "rack gives a crate no variables but those of its build script, and `KEY` is none of them: have build.rt print `cargo::rustc-env=KEY=VALUE`"),
-        ("use m!(\"KEY\");", &[], error(NO_VARIABLE, at), "rack gives a crate no variables but those of its build script, and this is none of them: have build.rt print `cargo::rustc-env=NAME=VALUE`"),
+        ("use env!(\"KEY\");", &[], error(NO_VARIABLE, at), "rack gives a crate no variables but those of its `[crate-env]` and its build script, and `KEY` is none of them: write `KEY = \"VALUE\"` in [crate-env] of rack.toml, or have build.rt print `cargo::rustc-env=KEY=VALUE`"),
+        ("use m!(\"KEY\");", &[], error(NO_VARIABLE, at), "rack gives a crate no variables but those of its `[crate-env]` and its build script, and this is none of them: write `NAME = \"VALUE\"` in [crate-env] of rack.toml, or have build.rt print `cargo::rustc-env=NAME=VALUE`"),
         ("", &[], error(&format!("module `mathlib`: not found: `mathlib` {NOT_FOUND}"), "proofs/Lib.antt:2:5"), "rack gives no AnTT library beside Rattle's, and this crate has no module `mathlib`: copy the files of it that you need into proofs/"),
         ("", &[], error("this rests on the axiom `Prim.Axiom.lem`", "proofs/Lib.antt:1:1"), "the proofs of this crate rest on the axiom `Prim.Axiom.lem`, and rack accepts none: prove it without that"),
         ("use alloc::string::String;", &["alloc"], nothing_named("string", "src/lib.rt:1:12"), "Rattle's `alloc` has no `string`, unlike Rust's, and its `std` has: write `std::string`"),
@@ -130,7 +130,7 @@ fn all_the_libraries_that_a_crate_lacks_are_told_at_once_and_other_causes_after_
     let said = [nothing_named("heap", "src/lib.rt:1:5"), nothing_named("alloc", "src/lib.rt:2:5"), nothing_named("serde", "src/lib.rt:3:5"), error(NO_VARIABLE, "src/lib.rt:4:5")].concat();
     let (message, hint, notes) = told(&st, &said);
     assert_eq!(message, "`alloc` and `heap` are libraries of the toolchain that BUILD.bazel does not give this crate yet: run `rack lock`");
-    let variable = "rack gives a crate no variables but those of its build script, and `KEY` is none of them: have build.rt print `cargo::rustc-env=KEY=VALUE`";
+    let variable = "rack gives a crate no variables but those of its `[crate-env]` and its build script, and `KEY` is none of them: write `KEY = \"VALUE\"` in [crate-env] of rack.toml, or have build.rt print `cargo::rustc-env=KEY=VALUE`";
     assert_eq!(hint.as_deref(), Some(variable));
     let one = |name: &str| format!("`{name}` is a library of the toolchain that BUILD.bazel does not give this crate yet: run `rack lock`");
     assert_eq!(notes, [one("heap"), one("alloc"), String::new(), variable.into()]);
@@ -310,7 +310,7 @@ fn a_preparation_says_what_the_crate_lacks() {
     write(&dir, &rack_project::read_manifest(&dir).unwrap());
     lock_by_hand(&f, &dir);
     let e = refused(&f, ("//:wire", "RattleBodies"), &error(NO_VARIABLE, "src/lib.rt:2:22"), |e| can_prepare(e, &dir, &f.temp("prepared")));
-    assert_eq!(e.message, "rack gives a crate no variables but those of its build script, and `KEY` is none of them: have build.rt print `cargo::rustc-env=KEY=VALUE`");
+    assert_eq!(e.message, "rack gives a crate no variables but those of its `[crate-env]` and its build script, and `KEY` is none of them: write `KEY = \"VALUE\"` in [crate-env] of rack.toml, or have build.rt print `cargo::rustc-env=KEY=VALUE`");
 }
 
 #[test]
@@ -330,8 +330,12 @@ fn a_lock_warns_once_of_a_crate_that_asks_for_a_feature() {
         lock(&Env { sandbox: &sandbox, ..f.env() }, &top, &LockOptions::default()).unwrap();
         f.said().lines().filter(|l| l.contains("feature")).map(String::from).collect::<Vec<_>>()
     };
-    assert_eq!(locked(), ["warning: crates/a/src/lib.rs:1: rack has no features yet, so `feature = \"std\"` is false here, as any other is, and the code that needs it is left out"]);
-    // Its build script gives it one.
+    assert_eq!(locked(), ["warning: crates/a/src/lib.rs:1: `feature = \"std\"` is false here, and the code that needs it is left out, since crates/a/rack.toml names no features: `crate-features = [\"std\"]` there sets this one"]);
+    // Its rack.toml names it, and then its build script does instead.
+    let (at, plain) = (top.join("crates/a"), rack_project::read_manifest(&top.join("crates/a")).unwrap());
+    write(&at, &rack_schema::Manifest { crate_features: ["std".to_string()].into(), ..plain.clone() });
+    assert_eq!(locked(), [""; 0]);
+    write(&at, &plain);
     fs::write(top.join("crates/a/build.rt"), "fn main() { println!(\"cargo::rustc-cfg=feature=\\\"std\\\"\"); }\n").unwrap();
     write(&top.join("crates/a"), &rack_project::read_manifest(&top.join("crates/a")).unwrap());
     assert_eq!(locked(), [""; 0]);

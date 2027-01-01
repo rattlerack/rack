@@ -219,6 +219,12 @@ fn test_check_can_refuses() {
         ("BUILD with an unproved module", good.set(rack_project::BUILD_FILE, &edited("    ],\n)", "    ],\n    unproved = [\"lib\"],\n)")), RULE_GENERATED),
         ("BUILD that skips proofs", good.set(rack_project::BUILD_FILE, &edited("    ],\n)", "    ],\n    proved = False,\n)")), RULE_GENERATED),
         ("BUILD with a foreign dependency", good.set(rack_project::BUILD_FILE, &edited("    ],\n)", "    ],\n    cc_deps = [],\n)")), RULE_GENERATED),
+        // What changes the code that is built, and with it what is proved of it, is never there without rack.toml saying so, nor otherwise than it says.
+        ("BUILD with an edition that rack.toml does not say", good.set(rack_project::BUILD_FILE, &edited("    ],\n)", "    ],\n    crate_edition = \"2021\",\n)")), RULE_GENERATED),
+        ("BUILD with a feature that rack.toml does not say", good.set(rack_project::BUILD_FILE, &edited("    ],\n)", "    ],\n    crate_features = [\"fast\"],\n)")), RULE_GENERATED),
+        ("an edition that BUILD does not say", manifest(&|m| m.crate_edition = Some("2021".into())), RULE_GENERATED),
+        ("a feature that BUILD does not say", manifest(&|m| m.crate_features = ["fast".to_string()].into()), RULE_GENERATED),
+        ("a variable that BUILD does not say", manifest(&|m| m.crate_env = [("A".to_string(), "1".to_string())].into()), RULE_GENERATED),
         ("BUILD with axioms", good.set(rack_project::BUILD_FILE, &edited("    ],\n)", "    ],\n    axioms = [\"Prim.Axiom.lem\"],\n)")), RULE_GENERATED),
         (
             "MODULE with an extra module",

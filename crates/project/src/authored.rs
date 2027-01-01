@@ -345,7 +345,13 @@ impl Comparison<'_> {
             // Rattle's own, which are what it has where none is given.
             "logic" => matches!(value, Value::Text(text) if matches!(label(text), Label { repository: Some("rattle"), package: Some("bazel"), target: "checked_logic" | "checked_linux_logic" })),
             // The rules of today are those of 2024.
-            "crate_edition" => *value == Value::Text("2024".into()),
+            "crate_edition" => *value == Value::Text(self.manifest.crate_edition.clone().unwrap_or("2024".into())),
+            "crate_features" => {
+                let (features, rest) = texts(value);
+                rest.is_empty() && matches!(value, Value::List(_)) && features.into_iter().collect::<BTreeSet<_>>() == self.manifest.crate_features.iter().map(String::as_str).collect()
+            }
+            "crate_env" => matches!(value, Value::Dict(all) if all.len() == self.manifest.crate_env.len()
+                && all.iter().all(|(name, value)| matches!((name, value), (Value::Text(name), Value::Text(value)) if self.manifest.crate_env.get(name) == Some(value)))),
             _ => false,
         }
     }

@@ -218,7 +218,7 @@ pub fn generate_root_module(w: &crate::Workspace, toolchain: &ToolchainManifest,
 /// The project's BUILD.bazel (section 8.3): the crate, named after the project, depending on
 /// the standard library, on each other library that the compiler asked for, and on each direct dependency's crate, sorted, its constants computed with
 /// those crates' code and layouts when rack.toml says const-eval, proved with few threads and the
-/// memory of a large crate reserved when it says large, a program built with every pass
+/// memory of a large crate reserved when it says large, compiled with the features, the edition and the variables that it names, a program built with every pass
 /// (o3); when the crate has tests, those, NAME_test, run by upstream's harness, which
 /// refuses a crate without one; and when it has a build.rt, that, with the cans that it uses, as a step that Bazel runs before the
 /// crate where nobody else does. [`crate::project_shows`] says what a project has.
@@ -388,9 +388,23 @@ fn script_rule(m: &Manifest, given: Given, ran: bool) -> String {
             b.push_str(&format!("        {},\n", starlark(&can_label(name))));
         }
         b.push_str("    ],\n");
+        b.push_str(&features(m));
     }
     b.push_str(")\n");
     b
+}
+
+/// The attribute with the features of a crate, which its build script has too, where it has any.
+fn features(m: &Manifest) -> String {
+    if m.crate_features.is_empty() { String::new() } else { format!("    crate_features = [{}],\n", m.crate_features.iter().map(|f| starlark(f)).collect::<Vec<_>>().join(", ")) }
+}
+
+/// What a crate's rack.toml says of how it is compiled, as attributes of its rule: nothing where it says nothing.
+fn settings(m: &Manifest) -> String {
+    let edition = m.crate_edition.as_ref().map(|e| format!("    crate_edition = {},\n", starlark(e))).unwrap_or_default();
+    let env: String = m.crate_env.iter().map(|(name, value)| format!("        {}: {},\n", starlark(name), starlark(value))).collect();
+    let env = if env.is_empty() { env } else { format!("    crate_env = {{\n{env}    }},\n") };
+    format!("{edition}{env}{}", features(m))
 }
 
 /// The BUILD.bazel of a package whose programs are all in `src/bin`: it has the build script that they share, unless rack `ran` that, and no crate. A
@@ -458,6 +472,7 @@ fn build_file(m: &Manifest, staging: &Staging) -> Result<Vec<u8>> {
         if m.const_eval {
             b.push_str("    const_eval = True,\n");
         }
+        b.push_str(&settings(m));
         if m.large {
             b.push_str("    large = True,\n");
         }

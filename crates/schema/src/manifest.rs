@@ -2,7 +2,7 @@
 //! each field, written anew, and edited in place, so that an edit leaves the author's own layout
 //! and comments as they were.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 use toml_edit::{Document, Item, Key, TableLike, Value as Toml};
@@ -22,12 +22,31 @@ const TEST_DEPENDENCIES: &str = "test-dependencies";
 const CONST_EVAL: &str = "const-eval";
 const LARGE: &str = "large";
 pub const LINKS: &str = "links";
+pub const CRATE_FEATURES: &str = "crate-features";
+pub const CRATE_EDITION: &str = "crate-edition";
+pub const CRATE_ENV: &str = "crate-env";
 
 /// The longest name of a library.
 const MAX_LINKS: usize = 64;
 
+/// The editions whose rules the compiler has for `.rs` files.
+const EDITIONS: [&str; 4] = ["2015", "2018", "2021", "2024"];
+
+/// The most features that a crate may have, and variables, and the longest name of either.
+const MAX_SETTINGS: usize = 64;
+const MAX_SETTING_NAME: usize = 64;
+/// The longest value of a variable, in bytes.
+const MAX_SETTING_VALUE: usize = 1024;
+
+/// The variables that the compiler, rack or Bazel gives a value itself, for a crate, its build script or the programs of a build, by their names and by
+/// how their names begin. No rack.toml has a value for one.
+const GIVEN_VARIABLES: [&str; 17] = [
+    "CARGO_MANIFEST_DIR", "CARGO_MANIFEST_LINKS", "CARGO_MANIFEST_PATH", "CC", "DEBUG", "HOME", "HOST", "NUM_JOBS", "OPT_LEVEL", "OUT_DIR", "PATH", "PROFILE", "RUSTC", "RUSTFLAGS", "TARGET", "TEST_TMPDIR", "TMPDIR",
+];
+const GIVEN_PREFIXES: [&str; 8] = ["BAZEL_", "CARGO_CFG_", "CARGO_FEATURE_", "DEP_", "DYLD_", "LD_", "RACK_", "RATTLE_"];
+
 /// Every field a manifest may have.
-const FIELDS: [&str; 14] = ["schema", "name", "kind", "version", "toolchain", "description", "homepage", "license", CONST_EVAL, LARGE, LINKS, DEPENDENCIES, BUILD_DEPENDENCIES, TEST_DEPENDENCIES];
+const FIELDS: [&str; 17] = ["schema", "name", "kind", "version", "toolchain", "description", "homepage", "license", CONST_EVAL, LARGE, LINKS, CRATE_FEATURES, CRATE_EDITION, CRATE_ENV, DEPENDENCIES, BUILD_DEPENDENCIES, TEST_DEPENDENCIES];
 
 /// Where a build reads a crate from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +85,12 @@ pub struct Manifest {
     /// The C library that the crate alone brings, as Cargo's `links`: no other crate of a graph says the same, and what its build script says of
     /// the library reaches the scripts of the crates that use this one. A crate without a build script has none.
     pub links: Option<String>,
+    /// The features for `cfg` in the crate's `.rs` files, which its build script finds too.
+    pub crate_features: BTreeSet<String>,
+    /// The edition that its `.rs` files were written for. Without one they have the rules of 2024.
+    pub crate_edition: Option<String>,
+    /// What `env!` and `option_env!` find in it.
+    pub crate_env: BTreeMap<String, String>,
     /// The cans that the crate itself uses, each with its minimum version.
     pub dependencies: BTreeMap<String, String>,
     /// Those that its build script uses. The crate itself has none of them unless its own table names it too.
@@ -88,6 +113,9 @@ impl Manifest {
             const_eval: false,
             large: false,
             links: None,
+            crate_features: BTreeSet::new(),
+            crate_edition: None,
+            crate_env: BTreeMap::new(),
             dependencies: BTreeMap::new(),
             build_dependencies: BTreeMap::new(),
             test_dependencies: BTreeMap::new(),
@@ -113,6 +141,11 @@ impl Manifest {
     /// its build script uses is no part of either.
     pub fn is_made_of(&self, place: ReadFrom) -> impl Iterator<Item = &String> {
         self.dependencies.keys().chain(self.test_dependencies.keys().filter(move |_| with_tests(place)))
+    }
+
+    /// Whether it has a line of how the crate is compiled that a rack from before [`crate::SETTINGS_RACK`] does not know.
+    pub fn has_settings(&self) -> bool {
+        !self.crate_features.is_empty() || self.crate_edition.is_some() || !self.crate_env.is_empty()
     }
 
     /// The tables of cans, in the order in which rack writes them.
@@ -154,6 +187,7 @@ impl Manifest {
                 return Err(field_error(LINKS, format!("must be the name of a library as the linker knows it, 1 to {MAX_LINKS} of a-z, A-Z, 0-9, _ and -, such as \"z\" for libz, not {links:?}")));
             }
         }
+        self.check_settings()?;
         for (table, cans) in self.tables() {
             for (name, version) in cans {
                 let path = join(table, name);
@@ -170,9 +204,38 @@ impl Manifest {
         Ok(())
     }
 
+    fn check_settings(&self) -> Result<(), Error> {
+        for (field, n) in [(CRATE_FEATURES, self.crate_features.len()), (CRATE_ENV, self.crate_env.len())] {
+            if n > MAX_SETTINGS {
+                return Err(field_error(field, format!("has {n} entries, more than {MAX_SETTINGS}")));
+            }
+        }
+        let is_feature = |f: &str| (1..=MAX_SETTING_NAME).contains(&f.len()) && f.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_') && f.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-+.".contains(&b));
+        if let Some(feature) = self.crate_features.iter().find(|f| !is_feature(f)) {
+            return Err(field_error(CRATE_FEATURES, format!("{feature:?} is not a feature's name: 1 to {MAX_SETTING_NAME} of a-z, A-Z, 0-9, _, -, + and ., the first a letter, a digit or _")));
+        }
+        if let Some(edition) = &self.crate_edition {
+            one_of(&EDITIONS)(edition, CRATE_EDITION)?;
+        }
+        for (name, value) in &self.crate_env {
+            let path = join(CRATE_ENV, name);
+            let is_name = (1..=MAX_SETTING_NAME).contains(&name.len()) && !name.starts_with(|c: char| c.is_ascii_digit()) && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+            if !is_name {
+                return Err(field_error(&path, format!("{name:?} is not a variable's name: 1 to {MAX_SETTING_NAME} of a-z, A-Z, 0-9 and _, the first no digit")));
+            }
+            if GIVEN_VARIABLES.contains(&name.as_str()) || GIVEN_PREFIXES.iter().any(|p| name.starts_with(p)) {
+                return Err(field_error(&path, "is a variable that the compiler, rack or Bazel sets itself, and rack.toml has no value for it"));
+            }
+            if value.len() > MAX_SETTING_VALUE || value.contains(|c: char| c.is_control() || matches!(c, '"' | '\\')) {
+                return Err(field_error(&path, format!("must be at most {MAX_SETTING_VALUE} bytes on one line, without \" and \\")));
+            }
+        }
+        Ok(())
+    }
+
     /// What a lock rests on of the manifest, as a JSON value, whose RFC 8785 canonical form is what
     /// manifestSha256 hashes: every field the manifest has but its version, const-eval and large only when
-    /// they are on, links only when it has one, its build-dependencies and test-dependencies each only when it names one, and always its dependencies, which are an empty object when it names none. Nothing a
+    /// they are on, links and each line of how the crate is compiled only when it has one, its build-dependencies and test-dependencies each only when it names one, and always its dependencies, which are an empty object when it names none. Nothing a
     /// lock pins depends on the project's own version, so a new one leaves the lock fresh.
     pub fn value(&self) -> Value {
         let mut members = vec![
@@ -195,6 +258,15 @@ impl Manifest {
         }
         if let Some(links) = &self.links {
             members.push(m(LINKS, Value::str(links)));
+        }
+        if !self.crate_features.is_empty() {
+            members.push(m(CRATE_FEATURES, Value::Array(self.crate_features.iter().map(Value::str).collect())));
+        }
+        if let Some(edition) = &self.crate_edition {
+            members.push(m(CRATE_EDITION, Value::str(edition)));
+        }
+        if !self.crate_env.is_empty() {
+            members.push(m(CRATE_ENV, string_map(&self.crate_env)));
         }
         for (table, cans) in self.tables() {
             if table != DEPENDENCIES && !cans.is_empty() {
@@ -238,6 +310,18 @@ impl Manifest {
         }
         if let Some(links) = &self.links {
             out.push_str(&format!("{LINKS} = {}\n", quoted(links)));
+        }
+        if !self.crate_features.is_empty() {
+            out.push_str(&format!("{CRATE_FEATURES} = [{}]\n", self.crate_features.iter().map(|f| quoted(f)).collect::<Vec<_>>().join(", ")));
+        }
+        if let Some(edition) = &self.crate_edition {
+            out.push_str(&format!("{CRATE_EDITION} = {}\n", quoted(edition)));
+        }
+        if !self.crate_env.is_empty() {
+            out.push_str(&format!("\n[{CRATE_ENV}]\n"));
+            for (name, value) in &self.crate_env {
+                out.push_str(&format!("{name} = {}\n", quoted(value)));
+            }
         }
         for (table, cans) in self.tables() {
             if table != DEPENDENCIES && cans.is_empty() {
@@ -381,6 +465,19 @@ impl<'a> File<'a> {
             None => Ok(false),
             Some(item) => item.as_bool().ok_or_else(|| self.error(name, format!("must be a boolean, not {}", item.type_name()))),
         };
+        let features = || {
+            let Some(item) = self.item(CRATE_FEATURES) else { return Ok(BTreeSet::new()) };
+            let wrong = |what: &str| self.error(CRATE_FEATURES, format!("must be an array of strings, not {what}"));
+            let mut features = BTreeSet::new();
+            for value in item.as_array().ok_or_else(|| wrong(item.type_name()))? {
+                let feature = value.as_str().ok_or_else(|| wrong(&format!("one with {}", value.type_name())))?;
+                if !features.insert(feature.to_string()) {
+                    return Err(self.error(CRATE_FEATURES, format!("names {feature:?} twice")));
+                }
+            }
+            Ok(features)
+        };
+        // A table of texts: the cans, or the variables.
         let cans = |table: &str| {
             let mut cans = BTreeMap::new();
             if let Some(item) = self.item(table) {
@@ -402,6 +499,9 @@ impl<'a> File<'a> {
             const_eval: flag(CONST_EVAL)?,
             large: flag(LARGE)?,
             links: optional(LINKS)?,
+            crate_features: features()?,
+            crate_edition: optional(CRATE_EDITION)?,
+            crate_env: cans(CRATE_ENV)?,
             dependencies: cans(DEPENDENCIES)?,
             build_dependencies: cans(BUILD_DEPENDENCIES)?,
             test_dependencies: cans(TEST_DEPENDENCIES)?,

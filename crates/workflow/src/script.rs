@@ -166,7 +166,8 @@ impl Place<'_> {
         ];
         let numbers = [("CARGO_PKG_VERSION_MAJOR", version.major), ("CARGO_PKG_VERSION_MINOR", version.minor), ("CARGO_PKG_VERSION_PATCH", version.patch)].map(|(name, n)| (name, n.to_string()));
         let links = m.links.iter().map(|library| ("CARGO_MANIFEST_LINKS".to_string(), library.clone()));
-        fixed.map(|(n, v)| (n.to_string(), v.to_string())).into_iter().chain(numbers.map(|(n, v)| (n.to_string(), v))).chain(links).chain(self.told.clone()).collect()
+        let features = m.crate_features.iter().map(|f| (format!("CARGO_FEATURE_{}", rack_schema::in_variable(f)), "1".to_string()));
+        fixed.map(|(n, v)| (n.to_string(), v.to_string())).into_iter().chain(features).chain(numbers.map(|(n, v)| (n.to_string(), v))).chain(links).chain(self.told.clone()).collect()
     }
 
     /// The digest of the value that a script finds in a variable, or of there being none.

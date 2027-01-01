@@ -149,6 +149,27 @@ fn large_is_in_the_crates_rule() {
     }
 }
 
+// The features, the edition and the variables of a rack.toml are in the rule of its crate, and the features in that of its build script; nothing else
+// changes, and a crate whose rack.toml names none has the file that it ever had.
+#[test]
+fn what_a_crate_is_compiled_with_is_in_its_rule() {
+    for kind in ["lib", "bin"] {
+        let m = manifest("example", kind, "1.0.0", "0.1.0", &[("tincan", "1.0.0")]);
+        let shown = Shown { script: true, ..tested() };
+        let (module, off) = (generate_module(&m, &test_toolchain()).unwrap(), without_seal(&generate_build(&m, shown).unwrap()));
+        assert!(!off.contains("crate_"), "{off}");
+        let set = Manifest { crate_features: ["std", "fast-path"].map(String::from).into(), crate_edition: Some("2021".into()), crate_env: [("VERSION".to_string(), "1.2 'x' $HOME".to_string())].into(), ..m };
+        let on = without_seal(&generate_build(&set, shown).unwrap());
+        let (script, rest) = off.split_once("\n)\n").unwrap();
+        let features = "    crate_features = [\"fast-path\", \"std\"],\n";
+        let own = format!("    build_script = \":example.build_script\",\n    crate_edition = \"2021\",\n    crate_env = {{\n        \"VERSION\": \"1.2 'x' $HOME\",\n    }},\n{features}");
+        let label = rest.lines().find(|l| l.starts_with("    build_script = ")).unwrap();
+        let own = own.replacen("    build_script = \":example.build_script\",", label, 1);
+        assert_eq!(on, format!("{script}\n{features})\n{}", rest.replacen(&format!("{label}\n"), &own, 1)));
+        assert_eq!(generate_module(&set, &test_toolchain()).unwrap(), module);
+    }
+}
+
 // Generation depends on the manifest's content only.
 #[test]
 fn generation_is_deterministic() {
@@ -215,7 +236,7 @@ fn manifest_hash_is_of_the_content() {
         assert_eq!(manifest_sha256(&read_manifest(&dir).unwrap()).unwrap(), sha256(want.as_bytes()));
     }
     type Change = fn(&mut Manifest);
-    let changes: [(&str, Change); 10] = [
+    let changes: [(&str, Change); 13] = [
         ("name", |m| m.name = "other".into()),
         ("kind", |m| m.kind = "lib".into()),
         ("toolchain", |m| m.toolchain = "0.2.0".into()),
@@ -226,6 +247,9 @@ fn manifest_hash_is_of_the_content() {
         ("license", |m| m.license = Some("MIT".into())),
         ("const-eval", |m| m.const_eval = true),
         ("large", |m| m.large = true),
+        ("crate-features", |m| m.crate_features = ["std".to_string()].into()),
+        ("crate-edition", |m| m.crate_edition = Some("2021".into())),
+        ("crate-env", |m| m.crate_env = [("A".to_string(), "1".to_string())].into()),
     ];
     for (what, change) in changes {
         let mut m = demo();

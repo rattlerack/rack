@@ -109,6 +109,29 @@ fn what_the_crate_has_already_is_not_told() {
     assert!(short(&found) == [("deps", Fate::Named)] && found[0].why.contains("`//library/other`") && !found[0].why.contains("std"), "{found:?}");
 }
 
+// What the rack.toml says of how the crate is compiled is settled by the same value and by no other, so that a version that has moved on is told.
+#[test]
+fn features_edition_and_variables_are_settled_by_the_same_value() {
+    let mut m = manifest("lib");
+    m.crate_features = ["std", "rattle"].map(String::from).into();
+    m.crate_edition = Some("2021".into());
+    m.crate_env = [("VERSION".to_string(), "1.2.3".to_string())].into();
+    let says = |attribute: &str| short(&of(&m, &format!("rattle_library(name = \"wire\", {attribute})\n"))).into_iter().map(|(name, fate)| (name.to_string(), fate)).collect::<Vec<_>>();
+    for same in ["crate_features = [\"rattle\", \"std\"]", "crate_edition = \"2021\"", "crate_env = {\"VERSION\": \"1.2.3\"}"] {
+        assert_eq!(says(same), [], "{same}");
+    }
+    for (other, name) in [
+        ("crate_features = [\"rattle\"]", "crate_features"),
+        ("crate_features = [\"rattle\", \"std\"] + select({})", "crate_features"),
+        ("crate_edition = \"2018\"", "crate_edition"),
+        ("crate_edition = \"2024\"", "crate_edition"),
+        ("crate_env = {\"VERSION\": \"1.2.4\"}", "crate_env"),
+        ("crate_env = {\"VERSION\": \"1.2.3\", \"B\": \"\"}", "crate_env"),
+    ] {
+        assert_eq!(says(other), [(name.to_string(), Fate::Named)], "{other}");
+    }
+}
+
 // A file that rack has written says nothing that rack does not take over, whatever the crate is.
 #[test]
 fn what_rack_writes_is_taken_over_whole() {

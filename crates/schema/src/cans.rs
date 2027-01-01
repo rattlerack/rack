@@ -37,12 +37,17 @@ pub const LIBRARIES_RACK: &str = "0.433.0";
 /// The first rack that takes files of terms by the names that people give them ([`CanKind::Terms`]).
 pub const TERMS_RACK: &str = "0.492.0";
 
+/// The first rack that takes from a can's rack.toml with which features, edition and variables it is compiled ([`CanKind::Settings`]).
+pub const SETTINGS_RACK: &str = "0.500.0";
+
 /// The field of a record that says which rack it needs.
 const RACK: &str = "rack";
 
 /// The oldest rack that can use what a release itself has. It never changes for a release that is published.
 pub fn rack_for(r: &CanRecord) -> &'static str {
-    if r.kinds.contains(&CanKind::Terms) {
+    if r.kinds.contains(&CanKind::Settings) {
+        SETTINGS_RACK
+    } else if r.kinds.contains(&CanKind::Terms) {
         TERMS_RACK
     } else if r.kinds.contains(&CanKind::Libraries) {
         LIBRARIES_RACK
@@ -231,6 +236,11 @@ mod tests {
         let l = read(both, KINDS_RACK).unwrap();
         assert_eq!(l.cans[1].kinds.iter().copied().collect::<Vec<_>>(), [CanKind::InstalledFiles, CanKind::Programs]);
         assert_eq!((rack_for(&l.cans[0]), rack_for(&l.cans[1])), (FIRST_RACK, KINDS_RACK));
+        // A can with such a line needs the rack that knows it, whatever else it has, and the rack before that one says so.
+        let settings = r#""kinds":["settings","terms"],"#;
+        let before = Cans::read(&list(&record("several", SETTINGS_RACK, settings), r#""several":"alice""#, ""), &Version::of(TERMS_RACK)).unwrap();
+        assert_eq!(before.later().map(Need::told).collect::<Vec<_>>(), [format!("several 1.0.0 needs rack {SETTINGS_RACK} or newer: update rack")]);
+        assert_eq!(rack_for(&read(settings, SETTINGS_RACK).unwrap().cans[1]), SETTINGS_RACK);
         assert!(!format!("{:?}", l.cans[0].value()).contains("kinds"), "a record of no kind is as it ever was");
         for (kinds, why) in [(r#""kinds":["wings"],"#, "cans[1].kinds[0]"), (r#""kinds":[],"#, "cans[1].kinds: must name each kind once"), (r#""kinds":["programs","programs"],"#, "must name each kind once")] {
             let e = read(kinds, KINDS_RACK).unwrap_err().to_string();
@@ -243,6 +253,7 @@ mod tests {
     fn the_first_rack_is_no_later_than_this_one() {
         assert!(Version::of(FIRST_RACK) <= Version::of(THIS_RACK) && Version::of(FIRST_RACK) > Version::of("0.409.11952"));
         assert!(Version::of(KINDS_RACK) > Version::of(FIRST_RACK) && Version::of(LIBRARIES_RACK) > Version::of(KINDS_RACK));
-        assert!(Version::of(LIBRARIES_RACK) <= Version::of(THIS_RACK));
+        assert!(Version::of(TERMS_RACK) > Version::of(LIBRARIES_RACK) && Version::of(SETTINGS_RACK) > Version::of(TERMS_RACK));
+        assert!(Version::of(SETTINGS_RACK) <= Version::of(THIS_RACK));
     }
 }

@@ -41,8 +41,8 @@ rack lock
 rack test
 ```
 
-rack sets none of Cargo's features, so what stands under `#[cfg(feature = "std")]` is left out: here the aliases `FnvHashMap` and `FnvHashSet`. `rack lock` warns of the first such place in a crate. To keep such an
-item, take the condition off it, and off the `use` line that it needs.
+What stands under `#[cfg(feature = "std")]` is left out: here the aliases `FnvHashMap` and `FnvHashSet`. `rack lock` warns of the first such place in a crate. To keep such items, name
+[the crate's features](../reference/cli.md#how-a-crate-is-compiled) in `rack.toml`, above `[dependencies]`: `crate-features = ["std"]`.
 
 The crate now has its proof: it has no undefined behaviour, and its functions do no input or output. Its tests ran as well. Nothing says yet that what it computes is right.
 

@@ -48,7 +48,7 @@ Two things that are in scope have the name, such as a module of yours called `he
 
 ### "the build gives no variable of this name, as with --env"
 
-`env!` names a variable that nothing sets. rack gives a crate those that its [build script](cli.md#build-scripts) prints as `cargo::rustc-env=NAME=VALUE`, and none of Cargo's.
+`env!` names a variable that nothing sets. rack gives a crate those in [`[crate-env]`](cli.md#how-a-crate-is-compiled) of its `rack.toml`, and those that its [build script](cli.md#build-scripts) prints as `cargo::rustc-env=NAME=VALUE`. It gives none of Cargo's by itself.
 
 ### "a value that can't be dropped is lost here"
 
