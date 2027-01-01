@@ -415,12 +415,15 @@ fn folder_sizes(under: &Path) -> io::Result<BTreeMap<String, u64>> {
             found => found.map(Some),
         }
     }
+    /// What is in a folder, which is closed again, as [`entries`] closes it.
+    fn inside(dir: &Path) -> io::Result<Vec<PathBuf>> {
+        there(fs::read_dir(dir))?.into_iter().flatten().map(|e| Ok(e?.path())).collect()
+    }
     fn size(dir: &Path) -> io::Result<u64> {
         let mut bytes = 0;
-        for e in there(fs::read_dir(dir))?.into_iter().flatten() {
-            let e = e?;
-            bytes += match there(e.metadata())? {
-                Some(m) if m.is_dir() => size(&e.path())?,
+        for path in inside(dir)? {
+            bytes += match there(fs::symlink_metadata(&path))? {
+                Some(m) if m.is_dir() => size(&path)?,
                 Some(m) => m.blocks() * 512,
                 None => 0,
             };
@@ -428,10 +431,9 @@ fn folder_sizes(under: &Path) -> io::Result<BTreeMap<String, u64>> {
         Ok(bytes)
     }
     let mut sizes = BTreeMap::new();
-    for e in there(fs::read_dir(under))?.into_iter().flatten() {
-        let e = e?;
-        if there(e.file_type())?.is_some_and(|t| t.is_dir()) {
-            sizes.insert(e.file_name().to_string_lossy().into_owned(), size(&e.path())?);
+    for path in inside(under)? {
+        if there(fs::symlink_metadata(&path))?.is_some_and(|m| m.is_dir()) {
+            sizes.insert(path.file_name().expect("an entry has a name").to_string_lossy().into_owned(), size(&path)?);
         }
     }
     Ok(sizes)

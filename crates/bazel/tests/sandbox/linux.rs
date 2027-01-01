@@ -377,6 +377,9 @@ fn a_failed_command_leaves_the_sizes_of_its_folders() -> Outcome {
     let sizes = ran(&format!("{folders}; exit 1"), "failed").expect("the sizes of what a failed command left");
     assert_eq!(sizes, BTreeMap::from([("small".to_string(), 2 << 20), ("large".to_string(), 20 << 20)]));
     assert_eq!(ran("exit 3", "empty"), Some(BTreeMap::new()));
+    // More folders in each other than a process may have open.
+    let deep = ran("d=/scratch/out/deep$(printf '/x%.0s' $(seq 1500)); mkdir -p $d && head -c 1M /dev/zero > $d/f; exit 1", "deep").expect("the sizes of folders in each other");
+    assert!(deep["deep"] >= 1 << 20, "{deep:?}");
     assert_eq!(ran(folders, "passed"), None);
     Ok(())
 }
