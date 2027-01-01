@@ -286,7 +286,7 @@ fn keep_script(own: &Path, name: &str, kept: &Path) -> std::io::Result<std::path
     Ok(kept.to_path_buf())
 }
 
-/// What a build script gave its crate besides libraries.
+/// What a crate is given besides libraries, by its build script and its rack.toml.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Written {
     /// The texts that the crate can include, each by its path in `OUT_DIR`.
@@ -459,9 +459,15 @@ impl<'a> Quick<'a> {
         }).collect::<Result<Vec<_>>>().map(Some)
     }
 
-    /// What the crate's build script gave it, as the last check has it, which has to have prepared it ([`Quick::interfaces`]).
+    /// What the crate is compiled with that its source does not say, and that a type may rest on: the features of its rack.toml, and what its build script
+    /// gave it, as the last check has it, which has to have prepared it ([`Quick::interfaces`]). The edition is not here: no type rests on it, and
+    /// `rattle-names` takes no such option.
     pub fn written(&self) -> Result<Written> {
-        if self.st.has_script_of(&self.st.targets[0]) { written(&self.project.files().join(SCRIPTS), &self.st.targets[0]) } else { Ok(Written::default()) }
+        let name = &self.st.targets[0];
+        let mut all = if self.st.has_script_of(name) { written(&self.project.files().join(SCRIPTS), name)? } else { Written::default() };
+        let features = self.st.member(name).manifest.crate_features.iter().map(|f| ("--feature".to_string(), f.clone()));
+        all.options.splice(0..0, features);
+        Ok(all)
     }
 
     /// What the check does about each part.
@@ -926,6 +932,36 @@ mod tests {
         fs::write(bare.join("demo.build_script.options"), "").unwrap();
         keep_script(&bare, "demo", &kept).unwrap();
         assert_eq!(written(&kept, "demo").unwrap(), Written::default());
+    }
+
+    // The features of a rack.toml are the crate's with a build script and without one, before what the script gives. The edition is no option of the program
+    // that tells the types.
+    #[test]
+    fn the_features_of_a_rack_toml_are_among_what_the_types_are_told_by() {
+        let home = rack_registrytest::Home::new("quick-features");
+        let top = rack_project::init(home.path(), "app", "bin", &crate::generation_toolchain("0.1.0")).unwrap().path;
+        let mut st = crate::members_test::staged(&top, &["app"]);
+        let (inventory, feature) = (Inventory::new(), |f: &str| ("--feature".to_string(), f.to_string()));
+        let given = |st: &Staged, options: Option<&str>| {
+            let q = Quick::new(st, &inventory, &|| Ok(()), &home.path().join("prepared"), "a toolchain", b"a lock", &|_| {}).unwrap();
+            if let Some(options) = options {
+                let own = home.path().join("own");
+                fs::create_dir_all(own.join(SCRIPTS).join("app.build_script.texts")).unwrap();
+                fs::write(own.join(SCRIPTS).join("app.build_script.options"), options).unwrap();
+                q.project.put(&own, &BTreeMap::new()).unwrap();
+            }
+            q.written().unwrap().options
+        };
+        assert_eq!(given(&st, None), []);
+        let m = &mut st.workspace.members[0].manifest;
+        (m.crate_features, m.crate_edition) = (["fast", "std"].map(String::from).into(), Some("2021".into()));
+        assert_eq!(given(&st, None), [feature("fast"), feature("std")]);
+        fs::write(top.join("build.rt"), "fn main() {}").unwrap();
+        st.scripts.insert("app".into(), crate::script::of(&st.state, "app"));
+        fs::create_dir_all(st.state.join("scripts/app/out")).unwrap();
+        fs::create_dir_all(st.state.join("scripts/app/libraries")).unwrap();
+        fs::write(st.state.join("scripts/app/said"), "").unwrap();
+        assert_eq!(given(&st, Some("--cfg\nslow\n")), [feature("fast"), feature("std"), ("--cfg".into(), "slow".into())]);
     }
 
     // Some toolchains bring the library's interfaces, and then what Bazel made of them is links into the toolchain, by its path in the sandbox.

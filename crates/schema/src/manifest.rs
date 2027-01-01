@@ -44,7 +44,7 @@ const MAX_SETTING_VALUE: usize = 1024;
 const GIVEN_VARIABLES: [&str; 17] = [
     "CARGO_MANIFEST_DIR", "CARGO_MANIFEST_LINKS", "CARGO_MANIFEST_PATH", "CC", "DEBUG", "HOME", "HOST", "NUM_JOBS", "OPT_LEVEL", "OUT_DIR", "PATH", "PROFILE", "RUSTC", "RUSTFLAGS", "TARGET", "TEST_TMPDIR", "TMPDIR",
 ];
-const GIVEN_PREFIXES: [&str; 8] = ["BAZEL_", "CARGO_CFG_", "CARGO_FEATURE_", "DEP_", "DYLD_", "LD_", "RACK_", "RATTLE_"];
+const GIVEN_PREFIXES: [&str; 10] = ["ANTT_", "BAZEL_", "CARGO_CFG_", "CARGO_FEATURE_", "DEP_", "DYLD_", "LD_", "RACK_", "RATTLE_", "XDG_"];
 
 /// Every field a manifest may have.
 const FIELDS: [&str; 18] = ["schema", "name", "kind", "version", "toolchain", "description", "homepage", "license", LICENSE_FILES, CONST_EVAL, LARGE, LINKS, CRATE_FEATURES, CRATE_EDITION, CRATE_ENV, DEPENDENCIES, BUILD_DEPENDENCIES, TEST_DEPENDENCIES];
