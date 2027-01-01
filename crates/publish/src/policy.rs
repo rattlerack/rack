@@ -149,6 +149,36 @@ pub(crate) fn unfit(path: &str, size: u64) -> Option<String> {
     }
 }
 
+/// The folder in which a can has the files of terms that its rack.toml names.
+const NAMED_FOLDER: &str = "LICENSES";
+
+/// Where a can has the file of terms that its rack.toml names by this path from the repository's root, beside these files: in its folder of them,
+/// under that path. Where the can has such a folder by a name in another case, that is the one, since a file system may take the two for one.
+pub(crate) fn place_of_named<'a>(path: &str, beside: impl IntoIterator<Item = &'a str>) -> String {
+    let folder = beside.into_iter().filter_map(|p| p.split_once('/')).map(|(top, _)| top).find(|top| top.eq_ignore_ascii_case(NAMED_FOLDER));
+    format!("{}/{path}", folder.unwrap_or(NAMED_FOLDER))
+}
+
+/// Takes a file of terms that rack.toml names by `path`, which has this size, or is none but what the error says, to its place beside these files. It
+/// was asked for, so one that the can cannot have refuses it.
+pub(crate) fn place_named<'a>(path: &str, size: std::result::Result<u64, &str>, beside: impl IntoIterator<Item = &'a str> + Clone) -> Result<String> {
+    let place = place_of_named(path, beside.clone());
+    let why = match size {
+        Err(what) => Some(what.to_string()),
+        Ok(size) => unfit(&place, size),
+    };
+    let why = why.or_else(|| beside.into_iter().any(|p| p.eq_ignore_ascii_case(&place)).then(|| format!("would be {place} in the can, which has another file there")));
+    match why {
+        Some(why) => Err(policy_error(RULE_FILES, path, format!("{path}, which `{}` of rack.toml names, {why}", rack_schema::LICENSE_FILES))),
+        None => Ok(place),
+    }
+}
+
+/// The paths of the files of terms that the rack.toml of these files names. One that cannot be read names none: it is refused as what it is.
+pub(crate) fn named_in(manifest: Option<&[u8]>) -> Vec<String> {
+    manifest.and_then(|text| Manifest::parse(text).ok()).map(|m| m.license_files.into_iter().collect()).unwrap_or_default()
+}
+
 /// Whether a name is one by which Bazel takes a folder for a package of its own, whose files the crate would then lack.
 fn begins_package(name: &str) -> bool {
     matches!(name, "BUILD" | BUILD_FILE)
@@ -392,6 +422,12 @@ pub(crate) fn read_manifest(t: &Tree) -> Result<Manifest> {
 pub fn check_can(t: &Tree, toolchain: &ToolchainManifest) -> Result<Can> {
     let m = read_manifest(t)?;
     check_command(&m)?;
+    for path in &m.license_files {
+        let place = place_of_named(path, t.files.iter().map(|f| f.path.as_str()));
+        if t.get(&place).is_none() {
+            return Err(policy_error(RULE_FILES, &place, format!("the can has no {place}, the file {path} that `{}` of rack.toml names", rack_schema::LICENSE_FILES)));
+        }
+    }
     if toolchain.id != m.toolchain {
         return Err(policy_error(RULE_TOOLCHAIN, MANIFEST_FILE, format!("rack.toml selects toolchain {}, but the can is checked with toolchain {}", m.toolchain, toolchain.id)));
     }

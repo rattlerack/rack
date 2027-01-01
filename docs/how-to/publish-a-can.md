@@ -394,7 +394,7 @@ If the crate is listed already, go to [Submit its next version](#submit-its-next
    rack can prepare --recipe ~/cans/recipes/snakebyte/1.0.0.toml --out ~/prepared
    ```
 
-   The author's licences and notices go into the can as they are, those at the root of the repository too, and `rack can list` says so of each. Nothing has to change in the author's repository for them.
+   The author's licences and notices go into the can as they are, those at the root of the repository too, and `rack can list` says so of each. Name those that lie in other folders in [`license-files`](../reference/registry.md#licence-files) of the recipe. Nothing has to change in the author's repository for them.
    The author's own Bazel files are left out, and nothing is written in the clone. The `--out` folder must be new or empty.
    What the author says in `BUILD.bazel` and your recipe does not may refuse the can: each line of the message names what to do about one such thing. Most need a line in the recipe, such as
    `const-eval = true`, or `crate-features = ["simd"]` for [a feature that the author sets](../reference/cli.md#how-a-crate-is-compiled). For one that rack has no line for, such as `processor`, read in the author's sources what the crate does without it. If the can is right so, add

@@ -62,6 +62,8 @@ pub enum Name {
     Build,
     /// A file of terms or a folder of them, by its name in small letters: a file system may take two names that differ in case alone for one.
     Terms(String),
+    /// A file of terms that the can's rack.toml names, by its path from the repository's root. It lies in the can's folder of them, under that path.
+    Named(String),
     Readme,
     Script,
     /// A file under src/, specs/, proofs/ or lemmas/, and where there is a build script, any other that it may read.
@@ -78,6 +80,8 @@ pub enum Origin {
     Folder,
     /// The root of the author's repository at that commit.
     Top,
+    /// Where the rack.toml says, in the author's repository at that commit.
+    Repository,
 }
 
 /// Why a recipe is refused.
@@ -92,16 +96,16 @@ fn own(n: &Name) -> bool {
     matches!(n, Name::Readme | Name::Script | Name::Source(_))
 }
 
-/// The files of terms that a can has, whoever packages it: those of the crate's folder, and each of the repository's root whose name the
-/// folder lacks. They are taken as they are. What they say is the author's to answer for, and refuses no can.
-pub fn given(folder: &[Name], top: &[Name]) -> Vec<(Name, Origin)> {
+/// The files of terms that a can has, whoever packages it: those of the crate's folder, each of the repository's root whose name the
+/// folder lacks, and those that its rack.toml has `named`. They are taken as they are. What they say is the author's to answer for, and refuses no can.
+pub fn given(folder: &[Name], top: &[Name], named: &[String]) -> Vec<(Name, Origin)> {
     let of = |names: &[Name], origin, lacks: &dyn Fn(&Name) -> bool| names.iter().filter(|n| matches!(n, Name::Terms(_)) && lacks(n)).map(|n| (n.clone(), origin)).collect::<Vec<_>>();
-    [of(folder, Origin::Folder, &|_| true), of(top, Origin::Top, &|n| !folder.contains(n))].concat()
+    [of(folder, Origin::Folder, &|_| true), of(top, Origin::Top, &|n| !folder.contains(n)), named.iter().map(|p| (Name::Named(p.clone()), Origin::Repository)).collect()].concat()
 }
 
 /// What a can is made of by a recipe that may have a build `script`. `folder` and `top` are the names that the crate's
-/// folder and the root of its repository have.
-pub fn take(script: bool, folder: &[Name], top: &[Name]) -> std::result::Result<Vec<(Name, Origin)>, RecipeRefusal> {
+/// folder and the root of its repository have, and `named` the files of terms that the recipe names.
+pub fn take(script: bool, folder: &[Name], top: &[Name], named: &[String]) -> std::result::Result<Vec<(Name, Origin)>, RecipeRefusal> {
     if folder.contains(&Name::Manifest) {
         return Err(RecipeRefusal::PackagedByAuthor);
     }
@@ -110,7 +114,7 @@ pub fn take(script: bool, folder: &[Name], top: &[Name]) -> std::result::Result<
     }
     let mut files = vec![(Name::Manifest, Origin::Recipe), (Name::Module, Origin::Generated), (Name::Build, Origin::Generated)];
     files.extend(script.then_some((Name::Script, Origin::Recipe)));
-    files.extend(given(folder, top));
+    files.extend(given(folder, top, named));
     files.extend(folder.iter().filter(|n| own(n)).map(|n| (n.clone(), Origin::Folder)));
     Ok(files)
 }
@@ -199,7 +203,8 @@ impl Git {
         // The recipe's script may read any file of the crate, as its author's own could.
         let a = self.authored(commit, folder, recipe.script.is_some())?;
         let names = |entries: &[crate::tree::Entry]| entries.iter().filter_map(|e| Name::of(&e.path, &a.extent)).collect::<Vec<_>>();
-        let taken = take(recipe.script.is_some(), &names(&a.here), &names(&a.top)).map_err(|why| {
+        let named: Vec<String> = manifest.license_files.iter().cloned().collect();
+        let taken = take(recipe.script.is_some(), &names(&a.here), &names(&a.top), &named).map_err(|why| {
             let (its, why) = match why {
                 RecipeRefusal::PackagedByAuthor => (MANIFEST_FILE, ": its author packages it, and its version is listed without a recipe".to_string()),
                 RecipeRefusal::ScriptByAuthor => (SCRIPT_FILE, format!(", and the recipe {file} brings another: take the recipe's away, and the author's is used")),
@@ -211,6 +216,7 @@ impl Git {
         if !here.iter().any(|e| e.path.contains('/') && rack_licenses::terms(&e.path).is_none()) {
             return Err(policy_error(RULE_SOURCE, "", format!("commit {commit} has no crate in the folder {folder}")));
         }
+        let named = self.named(commit, taken.iter().filter_map(|(n, _)| if let Name::Named(path) = n { Some(path.as_str()) } else { None }), here.iter().chain(&top))?;
         let from_root = top.iter().map(|e| e.path.clone()).collect();
         let left_out = beside
             .iter()
@@ -219,6 +225,7 @@ impl Git {
             .collect();
         let mut files = self.read_files(here, "")?;
         files.extend(self.read_files(top, " at the repository's root")?);
+        files.extend(self.read_files(named, "")?);
         files.push(File { path: MANIFEST_FILE.into(), data: recipe.manifest.clone() });
         files.extend(recipe.script.as_ref().map(|script| File { path: SCRIPT_FILE.into(), data: script.clone() }));
         Ok(Packaged { manifest, files: Tree::new(files), from_root, left_out, not_held: a.not_held, build: None })

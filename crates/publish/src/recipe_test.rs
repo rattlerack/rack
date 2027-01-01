@@ -338,6 +338,31 @@ fn test_a_recipe_takes_the_files_of_terms_as_they_are() {
     }
 }
 
+// A recipe names the licence files that lie in other folders of the author's repository, and the can, its record and its archive are as for any. One that
+// the commit has not refuses it.
+#[test]
+fn test_a_recipe_names_files_of_terms_of_other_folders() {
+    let mut f = Fixture::new();
+    let mut tree = whole(&f);
+    let mut m = rack_schema::Manifest::parse(tree.get(MANIFEST_FILE).unwrap()).unwrap();
+    m.license_files = ["data/UNICODE.txt", "third_party/zlib-LICENSE.md"].map(String::from).into();
+    tree = tree.set(MANIFEST_FILE, m.text().as_bytes());
+    let can = m.license_files.iter().fold(tree.clone(), |t, path| t.set(&format!("LICENSES/{path}"), path.as_bytes()));
+    let s = submit(&f, &can, Some(&|o| {
+        std::fs::remove_dir_all(o.join("checker/LICENSES")).unwrap();
+        for path in ["data/UNICODE.txt", "third_party/zlib-LICENSE.md"] {
+            write_file(&o.join(path), path.as_bytes());
+        }
+    }));
+    assert_eq!(f.review(&s, "").unwrap().can.tree, can);
+    assert!(f.publish(&s).kinds.contains(&rack_schema::CanKind::Settings));
+    for (path, why) in [("data/GONE.txt", "is not in the repository at this commit"), ("data", "is a folder")] {
+        m.license_files = [path.to_string()].into();
+        let e = package_head(&s.clone.join("checker"), &alone(m.text().as_bytes()), "recipe").unwrap_err();
+        assert!(rule_of(&e) == RULE_FILES && e.to_string().contains(&format!("{path}, which `license-files` of rack.toml names, {why}")), "{e}");
+    }
+}
+
 // A file of terms that is a link, or another repository's, is no file that a can holds: it is left out and named, and the can is made without it.
 #[test]
 fn test_a_recipe_goes_on_without_what_a_can_cannot_hold() {

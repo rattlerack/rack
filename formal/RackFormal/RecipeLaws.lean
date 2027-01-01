@@ -3,8 +3,8 @@ Copyright 2026 RattleRack contributors
 SPDX-License-Identifier: Apache-2.0
 
 What a can is guaranteed to hold, proved, and registered with lungo as claims. Of `given`: a can has every
-file of terms that the library's folder has, and every one at the repository's root whose name the folder
-lacks, and no other. Of `take`: the packaging is never the author's, a build script of the
+file of terms that the library's folder has, every one at the repository's root whose name the folder
+lacks, and every one that its rack.toml names, and no other. Of `take`: the packaging is never the author's, a build script of the
 recipe's is the can's only one, a repository's root gives only files of terms that the library's folder lacks,
 all that is the library's own is there, each file once, and a recipe is refused exactly where
 the author packages the library himself or both have a build script.
@@ -26,21 +26,34 @@ open Rack.Project (Version)
 /-! ## The laws -/
 
 /-- The type of the decision. -/
-abbrev Taker := Bool → List Name → List Name → Verdict
+abbrev Taker := Bool → List Name → List Name → List String → Verdict
 
 /-- A can has the files of terms that the library's folder has, and those at the repository's root whose names the
-folder lacks, and no other. -/
+folder lacks, those that its rack.toml names, and no other. -/
 @[lungo_spec "lungo.property"]
-def TermsAreGiven (g : List Name → List Name → List (Name × Origin)) : Prop :=
-  ∀ folder top n o, (n, o) ∈ g folder top ↔
-    isTerms n = true ∧ ((o = .folder ∧ n ∈ folder) ∨ (o = .top ∧ n ∈ top ∧ n ∉ folder))
+def TermsAreGiven (g : List Name → List Name → List String → List (Name × Origin)) : Prop :=
+  ∀ folder top named n o, (n, o) ∈ g folder top named ↔
+    (isTerms n = true ∧ ((o = .folder ∧ n ∈ folder) ∨ (o = .top ∧ n ∈ top ∧ n ∉ folder))) ∨
+      (∃ p ∈ named, n = .named p ∧ o = .repository)
+
+/-- Where each file is named once, and the folder and the root have each name once, a can has each file of terms once. -/
+@[lungo_spec "lungo.property"]
+def TermsAreGivenOnce (g : List Name → List Name → List String → List (Name × Origin)) : Prop :=
+  ∀ folder top named, folder.Nodup → top.Nodup → named.Nodup → ((g folder top named).map (·.1)).Nodup
+
+/-- What a rack.toml names is all that it changes: every other file is the can's, and from the same place, as if it named none. -/
+@[lungo_spec "lungo.state"]
+def NamingChangesNothingElse (d : Taker) : Prop :=
+  ∀ script folder top named fs, d script folder top named = .taken fs →
+    ∃ plain, d script folder top [] = .taken plain ∧
+      ∀ n o, (n, o) ∈ fs ↔ (n, o) ∈ plain ∨ ∃ p ∈ named, n = .named p ∧ o = .repository
 
 /-- A can has its rack.toml from the recipe and both Bazel files from rack, and
 none of the three from its author's repository. A build script that the recipe
 has is the can's, and no other is; without one, a script is the author's. -/
 @[lungo_spec "lungo.state"]
 def PackagingIsTheRegistrys (d : Taker) : Prop :=
-  ∀ script folder top fs, d script folder top = .taken fs → ∀ o,
+  ∀ script folder top named fs, d script folder top named = .taken fs → ∀ o,
     ((.manifest, o) ∈ fs ↔ o = .recipe) ∧ ((.module, o) ∈ fs ↔ o = .generated) ∧ ((.build, o) ∈ fs ↔ o = .generated) ∧
       ((.script, o) ∈ fs ↔ if script then o = .recipe else .script ∈ folder ∧ o = .folder)
 
@@ -48,14 +61,14 @@ def PackagingIsTheRegistrys (d : Taker) : Prop :=
 what it has and the library's folder has not. -/
 @[lungo_spec "lungo.state"]
 def RootGivesOnlyWhatIsLacking (d : Taker) : Prop :=
-  ∀ script folder top fs, d script folder top = .taken fs →
+  ∀ script folder top named fs, d script folder top named = .taken fs →
     ∀ n, (n, .top) ∈ fs → isTerms n = true ∧ n ∉ folder ∧ n ∈ top
 
 /-- The can has all that is the library's own, and every file of terms that the folder has, or the root where the
 folder lacks it; what is said to be from the folder is there. -/
 @[lungo_spec "lungo.state"]
 def NothingIsLost (d : Taker) : Prop :=
-  ∀ script folder top fs, d script folder top = .taken fs →
+  ∀ script folder top named fs, d script folder top named = .taken fs →
     (∀ n ∈ folder, own n = true ∨ isTerms n = true → (n, .folder) ∈ fs) ∧
     (∀ n ∈ top, isTerms n = true → n ∉ folder → (n, .top) ∈ fs) ∧
     (∀ n, (n, .folder) ∈ fs → n ∈ folder)
@@ -63,40 +76,63 @@ def NothingIsLost (d : Taker) : Prop :=
 /-- No file is taken from two places. -/
 @[lungo_spec "lungo.state"]
 def EachFromOnePlace (d : Taker) : Prop :=
-  ∀ script folder top fs, d script folder top = .taken fs → ∀ n a b, (n, a) ∈ fs → (n, b) ∈ fs → a = b
+  ∀ script folder top named fs, d script folder top named = .taken fs → ∀ n a b, (n, a) ∈ fs → (n, b) ∈ fs → a = b
 
 /-- A recipe is refused for the author's own packaging exactly when the folder
 has his rack.toml, for a second build script exactly when both have one, and for nothing else: no file of terms, and
 no want of one, refuses a can. -/
 @[lungo_spec "lungo.state"]
 def RefusedOnlyWithCause (d : Taker) : Prop :=
-  ∀ script folder top,
-    (d script folder top = .refused .packagedByAuthor ↔ .manifest ∈ folder) ∧
-    (d script folder top = .refused .scriptByAuthor ↔ .manifest ∉ folder ∧ script = true ∧ .script ∈ folder) ∧
-    ((∃ fs, d script folder top = .taken fs) ↔ .manifest ∉ folder ∧ ¬(script = true ∧ .script ∈ folder))
+  ∀ script folder top named,
+    (d script folder top named = .refused .packagedByAuthor ↔ .manifest ∈ folder) ∧
+    (d script folder top named = .refused .scriptByAuthor ↔ .manifest ∉ folder ∧ script = true ∧ .script ∈ folder) ∧
+    ((∃ fs, d script folder top named = .taken fs) ↔ .manifest ∉ folder ∧ ¬(script = true ∧ .script ∈ folder))
 
 /-! ## Proofs -/
 
 @[lungo_claim "lungo.law" subject given spec TermsAreGiven]
 theorem given_terms_are_given : TermsAreGiven given := by
-  intro folder top n o
+  intro folder top named n o
   simp only [given, List.mem_append, List.mem_map, List.mem_filter, Prod.mk.injEq, Bool.and_eq_true, Bool.not_eq_true',
     List.contains_eq_mem, decide_eq_false_iff_not]
   constructor
-  · rintro (⟨a, ⟨ha, ht⟩, rfl, rfl⟩ | ⟨a, ⟨ha, ht, hf⟩, rfl, rfl⟩)
-    · exact ⟨ht, .inl ⟨rfl, ha⟩⟩
-    · exact ⟨ht, .inr ⟨rfl, ha, hf⟩⟩
-  · rintro ⟨ht, ⟨rfl, ha⟩ | ⟨rfl, ha, hf⟩⟩
+  · rintro (⟨a, ⟨ha, ht⟩, rfl, rfl⟩ | ⟨a, ⟨ha, ht, hf⟩, rfl, rfl⟩ | ⟨p, hp, rfl, rfl⟩)
+    · exact .inl ⟨ht, .inl ⟨rfl, ha⟩⟩
+    · exact .inl ⟨ht, .inr ⟨rfl, ha, hf⟩⟩
+    · exact .inr ⟨p, hp, rfl, rfl⟩
+  · rintro (⟨ht, ⟨rfl, ha⟩ | ⟨rfl, ha, hf⟩⟩ | ⟨p, hp, rfl, rfl⟩)
     · exact .inl ⟨n, ⟨ha, ht⟩, rfl, rfl⟩
-    · exact .inr ⟨n, ⟨ha, ht, hf⟩, rfl, rfl⟩
+    · exact .inr (.inl ⟨n, ⟨ha, ht, hf⟩, rfl, rfl⟩)
+    · exact .inr (.inr ⟨p, hp, rfl, rfl⟩)
+
+@[lungo_claim "lungo.law" subject given spec TermsAreGivenOnce]
+theorem given_terms_are_given_once : TermsAreGivenOnce given := by
+  intro folder top named hf ht hn
+  simp only [given, List.map_append, List.map_map, Function.comp_def, List.map_id']
+  refine List.nodup_append.mpr ⟨hf.filter _, List.nodup_append.mpr ⟨ht.filter _, ?_, ?_⟩, ?_⟩
+  · exact List.pairwise_map.mpr (hn.imp (fun h e => h (Name.named.inj e)))
+  · intro a ha b hb e
+    simp only [List.mem_filter, List.mem_map, Bool.and_eq_true] at ha hb
+    obtain ⟨p, _, rfl⟩ := hb
+    subst e
+    simp [isTerms] at ha
+  · intro a ha b hb e
+    simp only [List.mem_append, List.mem_filter, List.mem_map, Bool.and_eq_true, Bool.not_eq_true', List.contains_eq_mem,
+      decide_eq_false_iff_not] at ha hb
+    subst e
+    rcases hb with hb | ⟨p, _, rfl⟩
+    · exact hb.2.2 ha.1
+    · simp [isTerms] at ha
 
 /-- What a can that is taken is made of. -/
-theorem take_taken {script : Bool} {folder top : List Name} {fs : List (Name × Origin)} (h : take script folder top = .taken fs) :
+theorem take_taken {script : Bool} {folder top : List Name} {named : List String} {fs : List (Name × Origin)}
+    (h : take script folder top named = .taken fs) :
     Name.manifest ∉ folder ∧
     (script = true → Name.script ∉ folder) ∧
       ∀ n o, (n, o) ∈ fs ↔ (n = .manifest ∧ o = .recipe) ∨ (n = .module ∧ o = .generated) ∨ (n = .build ∧ o = .generated) ∨
         (script = true ∧ n = .script ∧ o = .recipe) ∨
-        (isTerms n = true ∧ ((o = .folder ∧ n ∈ folder) ∨ (o = .top ∧ n ∈ top ∧ n ∉ folder))) ∨
+        ((isTerms n = true ∧ ((o = .folder ∧ n ∈ folder) ∨ (o = .top ∧ n ∈ top ∧ n ∉ folder))) ∨
+          (∃ p ∈ named, n = .named p ∧ o = .repository)) ∨
         (own n = true ∧ n ∈ folder ∧ o = .folder) := by
   unfold take at h
   split at h
@@ -108,7 +144,7 @@ theorem take_taken {script : Bool} {folder top : List Name} {fs : List (Name × 
   injection h with h
   subst h
   refine ⟨by simpa using hm, by simpa using hs, fun n o => ?_⟩
-  simp only [List.mem_append, given_terms_are_given folder top n o, List.mem_cons, List.not_mem_nil, or_false, List.mem_map,
+  simp only [List.mem_append, given_terms_are_given folder top named n o, List.mem_cons, List.not_mem_nil, or_false, List.mem_map,
     List.mem_filter, List.mem_ite_nil_right, Prod.mk.injEq]
   constructor
   · rintro ((h | h | h) | ⟨h, a, b⟩ | h | ⟨a, ⟨ha, ho⟩, rfl, rfl⟩)
@@ -128,20 +164,20 @@ theorem take_taken {script : Bool} {folder top : List Name} {fs : List (Name × 
 
 @[lungo_claim "lungo.law" subject take spec PackagingIsTheRegistrys]
 theorem take_packaging_is_the_registrys : PackagingIsTheRegistrys take := by
-  intro script folder top fs h o
+  intro script folder top named fs h o
   obtain ⟨_, hs, hm⟩ := take_taken h
   cases script <;> simp_all [own, isTerms]
 
 @[lungo_claim "lungo.law" subject take spec RootGivesOnlyWhatIsLacking]
 theorem take_root_gives_only_what_is_lacking : RootGivesOnlyWhatIsLacking take := by
-  intro script folder top fs h n hn
+  intro script folder top named fs h n hn
   obtain ⟨_, _, hm⟩ := take_taken h
   have := (hm n .top).mp hn
   simp_all
 
 @[lungo_claim "lungo.law" subject take spec NothingIsLost]
 theorem take_nothing_is_lost : NothingIsLost take := by
-  intro script folder top fs h
+  intro script folder top named fs h
   obtain ⟨_, _, hm⟩ := take_taken h
   refine ⟨fun n hn hk => ?_, fun n hn ht hf => ?_, fun n hn => ?_⟩
   · rcases hk with hk | hk <;> simp [hm, hk, hn]
@@ -154,15 +190,34 @@ theorem take_nothing_is_lost : NothingIsLost take := by
 
 @[lungo_claim "lungo.law" subject take spec EachFromOnePlace]
 theorem take_each_from_one_place : EachFromOnePlace take := by
-  intro script folder top fs h n a b ha hb
+  intro script folder top named fs h n a b ha hb
   obtain ⟨_, hs, hm⟩ := take_taken h
   have ha := (hm n a).mp ha
   have hb := (hm n b).mp hb
   cases script <;> cases n <;> simp_all [own, isTerms] <;> grind
 
+@[lungo_claim "lungo.law" subject take spec NamingChangesNothingElse]
+theorem take_naming_changes_nothing_else : NamingChangesNothingElse take := by
+  intro script folder top named fs h
+  obtain ⟨_, _, hm⟩ := take_taken h
+  have hp : ∃ plain, take script folder top [] = .taken plain := by
+    unfold take at h ⊢
+    split at h
+    · cases h
+    next a =>
+    split at h
+    · cases h
+    next b => exact ⟨_, by rw [ite_eq_right a, ite_eq_right b]⟩
+  obtain ⟨plain, hp⟩ := hp
+  obtain ⟨_, _, hq⟩ := take_taken hp
+  refine ⟨plain, hp, fun n o => ?_⟩
+  rw [hm, hq]
+  simp only [List.not_mem_nil, false_and, exists_false, or_false]
+  grind
+
 @[lungo_claim "lungo.law" subject take spec RefusedOnlyWithCause]
 theorem take_refused_only_with_cause : RefusedOnlyWithCause take := by
-  intro script folder top
+  intro script folder top named
   unfold take
   split
   next hm => simp at hm; simp [hm]

@@ -9,11 +9,11 @@ use rack_project::NotTaken;
 use rack_schema::{EntryVersion, Manifest, ToolchainManifest, Status};
 
 use crate::archive::{archive_name, pack};
-use crate::policy::{RULE_FILES, RULE_UNCOMMITTED, Extent, check_can, in_can, is_stray, miscased, policy_error};
+use crate::policy::{RULE_FILES, RULE_UNCOMMITTED, Extent, check_can, in_can, is_stray, miscased, named_in, place_named, policy_error};
 use crate::recipe::{Name, Origin, given};
 use crate::snapshot::{prepare_out, unwritable};
 use crate::state::create_file;
-use crate::tree::{Compared, File, Git, NotHeld, Sieve, Tree, read_dir};
+use crate::tree::{Compared, File, Git, NotHeld, Sieve, Tree, read_dir, read_regular};
 
 /// What a project's folder gives its can.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,28 +48,60 @@ pub fn read_project(dir: &Path) -> Result<Project> {
         }
     }
     let (here, mut not_held) = read_held(dir, false, script, &|rel| in_can(rel) || taken.contains(rel))?;
+    let manifest = here.get(rack_project::MANIFEST_FILE).map(<[u8]>::to_vec);
     let Some(root) = root.filter(|root| *root != resolved) else {
-        return Ok(Project { tree: here, from_root: vec![], not_held });
+        return Ok(Project { tree: with_named(&resolved, here, manifest.as_deref())?, from_root: vec![], not_held });
     };
     let (top, not_at_root) = given_by_root(&root, &here)?;
     let has = |path: &str| here.files.iter().any(|f| terms(&f.path).map(str::to_lowercase) == terms(path).map(str::to_lowercase));
     not_held.extend(not_at_root.into_iter().filter(|n| !has(&n.path)));
-    Ok(Project { from_root: top.iter().map(|f| f.path.clone()).collect(), tree: Tree::new([here.files, top].concat()), not_held })
+    Ok(Project { from_root: top.iter().map(|f| f.path.clone()).collect(), tree: with_named(&root, Tree::new([here.files, top].concat()), manifest.as_deref())?, not_held })
 }
 
 /// The files of terms that a project's can has, from the project's folder and from the root of its repository.
 pub fn terms_of(dir: &Path) -> Result<Tree> {
     let (resolved, root) = repository(dir)?;
     let (here, _) = read_held(dir, false, false, &|rel| terms(rel).is_some())?;
-    let top = root.filter(|root| *root != resolved).map(|root| given_by_root(&root, &here)).transpose()?;
-    Ok(Tree::new([here.files, top.map_or_else(Vec::new, |(top, _)| top)].concat()))
+    let top = root.as_ref().filter(|root| **root != resolved).map(|root| given_by_root(root, &here)).transpose()?;
+    let manifest = rack_project::read_bounded(&resolved.join(rack_project::MANIFEST_FILE), rack_schema::MAX_MANIFEST_BYTES as u64)?;
+    with_named(root.as_ref().unwrap_or(&resolved), Tree::new([here.files, top.map_or_else(Vec::new, |(top, _)| top)].concat()), manifest.as_deref())
+}
+
+/// A can's files with those of terms that its rack.toml, `manifest`, names from the folder `root`, which is the repository's, or the project's own in none.
+fn with_named(root: &Path, t: Tree, manifest: Option<&[u8]>) -> Result<Tree> {
+    let mut named = Vec::new();
+    for path in named_in(manifest) {
+        let size = size_below(root, &path)?;
+        let place = place_named(&path, size, t.files.iter().map(|f| f.path.as_str()))?;
+        named.push(File { path: place, data: read_regular(&root.join(&path), size.expect("it has a place"))? });
+    }
+    Ok(Tree::new([t.files, named].concat()))
+}
+
+/// The size of the file at a path below a folder, or what is there instead of one. No link on the way is followed.
+fn size_below(root: &Path, path: &str) -> Result<std::result::Result<u64, &'static str>> {
+    let ends = path.match_indices('/').map(|(i, _)| i).chain([path.len()]);
+    for at in ends {
+        let meta = match fs::symlink_metadata(root.join(&path[..at])) {
+            Ok(meta) => meta,
+            Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => return Ok(Err("is not in the repository")),
+            Err(e) => return Err(Error::wrap(Code::Io, e, format!("cannot inspect {path}"))),
+        };
+        if meta.is_symlink() {
+            return Ok(Err(if at == path.len() { "is a link" } else { "is behind a link" }));
+        }
+        if at == path.len() {
+            return Ok(if meta.is_file() { Ok(meta.len()) } else if meta.is_dir() { Err("is a folder") } else { Err("is not a regular file") });
+        }
+    }
+    unreachable!("a path has an end")
 }
 
 /// The files of terms at a repository's root that a can has beside those `here`, which are from its own folder; and those there that no can holds.
 fn given_by_root(root: &Path, here: &Tree) -> Result<(Vec<File>, Vec<NotHeld>)> {
     let (top, not_held) = read_held(root, true, false, &|rel| terms(rel).is_some())?;
     let names = |t: &Tree| t.files.iter().filter_map(|f| Name::of(&f.path, &Extent::default())).collect::<Vec<_>>();
-    let from_top = given(&names(here), &names(&top));
+    let from_top = given(&names(here), &names(&top), &[]);
     let is_given = |path: &str| Name::of(path, &Extent::default()).is_some_and(|n| from_top.contains(&(n, Origin::Top)));
     Ok((top.files.into_iter().filter(|f| is_given(&f.path)).collect(), not_held))
 }

@@ -12,7 +12,7 @@ use std::process::Command;
 use rack_failure::{Code, Error, Result};
 use rack_schema::{EntryVersion, ROOT_FOLDER};
 
-use crate::policy::{MAX_FILE_BYTES, MAX_FILES, MAX_TREE_BYTES, RULE_FILES, RULE_LIMITS, RULE_SOURCE, Extent, is_stray, leave_strays, miscased, policy_error, unfit};
+use crate::policy::{MAX_FILE_BYTES, MAX_FILES, MAX_TREE_BYTES, RULE_FILES, RULE_LIMITS, RULE_SOURCE, Extent, is_stray, leave_strays, miscased, named_in, place_named, place_of_named, policy_error, unfit};
 use crate::recipe::{Name, Origin, given};
 
 /// One file of a can's source tree, by its path relative to the can's root.
@@ -290,7 +290,7 @@ impl Authored {
     /// The files of a can that the author packages: all of the crate's folder, and of the root what [`given`] says.
     fn of_author(self) -> (Vec<Entry>, Vec<Entry>) {
         let names = |entries: &[Entry]| entries.iter().filter_map(|e| Name::of(&e.path, &self.extent)).collect::<Vec<_>>();
-        let taken = given(&names(&self.here), &names(&self.top));
+        let taken = given(&names(&self.here), &names(&self.top), &[]);
         let top = self.top.into_iter().filter(|e| Name::of(&e.path, &self.extent).is_some_and(|n| taken.contains(&(n, Origin::Top)))).collect();
         (self.here, top)
     }
@@ -434,6 +434,24 @@ impl Git {
         Ok(Authored { here: kept, top, extent, not_held: [sieve.not_held, at_root.not_held].concat() }.without_what_the_folder_has())
     }
 
+    /// The files of terms that a rack.toml names by these paths from the repository's root, as a commit has them, each by its place in the can beside
+    /// those that it has from elsewhere.
+    pub(crate) fn named<'a>(&self, commit: &str, paths: impl Iterator<Item = &'a str>, beside: impl Iterator<Item = &'a Entry>) -> Result<Vec<Entry>> {
+        let beside: Vec<&str> = beside.map(|e| e.path.as_str()).collect();
+        let named = paths.map(|path| {
+            let e = self.entry(commit, path)?;
+            let size = e.as_ref().map_or(Ok(Err("is not in the repository at this commit")), |e| if e.kind == "tree" { Ok(Err("is a folder")) } else { self.size_of(e) })?;
+            let place = place_named(path, size, beside.iter().copied())?;
+            Ok(Entry { path: place, ..e.expect("it has a size") })
+        });
+        named.collect()
+    }
+
+    /// What a commit has at a path from the repository's root.
+    fn entry(&self, commit: &str, path: &str) -> Result<Option<Entry>> {
+        Ok(self.entries(commit, path, false)?.into_iter().find(|e| e.path.is_empty()))
+    }
+
     /// The size of a commit's file, or what it is instead of one.
     fn size_of(&self, e: &Entry) -> Result<std::result::Result<u64, &'static str>> {
         match (e.kind.as_str(), e.mode.as_str()) {
@@ -463,6 +481,10 @@ impl Git {
         let script = t.get(rack_project::SCRIPT_FILE).is_some();
         let (here, top) = self.authored(&commit, if folder.is_empty() { ROOT_FOLDER } else { folder }, script)?.of_author();
         let mut entries: BTreeMap<String, Entry> = here.into_iter().chain(top).map(|e| (e.path.clone(), e)).collect();
+        for path in named_in(t.get(rack_project::MANIFEST_FILE)) {
+            let place = place_of_named(&path, t.files.iter().map(|f| f.path.as_str()));
+            entries.extend(self.entry(&commit, &path)?.map(|e| (place, e)));
+        }
         let mut differences = Vec::new();
         for f in &t.files {
             let state = match entries.remove(&f.path) {
@@ -528,8 +550,11 @@ impl Git {
         if here.is_empty() {
             return Err(policy_error(RULE_SOURCE, "", format!("commit {} of {} has no can in the folder {}", v.commit, v.repository, v.folder)));
         }
+        let beside: Vec<Entry> = here.iter().chain(&top).cloned().collect();
         let mut files = self.read_files(here, "")?;
         files.extend(self.read_files(top, " at the repository's root")?);
+        let named = named_in(files.iter().find(|f| f.path == rack_project::MANIFEST_FILE).map(|f| f.data.as_slice()));
+        files.extend(self.read_files(self.named(&v.commit, named.iter().map(String::as_str), beside.iter())?, "")?);
         Ok((Tree::new(files), not_held))
     }
 

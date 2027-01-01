@@ -37,7 +37,7 @@ pub const LIBRARIES_RACK: &str = "0.433.0";
 /// The first rack that takes files of terms by the names that people give them ([`CanKind::Terms`]).
 pub const TERMS_RACK: &str = "0.492.0";
 
-/// The first rack that takes from a can's rack.toml with which features, edition and variables it is compiled ([`CanKind::Settings`]).
+/// The first rack that takes from a can's rack.toml with which features, edition and variables it is compiled, and which licence files it has from elsewhere ([`CanKind::Settings`]).
 pub const SETTINGS_RACK: &str = "0.500.0";
 
 /// The field of a record that says which rack it needs.
