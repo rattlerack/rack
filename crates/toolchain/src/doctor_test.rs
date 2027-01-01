@@ -156,7 +156,7 @@ fn doctor_names_an_old_kernel() {
     fs::create_dir(&base).unwrap();
     let cgroups = std::sync::Arc::new(rack_bazel::Cgroups::at(base.clone()));
     f.m.host.cgroups = Box::new(move || Ok(base.clone()));
-    f.m.host.sandbox = Box::new(move |_| Ok(rack_bazel::Sandbox { bwrap: "/nonexistent".into(), self_exe: "/nonexistent".into(), cgroups: cgroups.clone(), scratches: "/nonexistent".into() }));
+    f.m.host.sandbox = Box::new(move |scratches| Ok(rack_bazel::Sandbox { bwrap: "/nonexistent".into(), self_exe: "/nonexistent".into(), cgroups: cgroups.clone(), scratches: scratches.into() }));
     let r = f.m.doctor(&Cancel::new());
     assert_eq!(check_of(&r, "cgroups").status, PASS);
     let got = check_of(&r, "sandbox");
@@ -196,7 +196,7 @@ fn doctor_names_a_folder_closed_to_roots_sandbox() {
     let cgroups = std::sync::Arc::new(rack_bazel::Cgroups::at(base.clone()));
     f.m.host.cgroups = Box::new(move || Ok(base.clone()));
     let program = rack.clone();
-    f.m.host.sandbox = Box::new(move |_| Ok(rack_bazel::Sandbox { bwrap: "/nonexistent".into(), self_exe: program.clone(), cgroups: cgroups.clone(), scratches: "/nonexistent".into() }));
+    f.m.host.sandbox = Box::new(move |scratches| Ok(rack_bazel::Sandbox { bwrap: "/nonexistent".into(), self_exe: program.clone(), cgroups: cgroups.clone(), scratches: scratches.into() }));
     let toolchain = f.m.dirs.toolchain("0.1.0");
     let store = toolchain.parent().unwrap().to_path_buf();
     let mode = |dir: &Path, mode| fs::set_permissions(dir, fs::Permissions::from_mode(mode)).unwrap();

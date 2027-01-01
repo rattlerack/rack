@@ -162,12 +162,13 @@ mod tests {
     }
 
     // The runner sees each harness end as it does, by a status or by a signal, and a test that goes on is told of once, while it runs.
+    // The signal is one that leaves no core: a system may take longer over a core than a test here may take.
     #[test]
     fn a_test_that_takes_long_is_told_of_and_not_ended() {
         let runner = "while read -r id name _; do\n  status=0; { \"$1\" $id; } 2> /dev/null || status=$?\n  echo \"$name $status $4\"\ndone < \"$3\"\nexit 3";
-        let harness = "case $1 in 0) exit 50 ;; 1) sleep 2.5; exit 51 ;; 2) kill -ILL $$ ;; *) exit 52 ;; esac";
+        let harness = "case $1 in 0) exit 50 ;; 1) sleep 2.5; exit 51 ;; 2) kill -KILL $$ ;; *) exit 52 ;; esac";
         let (passed, said, slow) = ran("slow", None, PROGRAM, runner, harness);
-        assert_eq!((passed, said.as_str()), (false, "wire::adds 50 9\nwire::adds_twice 51 9\nwire::tests::sinks 132 9\nwire::slow 52 9\n"));
+        assert_eq!((passed, said.as_str()), (false, "wire::adds 50 9\nwire::adds_twice 51 9\nwire::tests::sinks 137 9\nwire::slow 52 9\n"));
         assert_eq!(slow.as_deref(), Some("wire::adds_twice\n"));
     }
 
