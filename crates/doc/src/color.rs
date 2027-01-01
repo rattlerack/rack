@@ -113,8 +113,8 @@ fn links(tokens: &[Lexed], leads: &dyn Leads) -> Vec<(usize, String)> {
             end += 2;
             path.push(text(end).to_string());
         }
-        // What follows these is the name that is declared, and so is what a `:` follows; an attribute's words are its own.
-        let declares = matches!(before(1), "fn" | "struct" | "enum" | "union" | "trait" | "type" | "static" | "mod" | "ghost" | "." | "!") || (before(1) == "const" && before(2) != "*") || (before(1) == "[" && before(2) == "#");
+        // What follows these is the name that is declared, a clause's among them, and so is what a `:` follows; an attribute's words are its own.
+        let declares = matches!(before(1), "ensures" | "requires" | "fn" | "struct" | "enum" | "union" | "trait" | "type" | "static" | "mod" | "ghost" | "." | "!") || (before(1) == "const" && before(2) != "*") || (before(1) == "[" && before(2) == "#");
         if !declares && !is_keyword(&tokens[solid[end]]) && text(end + 1) != ":" {
             out.extend(leads.item(&path).map(|to| (solid[end], to)));
         }

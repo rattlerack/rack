@@ -159,6 +159,14 @@ fn a_type_leads_to_its_item_when_the_source_settles_which_it_is() {
     assert!(html.contains("<a href=\"/cans/lib/1.0.0/docs#struct.Thing\">Thing</a>") && html.contains("href=\"/cans/user/1.0.0/source/src/lib.rt#L2\""), "{html}");
 }
 
+/// The name of a clause is its own, whatever function has the same.
+#[test]
+fn the_name_of_a_clause_is_no_link() {
+    let shelf = Shelf::new(Place::Site, vec![subject("x", &[("src/lib.rt", "pub fn sum(x: u8) -> u8\n    requires io { ⊤ }\n    ensures sum { ⊤ }\n{ x }\npub fn io() {}\npub fn of(s: [u8; sum(1)]) {}\n")])]).unwrap();
+    let html = shelf.draw("x", "1.0.0", Page::Reference).into_string();
+    assert!(html.contains("<span class=\"k\">requires</span> io { ⊤ }\n    <span class=\"k\">ensures</span> sum { ⊤ }") && html.contains("<a href=\"#fn.sum\">sum</a>("), "{html}");
+}
+
 fn whole_small(pages: &Pages) {
     assert!(pages.contains_key(INDEX) && pages.contains_key("style.css"));
     for (file, html) in pages.iter().filter(|(f, _)| f.ends_with(".html")) {
