@@ -189,12 +189,13 @@ fn install_for_everybody(s: &Scripted, namespaces: bool) -> Result<(InstallResul
 }
 
 fn put_for_everybody(s: &Scripted, built: InstallResult, namespaces: bool) -> Result<(InstallResult, LeaveGiven)> {
-    let (mut from, mut to) = std::io::pipe().unwrap();
+    let (from, mut to) = std::io::pipe().unwrap();
     std::thread::scope(|threads| {
-        threads.spawn(move || {
-            hand_over(&mut to, &built).unwrap();
-        });
+        // The reading end goes when this ends, by a panic too: what writes more than a pipe holds would else wait for a reader for ever.
+        let mut from = from;
+        let written = threads.spawn(move || hand_over(&mut to, &built));
         let taken = s.on(|e, _| Ok(take_over(e, &mut from))).0?.unwrap();
+        written.join().unwrap().unwrap();
         s.on(|e, _| install_for_all(e, taken, namespaces)).0
     })
 }
