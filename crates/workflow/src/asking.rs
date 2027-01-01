@@ -286,8 +286,16 @@ struct Step<'a> {
     with_tests: bool,
     /// Makes its interface, and does not only read it.
     makes: bool,
-    /// What its build script left the last time that it ran is there.
+    /// The options of what its rack.toml says of how it is compiled, and of what its build script left the last time that it ran.
     ran: Vec<String>,
+}
+
+/// The compiler's options for what a crate's rack.toml says of how it is compiled, as Rattle's rule gives them.
+fn settings(m: &rack_schema::Manifest) -> Vec<String> {
+    let features = m.crate_features.iter().map(|f| ("--feature", f.clone()));
+    let edition = m.crate_edition.iter().map(|e| ("--edition", e.clone()));
+    let env = m.crate_env.iter().map(|(name, value)| ("--env", format!("{name}={value}")));
+    features.chain(edition).chain(env).flat_map(|(option, value)| [option.to_string(), format!("{}/{value}", m.name)]).collect()
 }
 
 struct Run<'a> {
@@ -414,7 +422,7 @@ impl Run<'_> {
         for c in order {
             let can = &cans[&c.name];
             let below = can.manifest.is_made_of(ReadFrom::Registry).filter(|n| cans.contains_key(*n)).map(String::as_str).collect();
-            steps.push(Step { folder: &c.name, name: c.name.clone(), root: self.root(&c.name, "lib"), libraries: can.shown.given.own, below, with_tests: false, makes: true, ran: self.left_by(&c.name, &c.name)? });
+            steps.push(Step { folder: &c.name, name: c.name.clone(), root: self.root(&c.name, "lib"), libraries: can.shown.given.own, below, with_tests: false, makes: true, ran: [settings(&can.manifest), self.left_by(&c.name, &c.name)?].concat() });
         }
         self.steps(&steps).map(drop)
     }
@@ -474,7 +482,7 @@ impl Run<'_> {
         let mut given = of_proofs;
         let mut first = None;
         if m.is_built() {
-            let (root, ran) = (m.root(&self.st.top), self.left_by(m.package(), name)?);
+            let (root, ran) = (m.root(&self.st.top), [settings(&m.manifest), self.left_by(m.package(), name)?].concat());
             let step = |libraries, tests: bool, makes| Step { folder: name, name: name.clone(), root: root.clone(), libraries, below: if tests { with_tests.clone() } else { own.clone() }, with_tests: tests, makes, ran: ran.clone() };
             // The crate and its tests are read in one go, since most ask for nothing.
             let mut read: BTreeMap<(Vec<&str>, bool), Option<String>> = BTreeMap::new();

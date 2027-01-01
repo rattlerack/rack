@@ -105,7 +105,8 @@ impl Within {
                     format!("rack gives {subject} no variable{} as it is compiled: read it as the script runs, with `std::env::var`", name.map(|n| format!(" {n}")).unwrap_or_default())
                 } else {
                     let none = name.map_or("this is none of them".into(), |n| format!("{n} is none of them"));
-                    format!("rack gives a crate no variables but those of its build script, and {none}: have {} print `cargo::rustc-env={set}=VALUE`", self.at(SCRIPT_FILE))
+                    let manifest = if self.of == Named::Packaged { "the recipe".into() } else { self.at(MANIFEST_FILE) };
+                    format!("rack gives a crate no variables but those of its `[crate-env]` and its build script, and {none}: write `{set} = \"VALUE\"` in [crate-env] of {manifest}, or have {} print `cargo::rustc-env={set}=VALUE`", self.at(SCRIPT_FILE))
                 }
             }
             Lack::AnttLibrary(name) if self.is_can() => self.broken(&format!("its proofs import `{name}`, and rack gives no AnTT library beside Rattle's")),

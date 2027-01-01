@@ -397,7 +397,7 @@ If the crate is listed already, go to [Submit its next version](#submit-its-next
    The author's licences and notices go into the can as they are, those at the root of the repository too, and `rack can list` says so of each. Nothing has to change in the author's repository for them.
    The author's own Bazel files are left out, and nothing is written in the clone. The `--out` folder must be new or empty.
    What the author says in `BUILD.bazel` and your recipe does not may refuse the can: each line of the message names what to do about one such thing. Most need a line in the recipe, such as
-   `const-eval = true`. For one that rack has no line for, such as `processor`, read in the author's sources what the crate does without it. If the can is right so, add
+   `const-eval = true`, or `crate-features = ["simd"]` for [a feature that the author sets](../reference/cli.md#how-a-crate-is-compiled). For one that rack has no line for, such as `processor`, read in the author's sources what the crate does without it. If the can is right so, add
    `--leave-out processor`, and say it in your pull request. [The reference](../reference/registry.md#what-the-authors-buildbazel-says) has the whole list.
 5. Make `cans/NAME.toml` and add the category as [for any new can](#submit-it), with the table from `~/prepared/version.toml`. The `owner` of the entry is the
    author, whoever opens the pull request.

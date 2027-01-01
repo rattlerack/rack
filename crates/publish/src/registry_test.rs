@@ -415,6 +415,33 @@ fn test_a_can_says_that_its_files_of_terms_need_a_later_rack() {
     assert_eq!(needs, [("crumbs", rack_schema::TERMS_RACK), ("gnu", rack_schema::FIRST_RACK), ("hexbite", rack_schema::TERMS_RACK), ("tincan", rack_schema::TERMS_RACK)]);
 }
 
+// A can whose rack.toml says with which features, edition or variables it is compiled is built with just those: its archive has them in both files, and
+// one that says another value in either is refused. A rack from before is told which one it needs.
+#[test]
+fn test_a_can_says_what_it_is_compiled_with() {
+    let mut f = Fixture::new();
+    let of = |f: &Fixture, edition: &str| {
+        let tree = lib_tree(&f.toolchain.manifest, "hexbite", "1.0.0", &[]);
+        let mut m = Manifest::parse(tree.get(rack_project::MANIFEST_FILE).unwrap()).unwrap();
+        m.crate_features = ["fast".to_string()].into();
+        m.crate_edition = Some(edition.into());
+        m.crate_env = [("WORD".to_string(), "a b".to_string())].into();
+        let build = rack_project::generate_build(&m, tree.shows()).unwrap();
+        tree.set(rack_project::MANIFEST_FILE, m.text().as_bytes()).set(rack_project::BUILD_FILE, &build)
+    };
+    let (good, other) = (of(&f, "2021"), of(&f, "2018"));
+    for file in [rack_project::MANIFEST_FILE, rack_project::BUILD_FILE] {
+        let mixed = good.set(file, other.get(file).unwrap());
+        assert_eq!(check_can(&mixed, &f.toolchain.manifest).err().map(|e| rule_of(&e)), Some(RULE_GENERATED.to_string()), "{file} of another edition");
+    }
+    let s = f.submit(&good, "alice", None);
+    let r = f.publish(&s);
+    assert_eq!(r.kinds.into_iter().collect::<Vec<_>>(), [rack_schema::CanKind::Settings]);
+    f.reopen();
+    let needs: Vec<_> = f.state.ledger.cans("", 1, String::new(), None).needs.iter().map(|n| (n.name.clone(), n.rack.clone())).collect();
+    assert_eq!(needs, [("hexbite".to_string(), rack_schema::SETTINGS_RACK.to_string())]);
+}
+
 // A can in a folder of its repository publishes as one at the root does, and what the release
 // records of its source leads to it.
 #[test]

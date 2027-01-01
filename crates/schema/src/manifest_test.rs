@@ -106,6 +106,33 @@ fn large_is_off_unless_declared() {
     assert_eq!(edited(&text, add("tincan", "1.1.0")), text.replace("\"1.0.0\"", "\"1.1.0\""));
 }
 
+// How a crate is compiled is in its rack.toml only where its author says it, and reads back as it was written.
+#[test]
+fn features_edition_and_variables_are_read_and_written() {
+    let off = parse(DEMO).unwrap();
+    assert!(!off.has_settings() && !off.text().contains("crate-"), "{}", off.text());
+    let text = demo("\n[dep", "crate-features = [\"std\", \"a-b\"]\ncrate-edition = \"2021\"\n\n[crate-env]\nCARGO_PKG_VERSION = \"1.2.3\" # the author's\nEMPTY = \"\"\n\n[dep");
+    let on = parse(&text).unwrap();
+    assert!(on.has_settings() && on.crate_edition.as_deref() == Some("2021") && on.crate_env["CARGO_PKG_VERSION"] == "1.2.3");
+    assert_eq!(canon(&on), r#"{"crate-edition":"2021","crate-env":{"CARGO_PKG_VERSION":"1.2.3","EMPTY":""},"crate-features":["a-b","std"],"dependencies":{"tincan":"1.0.0"},"kind":"bin","name":"demo","schema":1,"toolchain":"0.1.0"}"#);
+    assert_eq!(parse(&on.text()).unwrap(), on);
+    assert_eq!(edited(&text, add("tincan", "1.1.0")), text.replace("\"1.0.0\"", "\"1.1.0\""));
+}
+
+// A variable that the compiler, rack or Bazel gives a value is no rack.toml's to set, nor one that its rule or the compiler would read otherwise.
+#[test]
+fn a_variable_that_is_given_is_refused_by_name() {
+    let of = |name: &str, value: &str| parse(&demo("\n[dep", &format!("\n[crate-env]\n{name} = {value}\n\n[dep")));
+    for name in ["PATH", "OUT_DIR", "RATTLE_TRUST", "RACK_INSTALL_DIR", "CARGO_FEATURE_STD", "CARGO_CFG_UNIX", "CARGO_MANIFEST_DIR", "BAZEL_X", "LD_PRELOAD", "DEP_Z_INCLUDE"] {
+        assert_eq!(of(name, "\"x\"").unwrap_err().to_string(), format!("line 8: crate-env.{name}: is a variable that the compiler, rack or Bazel sets itself, and rack.toml has no value for it"));
+    }
+    for (name, value, why) in [("\"A=B\"", "\"\"", "is not a variable's name"), ("1A", "\"\"", "is not a variable's name"), ("A", "'a\"b'", "on one line"), ("A", "'a\\b'", "on one line"), ("A", "\"a\\nb\"", "on one line"), ("A", "1", "must be a string, not integer")] {
+        let got = of(name, value).unwrap_err().to_string();
+        assert!(got.starts_with("line 8: crate-env.") && got.contains(why), "{name} = {value}: {got}");
+    }
+    assert!(of("PATHS", "\"$(location :x)\"").is_ok());
+}
+
 // Every refusal names the field, and its line when the file has it.
 #[test]
 fn refusals_name_the_field_and_its_line() {
@@ -144,6 +171,11 @@ fn refusals_name_the_field_and_its_line() {
         ("no licence expression", demo("\n[dep", "license = \"MIT/Apache-2.0\"\n[dep"), "line 6: license: \"MIT/Apache-2.0\" has \"MIT/Apache-2.0\", which is not an SPDX identifier"),
         ("string for a Boolean", demo("\n[dep", "const-eval = \"true\"\n[dep"), "line 6: const-eval: must be a boolean, not string"),
         ("a number for large", demo("\n[dep", "large = 4\n[dep"), "line 6: large: must be a boolean, not integer"),
+        ("one feature for a list", demo("\n[dep", "crate-features = \"std\"\n[dep"), "line 6: crate-features: must be an array of strings, not string"),
+        ("a feature that is no string", demo("\n[dep", "crate-features = [1]\n[dep"), "line 6: crate-features: must be an array of strings, not one with integer"),
+        ("a feature twice", demo("\n[dep", "crate-features = [\"a\", \"a\"]\n[dep"), "line 6: crate-features: names \"a\" twice"),
+        ("no feature's name", demo("\n[dep", "crate-features = [\"a b\"]\n[dep"), "line 6: crate-features: \"a b\" is not a feature's name"),
+        ("an edition that is none", demo("\n[dep", "crate-edition = \"2020\"\n[dep"), "line 6: crate-edition: \"2020\" is not one of 2015, 2018, 2021, 2024"),
         ("the rule's own spelling", demo("\n[dep", "const_eval = true\n[dep"), "line 6: const_eval: is not a known field"),
         ("not TOML", r#"{"schema":1}"#.to_string(), "line 1: "),
         ("an unfinished string", demo("\"bin\"", "\"bin"), "line 3: "),

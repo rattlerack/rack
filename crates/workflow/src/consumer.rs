@@ -555,7 +555,7 @@ fn lock_with(e: &Env, p: &Project, w: &Workspace, cat: &Catalog, toolchain_recor
         files.insert(member_path(&g.folder, BUILD_FILE), g.want_build.clone());
     }
     for m in &w.members {
-        if let Some(warning) = feature_warning(&p.dir.join(&m.folder), &m.folder)? {
+        if let Some(warning) = feature_warning(&m.manifest, &p.dir.join(&m.folder), &m.folder)? {
             e.progress.warning(warning);
         }
     }
@@ -575,15 +575,18 @@ fn lock_with(e: &Env, p: &Project, w: &Workspace, cat: &Catalog, toolchain_recor
     Ok(LockResult { toolchain: l.toolchain_id.clone(), catalog_sequence: l.catalog_sequence, cans: refs(&l.cans), lock_sha256: sha, not_taken })
 }
 
-/// What is said of a package whose code asks for a feature, by the first place that does: rack.toml has none to give, and the compiler takes the
+/// What is said of a package whose code asks for a feature, by the first place that does, where its rack.toml names none: the compiler takes the
 /// condition for false without a word. A build script may set such a condition itself.
-fn feature_warning(dir: &Path, folder: &str) -> Result<Option<String>> {
+fn feature_warning(m: &Manifest, dir: &Path, folder: &str) -> Result<Option<String>> {
+    if !m.crate_features.is_empty() {
+        return Ok(None);
+    }
     let Some((file, line, name)) = rack_project::project_asks_for_feature(dir)? else { return Ok(None) };
     let script = rack_project::project_has_script(dir)?.then(|| std::fs::read(dir.join(rack_project::SCRIPT_FILE))).transpose().map_err(|e| Error::wrap(Code::Io, e, format!("cannot read {}", rack_project::SCRIPT_FILE)))?;
     if script.is_some_and(|text| String::from_utf8_lossy(&text).contains("rustc-cfg=feature")) {
         return Ok(None);
     }
-    Ok(Some(format!("{}:{line}: rack has no features yet, so `feature = \"{name}\"` is false here, as any other is, and the code that needs it is left out", member_path(folder, &file))))
+    Ok(Some(format!("{}:{line}: `feature = \"{name}\"` is false here, and the code that needs it is left out, since {} names no features: `crate-features = [\"{name}\"]` there sets this one", member_path(folder, &file), member_path(folder, MANIFEST_FILE))))
 }
 
 /// What a resolution gives: the lock, its archives, the members' generated files, which name the cans below them that have foreign code, and what was

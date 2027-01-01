@@ -191,6 +191,26 @@ fn the_interfaces_of_the_cans_below_are_made_first() {
     assert!(at("'--crate-name' 'tool'") < at("'--crate-name' 'crc'") && first.contains("library/heap/heap.rti") && first.lines().filter(|l| l.contains("interface")).count() == 2, "{first}");
 }
 
+// The compiler is asked about each crate as a build compiles it: with the features, the edition and the variables of its rack.toml, each for that crate alone.
+#[test]
+fn the_compiler_is_asked_with_what_a_crate_is_compiled_with() {
+    let a = Asks::new();
+    let tool = rack_registrytest::Library::new("tool", "1.0.0", &[], "".into(), &["0.1.0"]);
+    a.s.f.publish(&[tool, rack_registrytest::Library::new("crc", "1.0.0", &[("tool", "1.0.0")], "use tool::one;\n".into(), &["0.1.0"])]);
+    let mut m = rack_project::read_manifest(&a.s.dir).unwrap();
+    m.dependencies.insert("crc".into(), "1.0.0".into());
+    m.crate_features = ["fast".to_string()].into();
+    m.crate_edition = Some("2021".into());
+    m.crate_env = [("WORD".to_string(), "a b".to_string())].into();
+    a.s.write("rack.toml", &m.text());
+    a.s.write("src/part.rt", "use arena::Arena;\n");
+    a.lock();
+    let scripts = a.scripts.lock().unwrap().join("\n");
+    let of = |name: &str| scripts.lines().filter(|l| l.contains(&format!("'--crate-name' '{name}'"))).map(String::from).collect::<Vec<_>>();
+    assert!(!of("app").is_empty() && of("app").iter().all(|l| l.contains("'--feature' 'app/fast' '--edition' 'app/2021' '--env' 'app/WORD=a b'")), "{scripts}");
+    assert!(!of("crc").is_empty() && of("crc").iter().all(|l| !l.contains("--feature") && !l.contains("--edition") && !l.contains("--env")), "{scripts}");
+}
+
 // A crate can be locked while it is being written. It keeps what it had, with what was asked for so far, and is told of.
 #[test]
 fn a_crate_that_does_not_compile_yet_keeps_what_it_had() {

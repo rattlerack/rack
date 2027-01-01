@@ -194,14 +194,14 @@ error: `alloc` is a library of the toolchain that BUILD.bazel does not give this
 | "is a library of the toolchain that this crate is given, and the name of something else in it" | A module of yours has the library's name. Write `self::heap` or `crate::heap` for yours. If you no longer use the library, `rack lock` takes it away |
 | "needs another crate's code or layout" | Set `const-eval` in `rack.toml`: [Use another crate in a constant](everyday-work.md#use-another-crate-in-a-constant) |
 | "the proof does not know the value of" a constant, as a hint | The same, in the crate that declares the constant: [A constant without a value](../reference/rattle-errors.md#an-open-goal-with-a-constant-that-has-no-value) |
-| "rack gives a crate no variables but those of its build script" | `env!` finds only what a `build.rt` sets, and not `CARGO_PKG_VERSION`: [What a build script says](../reference/cli.md#build-scripts) |
+| "rack gives a crate no variables but those of its `[crate-env]` and its build script" | `env!` finds only these, and no `CARGO_PKG_VERSION` by itself. Write it in `rack.toml`: [How a crate is compiled](../reference/cli.md#how-a-crate-is-compiled). Or have a `build.rt` set it: [What a build script says](../reference/cli.md#build-scripts) |
 | "rack gives no AnTT library beside Rattle's" | Copy the files that you need of the other library into `proofs/` |
 | "rest on the axiom" | Prove it without the axiom: rack accepts none, that of the excluded middle included |
 | "Rattle's `alloc` has no `string`" | Take it from where the message says. Rattle's library [is not Rust's](../explanation/rattle-for-rust-programmers.md) |
 | "the can NAME is broken" | Nothing in your code is wrong, and no edit of it helps. Use another version of the can, and tell its author what the message says |
 
-**"rack has no features yet"**, a warning of `rack lock`: a `.rs` file has code under `#[cfg(feature = "..")]`. rack sets none of Cargo's features, so that code is left out, and nothing else says so. The
-warning names the first place in each crate. [Move a Rust crate](move-a-rust-crate.md) says how to keep such code.
+**"`feature = ".."` is false here"**, a warning of `rack lock`: a `.rs` file has code under `#[cfg(feature = "..")]`. The crate's `rack.toml` names no features, so that code is left out, and nothing else says so. The
+warning names the first place in each crate. Name the features that you want in [`crate-features`](../reference/cli.md#how-a-crate-is-compiled).
 
 **A test**: each test that failed is named, with the runner's reason, what the test printed and where the
 project declares it:

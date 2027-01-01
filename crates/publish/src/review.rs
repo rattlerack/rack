@@ -280,7 +280,7 @@ fn shown_kinds(can: &crate::policy::Can) -> std::collections::BTreeSet<CanKind> 
     // A rack that takes a can with a build script takes any file in it.
     let files = can.tree.files.iter().filter(|f| rack_licenses::terms(&f.path).is_some()).map(|f| rack_licenses::TermsFile::of(&f.path)).collect::<Vec<_>>();
     let terms = can.tree.get(rack_project::SCRIPT_FILE).is_none() && rack_licenses::names_terms(&licence, &files);
-    programs.then_some(CanKind::Programs).into_iter().chain(can.has_libraries.then_some(CanKind::Libraries)).chain(terms.then_some(CanKind::Terms)).collect()
+    programs.then_some(CanKind::Programs).into_iter().chain(can.has_libraries.then_some(CanKind::Libraries)).chain(can.manifest.has_settings().then_some(CanKind::Settings)).chain(terms.then_some(CanKind::Terms)).collect()
 }
 
 /// Refuses an entry that names another source or archive for a published version than the ledger has.

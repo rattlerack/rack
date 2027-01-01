@@ -1031,6 +1031,7 @@ packets = "1.0.0"
 | `const-eval` | `true` lets a constant or a static [use another crate's code and layout](../how-to/everyday-work.md#use-another-crate-in-a-constant), and lets proofs know its value. `rack init` writes it, and `rack lock` adds it where the file has no line for it. For a crate that has no use for it, it changes nothing. `false` turns it off, and stays |
 | `large` | `true` when [proving the crate takes more memory than there is](../how-to/troubleshoot.md#a-limit-that-stops-a-build): its theorem is then proved with 4 threads in place of 12, and no other theorem beside it, and in a workspace the crate has [a build of its own](#large-members). It changes nothing of what is proved; may be left out when it is `false`. It needs rack 0.337 or newer, and so does whoever uses [a published can with it](registry.md#a-can-with-a-key-that-an-older-rack-does-not-know) |
 | `links` | for a crate with a [build script](#build-scripts): [the C library that it alone brings](#one-crate-for-each-c-library), such as `"z"` for libz, of letters, digits, `_` and `-`; may be left out |
+| `crate-features`, `crate-edition`, `crate-env` | [how the crate is compiled](#how-a-crate-is-compiled); each may be left out |
 | `dependencies` | each direct dependency's minimum [version](#versions), by name, in any number; may be left out |
 | `build-dependencies` | the same for the cans that [the build script](#build-scripts) uses. One of them may be in either of the other tables too |
 | `test-dependencies` | the same for the cans that [only the tests need](#cans-for-the-tests-alone); a can is here or in `dependencies`, not in both. It needs rack 0.320 or newer |
@@ -1039,6 +1040,33 @@ rack refuses any other key, a key given twice and a value of the wrong type, nam
 `rack add`, `remove`, `update` and `toolchain use` change only the entry they are about: the layout and the
 comments stay as you wrote them. The lock names the manifest by its content, so spacing, key order and
 comments never make it stale, and neither does the project's own `version`; any other changed value does.
+
+### How a crate is compiled
+
+Three lines say what Cargo or the author's own `BUILD.bazel` would. They do no more than `crate_features`, `crate_edition` and `crate_env` do there:
+
+```toml
+crate-features = ["std", "simd"]
+crate-edition = "2021"
+
+[crate-env]
+CARGO_PKG_VERSION = "1.2.3"
+```
+
+| Line | What it does |
+|---|---|
+| `crate-features` | each is true in `cfg(feature = "..")` in the crate's `.rs` files, and the crate's [build script](#build-scripts) finds `CARGO_FEATURE_` with its name. Without the line none is true, and code under one is left out. At most 64, each of letters, digits, `_`, `-`, `+` and `.` |
+| `crate-edition` | the edition that the crate's `.rs` files were written for: `"2015"`, `"2018"`, `"2021"` or `"2024"`. Before 2024 some temporaries, such as a lock's guard, are dropped later. Without the line the rules are those of 2024 |
+| `crate-env` | what `env!` and `option_env!` find, beside what the crate's build script gives them. At most 64, each value one line of at most 1024 bytes without `"` and `\` |
+
+They are for this crate alone, and for its tests: nobody who uses the crate can choose others. `rack lock` writes them into `BUILD.bazel`, which a can has too, so whoever takes the can builds and proves the crate with the same.
+
+`crate-env` cannot name a variable that the compiler, rack or Bazel sets itself. These are refused:
+
+- `CARGO_MANIFEST_DIR`, `CARGO_MANIFEST_LINKS`, `CARGO_MANIFEST_PATH`, `CC`, `DEBUG`, `HOME`, `HOST`, `NUM_JOBS`, `OPT_LEVEL`, `OUT_DIR`, `PATH`, `PROFILE`, `RUSTC`, `RUSTFLAGS`, `TARGET`, `TEST_TMPDIR` and `TMPDIR`;
+- every name that begins with `BAZEL_`, `CARGO_CFG_`, `CARGO_FEATURE_`, `DEP_`, `DYLD_`, `LD_`, `RACK_` or `RATTLE_`.
+
+These lines need rack 0.500 or newer, and so does whoever uses [a can with one of them](registry.md#a-can-that-an-older-rack-does-not-list).
 
 ### Versions
 
@@ -1143,7 +1171,7 @@ below run too, and first.
 
 **What it is told.** It starts in the crate's folder, with `OUT_DIR`, [`RACK_INSTALL_DIR`](#files-beside-an-installed-program), `CARGO_MANIFEST_DIR`, `TARGET`, `HOST`, `NUM_JOBS`, `PROFILE`, `OPT_LEVEL`, `DEBUG`,
 `CARGO_PKG_NAME`, `CARGO_PKG_VERSION` with its `_MAJOR`, `_MINOR`, `_PATCH` and `_PRE`, and `CARGO_CFG_UNIX`, `CARGO_CFG_PANIC` and `CARGO_CFG_TARGET_` with `ARCH`, `OS`,
-`ENV`, `FAMILY`, `VENDOR`, `ENDIAN` and `POINTER_WIDTH`. A crate with `links` finds its library in `CARGO_MANIFEST_LINKS`, and a crate that uses
+`ENV`, `FAMILY`, `VENDOR`, `ENDIAN` and `POINTER_WIDTH`. Each of the crate's [features](#how-a-crate-is-compiled) is a variable that begins with `CARGO_FEATURE_`. A crate with `links` finds its library in `CARGO_MANIFEST_LINKS`, and a crate that uses
 one finds [what that says of it](#one-crate-for-each-c-library) in variables that start with `DEP_`.
 
 **What it says.** Of the lines that it prints, rack reads those that start with `cargo::`, or `cargo:` as Cargo first had it:
