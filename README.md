@@ -4,6 +4,50 @@ rack is a community-made package manager and build tool for [Rattle](https://rat
 research language for programs with checked proofs. With it come a prebuilt, pinned Rattle toolchain, a registry of Rattle crates, and Bazel
 builds that check your proofs.
 
+## Install
+
+On a Mac with Apple silicon and macOS 27 or later, with [Homebrew](https://brew.sh), which may ask whether to trust
+`rattlerack/tap/rack`: press `y`.
+
+```sh
+brew install rattlerack/tap/rack
+```
+
+```sh
+rack setup
+```
+
+On Ubuntu 24.04, Debian 12 or Debian 13, on x86-64. If you are root, leave `sudo` out.
+
+```sh
+sudo apt update && sudo apt install -y curl gnupg
+```
+
+```sh
+curl -fsSL https://release.rattlerack.com/packages/keys/repo-signing-prod.asc \
+  | sudo gpg --dearmor -o /usr/share/keyrings/rattlerack.gpg
+echo 'deb [signed-by=/usr/share/keyrings/rattlerack.gpg] https://release.rattlerack.com/packages/apt stable main' \
+  | sudo tee /etc/apt/sources.list.d/rattlerack.list
+sudo apt update && sudo apt install rack
+```
+
+```sh
+systemctl --user start dbus.socket
+rack setup
+```
+
+`rack setup` installs the Rattle toolchain, prebuilt. Open a new shell after it, then make, build and run a first program:
+
+```sh
+rack init demo --kind bin
+cd demo
+rack lock
+rack build
+rack run
+```
+
+`rack build` checks the program's proofs before there is an executable.
+
 **[Install Rattle on Linux and macOS](https://rattlerack.com/install)** · [Tutorial](https://rattlerack.com/docs/tutorials/first-program) ·
 [Rattle crates](https://rattlerack.com/cans) · [Documentation](https://rattlerack.com/docs)
 
@@ -11,16 +55,11 @@ A **can**, short for rattle can, is a Rattle crate published in rack's registry:
 specifications and proofs, in one archive that never changes. The registry checks every proof
 before it publishes one, and `rack verify` checks them all again on your machine.
 
-> **Warning: experimental research software.** Rattle is an experimental
-> research language and toolchain. Its upstream is a research preview that is
-> not maintained and does not accept contributions, and its maintainers caution
-> against production use and against running untrusted code. RattleRack
-> distributes that research toolchain as it is: it does not make Rattle
-> production-safe, repairs no upstream proof holes, and gives no production
-> guarantee.
+> **Experimental research software.** Rattle is a research preview that its authors do not maintain and take no
+> contributions to, and they caution against using it in production or on untrusted code. RattleRack distributes it as it is: it
+> repairs no upstream proof holes, does not make Rattle production-safe, and gives no production guarantee.
 
-> **Not affiliated.** RattleRack is independent, community-operated tooling. It
-> is not affiliated with or endorsed by Rattle's authors: it is not an
+> **Not affiliated with Anthropic.** RattleRack is independent and community-operated, and not endorsed by Rattle's authors. rack is not an
 > Anthropic product, and its registry is not an official Rattle registry.
 
 ## Documentation

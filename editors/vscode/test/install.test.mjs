@@ -1,4 +1,4 @@
-// What installs rack on each system, held to the install page.
+// What installs rack on each system, in the extension and in rack's README, held to the install page.
 
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -9,14 +9,29 @@ const system = more => ({ platform: 'linux', arch: 'x64', release: '', root: fal
 const release = (id, version, name) => `PRETTY_NAME="${name}"\nID=${id}\nVERSION_ID="${version}"\nID_LIKE=debian\n`;
 const debian = release('debian', '13', 'Debian GNU/Linux 13 (trixie)');
 
+const textOf = path => readFileSync(new URL(`../../../${path}`, import.meta.url), 'utf8');
+/** The blocks of commands in a text, and the commands of blocks, one that is broken over lines being one. */
+const blocksOf = text => [...text.matchAll(/^```sh\n([\s\S]*?)^```$/gm)].map(m => m[1].trim());
+const commandsOf = blocks => blocks.flatMap(b => b.replaceAll(/ \\\n +/g, ' ').split('\n'));
+const onAMac = () => blocksOf(/^## Install on a Mac\n([\s\S]*?)^## /m.exec(textOf('docs/how-to/install-rack.md'))[1]);
+
 test('a Mac is given the commands of the install page', () => {
-	const page = readFileSync(new URL('../../../docs/how-to/install-rack.md', import.meta.url), 'utf8');
-	const [, section] = /^## Install on a Mac\n([\s\S]*?)^## /m.exec(page);
-	const commands = [...section.matchAll(/^```sh\n([\s\S]*?)^```$/gm)].flatMap(m => m[1].trim().split('\n'));
-	assert.deepEqual(MAC, commands);
+	assert.deepEqual(MAC, commandsOf(onAMac()));
 	assert.deepEqual(wayFor(system({ platform: 'darwin', arch: 'arm64', brew: '' })), { line: 'brew install rattlerack/tap/rack && rack setup' });
 	// Where the PATH lacks Homebrew's folder, it lacks the new rack too.
 	assert.deepEqual(wayFor(system({ platform: 'darwin', arch: 'arm64', brew: '/opt/homebrew/bin/' })), { line: '/opt/homebrew/bin/brew install rattlerack/tap/rack && /opt/homebrew/bin/rack setup' });
+});
+
+test('the README gives the commands of the install page for each system, before its warnings', () => {
+	const readme = textOf('README.md'), install = readme.indexOf('\n## Install\n'), warnings = readme.indexOf('\n> **');
+	assert.ok(install > 0 && install < warnings, 'the warnings come after the section Install');
+	const [, mac, linux] = /^On a Mac ([\s\S]*?)^On Ubuntu ([\s\S]*?)^`rack setup` installs /m.exec(readme.slice(install, warnings));
+	assert.deepEqual(blocksOf(mac), onAMac());
+	assert.deepEqual(commandsOf(blocksOf(linux)), APT);
+	// What is pasted after an install, in one block with it, answers what Homebrew or apt asks.
+	for (const block of blocksOf(linux)) {
+		assert.doesNotMatch(block, /install .*\n/);
+	}
 });
 
 test('on a Mac, the page and the panel say what Homebrew may ask, and which key goes on', () => {
