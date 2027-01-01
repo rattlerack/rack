@@ -162,6 +162,7 @@ error: a proof does not check: //:wire.tests (RattleTheorem)
       -- The hypotheses hold, and the goal fails, where it asks for `n ≤ 16777216`, at `n` = `16777217`
   exitCode: 1
   log: /home/you/.cache/rattlerack/projects/wire-3f9a1c0b7d2e4a58/reports/build.log
+  to read it whole: less "$(rack path log)"
 ```
 
 [Rattle error messages and open goals](../reference/rattle-errors.md) has the messages by their words. If the goal is false, fix the code or its contract. If it is true, answer it by its name in `proofs/`: the log has the
@@ -212,6 +213,7 @@ error: tests failed: //:wire_test failed
     it gave no message or line: outside an unconfined crate a failed assertion, a `panic!` and an `abort()` all end a test so, and rack cannot tell which it was. A failed `expect("…")` prints its text
   exitCode: 3
   log: /home/you/.cache/rattlerack/projects/wire-3f9a1c0b7d2e4a58/reports/test.log
+  to read it whole: less "$(rack path log)"
 ```
 
 Outside an unconfined crate, Rattle's `assert!`, `assert_eq!` and `panic!` print neither a message nor their

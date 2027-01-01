@@ -40,12 +40,11 @@ struct Shown {
     what: String,
     since: Instant,
     began: Instant,
-    took: Duration,
 }
 
 impl Shown {
     fn new(step: &'static str, now: Instant) -> Shown {
-        Shown { step, is: Is::Waiting, count: None, furthest: 0.0, what: String::new(), since: now, began: now, took: Duration::ZERO }
+        Shown { step, is: Is::Waiting, count: None, furthest: 0.0, what: String::new(), since: now, began: now }
     }
 }
 
@@ -56,8 +55,6 @@ struct State {
     about: Vec<String>,
     began: Instant,
     steps: Vec<Shown>,
-    /// The step a person selected; until then the one that runs is.
-    selected: Option<usize>,
     log: VecDeque<String>,
     show_log: bool,
     waiting: Option<(String, Instant)>,
@@ -65,7 +62,7 @@ struct State {
 
 impl State {
     fn new(title: String, steps: &[&'static str], show_log: bool, now: Instant) -> State {
-        State { title, about: vec![], began: now, steps: steps.iter().map(|s| Shown::new(s, now)).collect(), selected: None, log: VecDeque::new(), show_log, waiting: None }
+        State { title, about: vec![], began: now, steps: steps.iter().map(|s| Shown::new(s, now)).collect(), log: VecDeque::new(), show_log, waiting: None }
     }
 
     /// The step of this name, which a command with other steps than it declared gets after those begun.
@@ -96,11 +93,11 @@ impl State {
             }
             Event::Done { step, result } => {
                 let s = self.step(step, now);
-                (s.is, s.what, s.count, s.took) = (Is::Done, result.clone(), None, now - s.began);
+                (s.is, s.what, s.count) = (Is::Done, result.clone(), None);
             }
             Event::Failed { step } => {
                 let s = self.step(step, now);
-                (s.is, s.count, s.took) = (Is::Failed, None, now - s.began);
+                (s.is, s.count) = (Is::Failed, None);
             }
             Event::About(what) => self.about = what.clone(),
             Event::Waiting { what } => self.waiting = Some((what.clone(), now)),
@@ -117,18 +114,9 @@ impl State {
         }
     }
 
-    /// The step the pointer is at.
-    fn at(&self) -> Option<usize> {
-        self.selected.or_else(|| self.steps.iter().rposition(|s| s.is != Is::Waiting))
-    }
-
     fn press(&mut self, key: Key) {
-        let last = self.steps.len().saturating_sub(1);
-        match (key, self.at()) {
-            (Key::Char('l'), _) if !self.log.is_empty() => self.show_log = !self.show_log,
-            (Key::Up, Some(at)) if at > 0 => self.selected = Some(at - 1),
-            (Key::Down, Some(at)) if at < last => self.selected = Some(at + 1),
-            _ => {}
+        if key == Key::Char('l') && !self.log.is_empty() {
+            self.show_log = !self.show_log;
         }
     }
 
@@ -141,7 +129,8 @@ impl State {
         }
         let mut rows = vec![head.right(room, Paint::Aside, &time_text((now - self.began).as_secs()))];
         let pad = self.steps.iter().map(|s| width(s.step)).max().unwrap_or(0).max(9) + 3;
-        let at = self.at();
+        // The pointer is at the step that runs, or at the last that did.
+        let at = self.steps.iter().rposition(|s| s.is != Is::Waiting);
         for (i, s) in self.steps.iter().enumerate() {
             let (mark, paint) = match s.is {
                 Is::Waiting => (style.mark("·", "."), Paint::Aside),
@@ -155,9 +144,6 @@ impl State {
                 Is::Running => running(row, s, style, room, now),
                 _ => row.with(Paint::Aside, &s.what),
             });
-            if self.selected == Some(i) {
-                rows.extend(detail(s, style, now).map(|d| Row::new().with(Paint::Plain, &" ".repeat(pad + 3)).with(Paint::Aside, &d)));
-            }
         }
         if let Some((what, since)) = &self.waiting {
             let waited = time_text((now - *since).as_secs());
@@ -175,13 +161,6 @@ impl State {
         let mut keys = vec!["Ctrl-C cancel"];
         if !self.log.is_empty() {
             keys.push(if self.show_log { "l hide log" } else { "l log" });
-        }
-        let at = self.at();
-        match (at.is_some_and(|a| a > 0), at.is_some_and(|a| a + 1 < self.steps.len())) {
-            (true, true) => keys.push(style.mark("↑ ↓ step", "Up/Down step")),
-            (true, false) => keys.push(style.mark("↑ step", "Up step")),
-            (false, true) => keys.push(style.mark("↓ step", "Down step")),
-            (false, false) => {}
         }
         keys.join(style.dot())
     }
@@ -215,18 +194,6 @@ fn running(mut row: Row, s: &Shown, style: Style, room: usize, now: Instant) -> 
         }
     }
     row.with(Paint::Aside, &what)
-}
-
-/// What a selected step says beside its row.
-fn detail(s: &Shown, style: Style, now: Instant) -> Option<String> {
-    let took = time_text(s.took.as_secs());
-    match s.is {
-        Is::Waiting => None,
-        Is::Running if s.what.is_empty() => Some(format!("for {}", time_text((now - s.began).as_secs()))),
-        Is::Running => Some(format!("for {}{}{}", time_text((now - s.began).as_secs()), style.dot(), s.what)),
-        Is::Done => Some(format!("took {took}")),
-        Is::Failed => Some(format!("failed after {took}")),
-    }
 }
 
 struct Shared {
@@ -356,7 +323,7 @@ mod tests {
                 " ✓ inputs      lock, toolchain and 2 cans checked",
                 "›◐ build       ━━━━━━━━━━━━━━━━━━━━━━────────────── 128 of 209   Checking the theorem of @wire//:wire · 18 s",
                 " · result      ",
-                " Ctrl-C cancel · ↑ ↓ step",
+                " Ctrl-C cancel",
             ]
         );
     }
@@ -390,13 +357,17 @@ mod tests {
         assert_eq!(bar(&[began, count(50, 100), count(51, 400)]), half);
     }
 
+    // The steps show where the command is: no arrow key does anything, and none is offered.
     #[test]
-    fn a_selected_step_says_more_and_the_log_opens() {
+    fn l_opens_the_log_and_the_arrows_do_nothing() {
         let mut events = build();
         events.push((55, Event::Output("warning: unused variable `x`".into())));
-        let rows = shown(STEPS, &events, &[Key::Up, Key::Char('l')], 72, 80, PLAIN);
-        assert_eq!(rows[1..3], ["›✓ inputs      lock, toolchain and 2 cans checked", "               took 2 s"]);
-        assert_eq!(rows[5..], ["   warning: unused variable `x`", " Ctrl-C cancel · l hide log · ↓ step"]);
+        let closed = shown(STEPS, &events, &[], 72, 80, PLAIN);
+        assert_eq!(closed[4..], [" Ctrl-C cancel · l log"]);
+        assert_eq!(shown(STEPS, &events, &[Key::Up, Key::Up, Key::Down], 72, 80, PLAIN), closed);
+        let open = shown(STEPS, &events, &[Key::Char('l')], 72, 80, PLAIN);
+        assert_eq!((&open[..4], &open[4..]), (&closed[..4], &["   warning: unused variable `x`".to_string(), " Ctrl-C cancel · l hide log".into()][..]));
+        assert_eq!(shown(STEPS, &events, &[Key::Char('l'), Key::Char('l')], 72, 80, PLAIN), closed);
     }
 
     #[test]

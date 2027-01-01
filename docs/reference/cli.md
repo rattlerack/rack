@@ -65,14 +65,15 @@ cannot be written is an error (`IO`, exit 7); one whose reader went away, as in 
 ### The live view
 
 While a command works, a row for each of its steps stands under it, in the normal scrollback. At the end the view is
-cleared and the summary takes its place. Warnings are printed above it.
+cleared and the summary takes its place. Warnings are printed above it and stay in the terminal, and so is the name of a test that has been
+running for over a minute.
 
 ```text
 rack build · app · toolchain 0.1.0                                          1 min 12 s
  ✓ inputs      rack.lock, toolchain 0.1.0 and 2 cans checked
 ›◐ build       ━━━━━━──── 128 of 209   Checking the theorem of //:app · 18 s
  · result
- Ctrl-C cancel · l log · ↑ ↓ step
+ Ctrl-C cancel · l log
 ```
 
 Bazel's total grows while it finds work, so a build gives no time left.
@@ -83,7 +84,6 @@ Bazel's total grows while it finds work, so a build gives no time left.
 | Ctrl-C again | Ends rack at once. The next command puts in order what that leaves. |
 | Ctrl-Z | Stops rack with the build under it, whose time limit does not run meanwhile; `fg` goes on. |
 | `l` | Shows the last lines that Bazel and the compiler wrote; again, hides them. `-v` starts with them shown. |
-| ↑ ↓ | Selects a step, and says how long it took or takes. |
 
 The view offers a key only while it does something. Ctrl-C works the same without a view. Once `rack run` has started
 your program, rack has become it: Ctrl-C and Ctrl-Z are the program's.
@@ -759,7 +759,8 @@ Once `rack run` has started the program, the exit status is the program's own.
 ### Failure reports
 
 A failure prints `error:` with what is wrong, what is known of it on the lines below, and, where there is something to do
-next, a `hint:`. A build, proof or test that fails (exit 6) says what in your code failed. The text gives each failure under
+next, a `hint:`. Where it names a log that `rack path log` finds, a line says how to read it: `less "$(rack path log)"`.
+A build, proof or test that fails (exit 6) says what in your code failed. The text gives each failure under
 the message; `--json` gives them in `error.details`:
 
 | Field | What it holds |

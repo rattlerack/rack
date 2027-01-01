@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
-use rack_failure::{Code, Error, Missing, Result};
+use rack_failure::{Code, Detail, Error, Missing, Result};
 use rack_progress::{Event, Listener, Progress, Unit};
 use rack_toolchain::Manager;
 use rack_terminal::{Asker, Choice, Conflict, Form, Lines, Live, Outcome, Paint, Phase, Place, RECORD_EVERY, Settled, Stream, Style, Warnings, Ways, can_ask, outcome, settle, time_text, worth_telling};
@@ -16,6 +16,9 @@ use rack_trust::Catalog;
 use crate::json::J;
 use crate::line::{Global, Line};
 use crate::{Context, Out, failures};
+
+/// How to read the whole log of a command that failed.
+const READ_LOG: &str = r#"to read it whole: less "$(rack path log)""#;
 
 /// What a command came to.
 pub struct Answer {
@@ -370,8 +373,15 @@ impl<'a> Session<'a> {
         match ended {
             Ok(Ended::Program(status)) => status,
             Ok(Ended::Answer(a)) => self.answer(*a),
-            Err(e) => fail(self.ctx, self.global, self.styles, &e),
+            Err(e) => fail(self.ctx, self.global, self.styles, &e, self.finds_log(&e)),
         }
+    }
+
+    /// Whether `rack path log`, run where this command was, prints the log that the failure names. It does not for a
+    /// program that is installed, or a folder that a can is prepared in. Where that cannot be told, the failure stands as it is.
+    fn finds_log(&self, err: &Error) -> bool {
+        let (Some(Detail::Text(log)), Some(m), Ok(dir)) = (err.details.get("log"), self.manager.get(), self.ctx.cwd()) else { return false };
+        rack_workflow::log_of(m, &dir).is_ok_and(|found| found.as_deref() == Some(Path::new(log)))
     }
 
     fn answer(&self, a: Answer) -> i32 {
@@ -506,8 +516,8 @@ impl<'a> Session<'a> {
     }
 }
 
-/// Reports a failure in the form asked for, and returns its exit status.
-pub fn fail(ctx: &Context, global: &Global, styles: Styles, err: &Error) -> i32 {
+/// Reports a failure in the form asked for, and returns its exit status. `finds_log`: `rack path log` prints the log it names.
+pub fn fail(ctx: &Context, global: &Global, styles: Styles, err: &Error, finds_log: bool) -> i32 {
     let status = rack_failure::code_of(err).exit_status();
     if global.asked.json {
         return wrote(ctx, styles, record(&ctx.stdout, &refused(err)), status);
@@ -517,6 +527,9 @@ pub fn fail(ctx: &Context, global: &Global, styles: Styles, err: &Error) -> i32 
     text.push_str(&failures::text(&err.failures, s));
     for (k, v) in &err.details {
         text.push_str(&format!("  {k}: {v}\n"));
+    }
+    if finds_log {
+        text.push_str(&format!("  {READ_LOG}\n"));
     }
     if let Some(m) = err.left_out() {
         const SHOWN: usize = 12;

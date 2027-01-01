@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use rack_failure::{Code, Error, Result};
 use rack_schema::Time;
+use rack_toolchain::Manager;
 
 use crate::built::Records;
 use crate::consumer::Env;
@@ -33,6 +34,11 @@ pub enum What {
 pub struct Where {
     pub path: PathBuf,
     pub built_at: Option<Time>,
+}
+
+/// The log that `rack path log` prints in `dir`, if there is one.
+pub fn log_of(m: &Manager, dir: &Path) -> Result<Option<PathBuf>> {
+    m.dirs.homes().of(&rack_project::locate(dir)?.top)?.log()
 }
 
 /// Where `what` of the project or workspace of `dir` is. One that is not there is CACHE_MISS, and says what makes it.

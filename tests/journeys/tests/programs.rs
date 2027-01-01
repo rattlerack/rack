@@ -133,6 +133,8 @@ fn a_build_that_fails_leaves_what_was_installed() {
     let w = world("install-fails");
     good(at(&w, 2, &["install", "framed"]));
     let e = refused(at(&w, 3, &["install", "framed"]).build("refuted"), 6, "a proof does not check");
+    // That is not the log of the project that the command was given in.
+    assert!(!e.stderr.contains("rack path log"), "{e:?}");
     let log = e.stderr.lines().find_map(|l| l.strip_prefix("  log: ")).unwrap_or_else(|| panic!("{e:?}")).to_string();
     assert!(fs::read_to_string(&log).unwrap().contains("clamp") && log.contains("/installing/framed/reports/"), "{log}");
     assert!(!w.at("home/.cache/rattlerack/installing/framed/project").exists());

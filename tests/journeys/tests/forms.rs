@@ -223,6 +223,54 @@ fn a_download_says_how_far_it_is() {
     assert!(e.stderr.contains("[5/5] install  done: toolchain 0.2.0 was installed from this archive, and is whole"), "{}", e.stderr);
 }
 
+/// The line of a failure that says how to read its log.
+const READ_LOG: &str = "  to read it whole: less \"$(rack path log)\"";
+
+// Each says what in the log matters, where the whole log is, and how to read it: the line works as it stands.
+#[test]
+fn a_failed_build_test_and_verify_open_their_log() {
+    let w = world("open-log");
+    let clamp = "  error: `clamp` has goals that its tactic doesn't prove";
+    for (command, script, matters, log) in [("build", "refuted", clamp, "build.log"), ("test", "fails", "  FAILED app::adds: panicked", "test.log"), ("verify", "refuted", clamp, "verify.log")] {
+        let e = w.rack("app", &[command]).build(script).size(200, 40).run();
+        let log = w.kept("app", &format!("reports/{log}"));
+        let at = |line: &str| e.screen.iter().position(|l| l == line).unwrap_or_else(|| panic!("{command}: no {line:?}: {e:?}"));
+        assert!(at(matters) < at(&format!("  log: {}", log.display())) && at(READ_LOG) + 1 == e.screen.len() && e.code == 6, "{command}: {e:?}");
+        let found = w.rack("app", &["path", "log"]).terminals(false, false, false).run();
+        assert_eq!(found.stdout, format!("{}\n", log.display()), "{command}");
+        assert!(std::fs::read_to_string(&log).unwrap().contains(matters.trim().split(' ').nth(1).unwrap()), "{command}");
+    }
+}
+
+/// What a person should know stands above the view while it is drawn, and stays when it is cleared.
+#[track_caller]
+fn stands_above_and_stays(cmd: Cmd, title: &str, says: &str) {
+    let mut s = cmd.terminals(true, true, true).size(160, 30).slow(20).start();
+    s.sees(title).sees(says).sees("of 100");
+    let screen = s.screen();
+    let at = |text: &str| screen.iter().position(|l| l.contains(text)).unwrap_or_else(|| panic!("no {text:?}: {screen:?}"));
+    assert!(at(says) < at(title) && at(title) < at("Ctrl-C cancel"), "{screen:?}");
+    let e = s.end();
+    assert!(e.code == 0 && e.screen.iter().filter(|l| l.contains(says)).count() == 1 && !e.screen.iter().any(|l| l.contains("Ctrl-C cancel")), "{e:?}");
+}
+
+#[test]
+fn a_warning_stands_above_the_view_and_stays() {
+    let w = world("warns");
+    for args in [&["add", "left@1.0.0"][..], &["lock"]] {
+        let e = w.rack("app", args).terminals(false, false, false).run();
+        assert_eq!(e.code, 0, "{args:?}: {e:?}");
+    }
+    // In catalog 4 the can is yanked.
+    stands_above_and_stays(w.rack("app", &["build"]).env("RACK_WORLD_CATALOG", Some("4")), "rack build · app", "warning: left@1.0.0 is yanked");
+}
+
+#[test]
+fn a_test_that_takes_long_is_named_above_the_view_and_stays() {
+    let w = world("slow-view");
+    stands_above_and_stays(w.rack("app", &["test"]).build("slow"), "rack test · app", "app::adds has been running for over a minute");
+}
+
 #[test]
 fn a_failure_shows_what_and_where_and_what_next() {
     let w = world("failure");
@@ -240,6 +288,7 @@ fn a_failure_shows_what_and_where_and_what_next() {
             "      -- at `known.args.n` = `10`",
             "  exitCode: 1",
             &format!("  log: {}", log.display()),
+            READ_LOG,
         ]
     );
     assert!(e.code == 6 && e.given_back && e.stdout.is_empty());

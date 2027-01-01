@@ -48,6 +48,7 @@ error: a proof does not check
       -- …
       -- at … `known.args.value` = `1`, `known.args.low` = `0`, `known.if-value-low.value` = `0`, …
   log: /home/you/.cache/rattlerack/projects/ranges-5c1f0a9be2d47386/reports/check.log
+  to read it whole: less "$(rack path log)"
 ```
 
 Read it in this order:

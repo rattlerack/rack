@@ -172,7 +172,7 @@ fn invoked(ctx: &Context, global: &Global, command: Option<&'static commands::Co
             (None, None) => e.hint("`rack --help` lists the commands and flags"),
             _ => e,
         };
-        speak::fail(ctx, global, styles, &e)
+        speak::fail(ctx, global, styles, &e, false)
     };
     let shown = |result: J, text: String| {
         let written = if global.asked.json { speak::record(&ctx.stdout, &speak::answered(result)) } else { ctx.out(&text) };
@@ -191,7 +191,7 @@ fn invoked(ctx: &Context, global: &Global, command: Option<&'static commands::Co
     };
     let check_off = match updates::check_is_off(ctx.getenv) {
         Ok(off) => off,
-        Err(e) => return speak::fail(ctx, global, styles, &e),
+        Err(e) => return speak::fail(ctx, global, styles, &e, false),
     };
     let session = Session::new(ctx, &line, global, form);
     let ended = dispatch(&session);

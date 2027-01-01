@@ -30,6 +30,8 @@ pub enum Build {
     Squeezed,
     /// It passes, and one of its tests takes long.
     Slow,
+    /// It passes, and the first of its tests fails.
+    Fails,
     /// It goes on when it is cancelled.
     Stubborn,
     /// rack itself fails in the middle of it.
@@ -66,6 +68,7 @@ impl Scripted {
             Ok("filled") => Build::Filled,
             Ok("squeezed") => Build::Squeezed,
             Ok("slow") => Build::Slow,
+            Ok("fails") => Build::Fails,
             Ok("terminated") => Build::Ended(143),
             Ok("killed") => Build::Ended(137),
             Ok("crashed") => Build::Ended(139),
@@ -210,6 +213,10 @@ impl Scripted {
                 return true;
             }
             say(&spec.stderr, &format!("{line}\n"));
+            // The first of the tests takes long, where that is told.
+            if n == 60 && self.build == Build::Slow && let Some(told) = &spec.told {
+                (told.to)(TESTS[0]);
+            }
         }
         while cancel.is_cancelled() {
             std::thread::sleep(Duration::from_millis(5));
@@ -298,10 +305,12 @@ impl Confine for Scripted {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, body).unwrap();
         };
+        let fails = self.build == Build::Fails && has("test");
+        let tested = if fails { "FAILED" } else { "PASSED" };
         let mut events = String::new();
         for t in spec.command.iter().skip_while(|w| *w != "--").skip(1) {
             if has("test") && t.ends_with("_test") {
-                events.push_str(&format!("{{\"id\":{{\"testSummary\":{{\"label\":\"{t}\"}}}},\"testSummary\":{{\"overallStatus\":\"PASSED\"}}}}\n"));
+                events.push_str(&format!("{{\"id\":{{\"testSummary\":{{\"label\":\"{t}\"}}}},\"testSummary\":{{\"overallStatus\":\"{tested}\"}}}}\n"));
             }
             if refuted {
                 events.push_str(&format!("{{\"id\":{{}},\"action\":{{\"success\":false,\"exitCode\":1,\"label\":\"{t}\",\"type\":\"RattleTheorem\",\"failureDetail\":{{\"spawn\":{{\"code\":\"NON_ZERO_EXIT\",\"spawnExitCode\":{status}}}}}}}}}\n"));
@@ -313,15 +322,12 @@ impl Confine for Scripted {
         }
         // The name of the tests to run, which Bazel is told of by the script that it runs them under.
         let named = spec.command.iter().any(|w| w.starts_with("--run_under=")).then(|| fs::read_to_string(spec.input.as_ref().unwrap().join(".rack/tests/name")).ok()).flatten();
-        // The first of the tests takes long, where that is told.
-        if self.build == Build::Slow && let Some(told) = &spec.told {
-            (told.to)(TESTS[0]);
-        }
         for log in spec.logs.iter().filter(|log| self.events != Left::Nothing || prepares || *log != rack_bazel::EVENTS_LOG) {
             let text = match &named {
                 _ if log == rack_bazel::EVENTS_LOG => events.clone(),
                 Some(_) if log.ends_with(".test-list") => TESTS.iter().enumerate().map(|(i, t)| format!("{i} {t} \n")).collect(),
                 Some(name) => TESTS.iter().filter(|t| t.contains(name.as_str())).map(|t| format!("ok      {t}\n")).collect(),
+                None if fails => format!("got 4\nFAILED  {}: panicked\nok      {}\n", TESTS[0], TESTS[1]),
                 None => TESTS.iter().map(|t| format!("ok      {t}\n")).collect(),
             };
             write(format!("logs/{log}"), text);
@@ -338,7 +344,7 @@ impl Confine for Scripted {
                 write(format!("links/{}.json", t.path), "{}".into());
             }
         }
-        Ok(if prepares { RunResult { exit_code: i32::from(refuted), ..RunResult::default() } } else { self.ended(spec, i32::from(refuted)) })
+        Ok(if prepares { RunResult { exit_code: i32::from(refuted), ..RunResult::default() } } else { self.ended(spec, if fails { 3 } else { i32::from(refuted) }) })
     }
 }
 

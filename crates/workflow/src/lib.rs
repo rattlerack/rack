@@ -43,7 +43,7 @@ pub use archive::{CanFacts, Cans, check_can_archive, generation_toolchain};
 pub use consumer::{AddResult, Env, LockOptions, LockResult, CanRef, RemoveResult, Table, UseResult, add, lock, parse_requirement, remove, use_toolchain};
 pub use named::{did_not_run, listed};
 pub use clear::{ClearedProject, Listed, Listing, Pruned, Which, cache_list, cache_prune, clear_projects, told_of};
-pub use path::{What, Where, path};
+pub use path::{What, Where, log_of, path};
 pub use pick::Pick;
 pub use explain::Whose;
 pub use doc::{Documented, DocResult, Part, doc, registry_proved, registry_reference};

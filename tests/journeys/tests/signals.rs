@@ -229,12 +229,14 @@ fn a_window_that_changes_keeps_the_view_whole() {
 }
 
 #[test]
-fn the_views_keys_show_the_log_and_a_step() {
+fn the_views_key_shows_the_log_and_the_arrows_do_nothing() {
     let w = world("keys");
     let mut s = w.rack("app", &["build"]).slow(40).start();
-    s.sees("↑ ↓ step").sees("l log").types("l").sees("   warning: unused variable `x`").sees("l hide log");
-    s.types("\x1b[A").sees("›✓ proof results").types("\x1b[A").sees("›✓ inputs").sees("took ").types("l").sees("l log");
-    assert!(!s.waits(200).screen().iter().any(|r| r.contains("unused variable")));
+    s.sees("l log").types("l").sees("   warning: unused variable `x`").sees("l hide log");
+    s.types("l").sees("l log").types("\x1b[A").types("\x1b[A").waits(300);
+    let screen = s.screen();
+    assert!(screen.iter().any(|r| r.starts_with("›◐ build")) && screen.last().unwrap() == " Ctrl-C cancel · l log", "{screen:?}");
+    assert!(!screen.iter().any(|r| r.contains("unused variable")), "{screen:?}");
     assert_eq!(s.end().code, 0);
 }
 
