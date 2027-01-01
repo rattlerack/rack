@@ -363,7 +363,9 @@ Some cans are of a kind that a rack from before it does not know. They stand in 
 - a can whose version has more than three numbers of nine digits, such as `0.1.0-preview.23` or `2.0.9+zstd.1.5.5`;
 - a can with [programs in `src/bin/`](cli.md#several-programs-in-one-package), or whose build script leaves [files beside them](cli.md#files-beside-an-installed-program). It needs rack 0.439 or newer;
 - a can that is given one of [Rattle's libraries](cli.md#rattles-libraries) beside `std`, for itself, its tests or its build script. It needs rack 0.439 or newer;
-- a can without a build script that has [licences or notices](#licence-files) by other names than every rack takes, such as `THIRD_PARTY.md` or a folder `licenses`. It needs rack 0.492 or newer.
+- a can without a build script that has [licences or notices](#licence-files) by names that an older rack does not take, such as `THIRD_PARTY.md` or a folder `licenses`. It needs rack 0.492 or newer.
+  Every rack takes `LICENSE` and `NOTICE`. Under any other licence than those six alone, a file beside them whose name begins with `LICENSE`, `LICENCE`, `COPYING` or `UNLICENSE`, such as
+  `LICENSE-MIT`, does not need that rack either.
 
 rack 0.409 and older never read that list. They use every other can as before, and of a can whose newest version they cannot use they take the newest that they can. Of the others they say:
 

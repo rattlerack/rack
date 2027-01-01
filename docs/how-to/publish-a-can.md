@@ -101,7 +101,7 @@ Linux, add `"aarch64-macos"` to that line. The registry checks its proofs on Lin
 ## Choose its licence
 
 A crate can be under any [open-source licence](../reference/registry.md#licences), the GPL, the LGPL and the MPL among them. Give its
-[SPDX identifier](https://spdx.org/licenses/) in `rack.toml`, and put its text beside it, for example in `LICENSE`:
+[SPDX identifier](https://spdx.org/licenses/) in `rack.toml`:
 
 ```toml
 license = "GPL-3.0-or-later"
@@ -113,6 +113,7 @@ license = "GPL-3.0-or-later"
 Your licences, notices and lists of authors go into the can as they are, by the names that they have, such as `LICENSE-MIT`, `NOTICE`, `THIRD_PARTY.md` or a folder `licenses`. Those at the root of
 your repository go into a can in a folder below too, where that folder has none of the same name. You need not move, rename or change any. rack does not check what they say: you answer for them,
 and whoever adds the crate sees the licence that `rack.toml` declares. [The reference](../reference/registry.md#licence-files) has the names.
+A crate without any is taken too, and `rack can list` says that it has no licence file.
 
 Two things are worth knowing before you choose:
 
@@ -383,7 +384,7 @@ If the crate is listed already, go to [Submit its next version](#submit-its-next
 
    Give the version that the author gave the release, or `0.1.0` if the author numbers none. The toolchain is the one to build the crate with:
    `rack toolchain list` shows those there are. The description and the homepage say what the author says of the library, and the licence is
-   the one whose text is in the author's repository. Of two that the author offers you may take one, or give both, as in `MIT OR Apache-2.0`.
+   the one that the author gives it. Of two that the author offers you may take one, or give both, as in `MIT OR Apache-2.0`.
    If the crate has C that its author compiles with Bazel, write [a build script](write-a-build-script.md) that compiles it, as `recipes/NAME/VERSION.build.rt` beside that file. The can then has it as
    its `build.rt`, and the author's C files too. This needs rack 0.404 or newer.
 4. In the crate's folder of the author's clone, see what the can holds, then prepare it:

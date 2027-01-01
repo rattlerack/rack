@@ -27,14 +27,14 @@ Rattle's `alloc` does not have them.
 rack init fnv --kind lib
 cd fnv
 curl -L https://static.crates.io/crates/fnv/fnv-1.0.7.crate | tar xz
-rm src/lib.rt
+rm src/lib.rt LICENSE
 mv fnv-1.0.7/lib.rs src/lib.rs
-mv fnv-1.0.7/LICENSE-APACHE LICENSE
+mv fnv-1.0.7/LICENSE-* .
 rm -r fnv-1.0.7
 ```
 
-A file whose name ends in `.rs` is in the Rust dialect. Of a crate with several files, put each below `src/`, as Cargo has them. Keep the crate's licence, and its
-authors' names where it has them.
+A file whose name ends in `.rs` is in the Rust dialect. Of a crate with several files, put each below `src/`, as Cargo has them. Keep the crate's licences and
+notices by the names that they have, and give its licence as `license` in `rack.toml`, here `"MIT OR Apache-2.0"`.
 
 ```sh
 rack lock

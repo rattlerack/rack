@@ -7,12 +7,12 @@ A Rattle library crate, made with `rack init {{name}} --kind lib` for Rattle too
 - `rack lock` resolves the dependencies and writes `rack.lock`. Commit both files.
 - `MODULE.bazel` and `BUILD.bazel` are generated from `rack.toml`: do not edit them.
 - `src/lib.rt` is the crate, `specs/` what its contracts say, and `proofs/` how they are proved.
-- The crate's can holds `rack.toml`, `MODULE.bazel`, `BUILD.bazel`, `LICENSE`, this README and all of
-  `src/`, `specs/` and `proofs/`, with `lemmas/` and `NOTICE` if you add them. What else you keep here,
-  such as `examples/` or `tools/`, is not in it.
+- The crate's can holds `rack.toml`, `MODULE.bazel`, `BUILD.bazel`, this README, your licences and
+  notices, such as `LICENSE`, and all of `src/`, `specs/` and `proofs/`, with `lemmas/` if you add it.
+  What else you keep here, such as `examples/` or `tools/`, is not in it.
 - Publishing needs the `description`, `homepage` and `license` in `rack.toml`: replace the first two
-  with your own. `LICENSE` must be the text of its licence. Published in rack's registry, the
-  crate is a can.
+  with your own. `LICENSE` has the text of the Apache License 2.0, which `license` names: if you
+  choose another licence, change both. Published in rack's registry, the crate is a can.
 
 ```sh
 rack lock      # resolve and lock the dependencies
