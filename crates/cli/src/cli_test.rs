@@ -624,7 +624,7 @@ fn test_registry_commands_with_optional_review() {
 // A rack built for a registry that asks for the review neither makes nor works on one whose
 // registry.json says that it is optional.
 #[test]
-fn test_a_production_rack_refuses_an_optional_review() {
+fn test_a_rack_that_asks_for_the_review_refuses_an_optional_one() {
     let mut f = Fixture::new("cli-registry-review");
     let repo = f.home.path().join("registries/prod");
     let repo_s = repo.to_string_lossy().into_owned();
