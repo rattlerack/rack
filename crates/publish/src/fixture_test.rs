@@ -203,7 +203,6 @@ impl TestRegistry {
             recipe: None,
             foreign: vec![], libraries: Default::default(),
             packages: vec![],
-            left_out: vec![],
             state: Status::Active,
             reason: None,
         };

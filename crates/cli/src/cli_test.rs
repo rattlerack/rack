@@ -739,7 +739,7 @@ fn registry_from_nothing_to_yank(review: ReviewPolicy) {
     git(&clone, &["remote", "add", "origin", "https://github.com/alice/hexbite"]);
     git(&clone, &["add", "-A"]);
     git(&clone, &["commit", "-q", "-m", "hexbite 1.0.0"]);
-    let source = rack_publish::source_of(&clone, &rack_publish::compare_with_commit(&clone, &tree).unwrap(), &[]).unwrap().unwrap();
+    let source = rack_publish::source_of(&clone, &rack_publish::compare_with_commit(&clone, &tree).unwrap()).unwrap().unwrap();
     let prepared = rack_publish::prepare(&tree, &syn.manifest, Some(&source), &f.home.path().join("prepared")).unwrap();
     let index = f.home.path().join("index");
     std::fs::create_dir_all(index.join(rack_publish::CANS_DIR)).unwrap();
@@ -768,7 +768,7 @@ fn registry_from_nothing_to_yank(review: ReviewPolicy) {
     let inst = m.use_toolchain(&Cancel::new(), "0.1.0").unwrap();
     let manifest = inst.manifest.clone();
     let toolchains = move |id: &str| if id == manifest.id { Ok((manifest.clone(), Default::default())) } else { Err(Error::new(Code::ToolchainMissing, id.to_string())) };
-    let c = rack_publish::review(&state, rack_publish::Listed { index: &rack_publish::Index::read(&index).unwrap(), name: "hexbite", version: "1.0.0", clone: &clone }, "", &toolchains, Time::now()).unwrap();
+    let c = rack_publish::review(&state, rack_publish::Listed { index: &rack_publish::Index::read(&index).unwrap(), name: "hexbite", version: "1.0.0", clone: &clone }, "", &toolchains, &rack_publish::Uploads { policy: m.archive_policy.clone(), scratch: f.home.path().to_path_buf(), cancel: &Cancel::new() }, Time::now()).unwrap();
     let report = rack_schema::ProofReport {
         name: "hexbite".into(),
         version: "1.0.0".into(),
@@ -1064,16 +1064,27 @@ fn test_can_list() {
     assert_eq!(r["files"][7]["sizeBytes"], std::fs::metadata(dir.join("src/lib.rt")).unwrap().len(), "{r}");
     assert_eq!(r["leftOut"], serde_json::json!([".gitignore", "tools/"]), "{r}");
     assert!(r["repository"] == false && r["commit"].is_null() && r["notAsCommitted"] == serde_json::json!([]), "{r}");
-    assert!(r["noticeOutside"].is_null() && r["fromRoot"] == serde_json::json!([]), "{r}");
+    assert!(r["notHeld"] == serde_json::json!([]) && r["fromRoot"] == serde_json::json!([]), "{r}");
 
-    // The can is in a folder of a repository whose NOTICE it does not hold.
+    // The can is in a folder of a repository whose NOTICE covers it, and has a hidden file and a link that it cannot hold.
     std::fs::create_dir(home.path().join(".git")).unwrap();
     std::fs::write(home.path().join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
     std::fs::create_dir(home.path().join(".git/objects")).unwrap();
     std::fs::create_dir(home.path().join(".git/refs")).unwrap();
     std::fs::write(home.path().join("NOTICE"), "Notice\n").unwrap();
+    std::fs::write(dir.join("src/.gitkeep"), "").unwrap();
+    std::fs::remove_file(dir.join("LICENSE")).unwrap();
+    std::os::unix::fs::symlink("README.md", dir.join("LICENSE")).unwrap();
     let ran = invoke_in(&no_env, &dir, &["can", "list"]);
-    assert!(ran.code == 0 && ran.stdout.contains("the can has no NOTICE, and its repository has") && ran.stdout.contains("no commit yet"), "{} {}", ran.stdout, ran.stderr);
+    for line in ["  NOTICE  (from the root of the repository)\n", "  LICENSE is a link\n", "  src/.gitkeep is hidden\n", "the can has no licence file: whoever takes it has the licence as rack.toml declares it alone\n", "no commit yet"] {
+        assert!(ran.code == 0 && ran.stdout.contains(line), "{line:?}: {} {}", ran.stdout, ran.stderr);
+    }
+    let ran = invoke_in(&no_env, &dir, &["--json", "can", "list"]);
+    let v: serde_json::Value = serde_json::from_str(&ran.stdout).unwrap();
+    assert_eq!(v["result"]["notHeld"], serde_json::json!([{"path": "LICENSE", "atRoot": false, "why": "is a link"}, {"path": "src/.gitkeep", "atRoot": false, "why": "is hidden"}]), "{v}");
+    // It names what a recipe does not take over, and there is none here.
+    let ran = invoke_in(&no_env, &dir, &["can", "list", "--leave-out", "LICENSE"]);
+    assert!(ran.code == 2 && ran.stderr.contains("--leave-out is for --recipe"), "{} {}", ran.stdout, ran.stderr);
 }
 
 // With a recipe, can list tells the author's own Bazel file, which is left out, from the one that rack makes, and
@@ -1096,7 +1107,7 @@ fn test_can_list_by_a_recipe() {
         assert!(run.unwrap().success(), "git {args:?}");
     }
     let ran = invoke_in(&no_env, &lib, &["can", "list", "--recipe", "../../0.1.0.toml"]);
-    let want = "example@0.1.0 holds:\n  BUILD.bazel\n  LICENSE  (from the root of the author's repository)\n  MODULE.bazel\n  README.md\n  proofs/Lib.antt\n  rack.toml\n  specs/Lib.antt\n  src/lib.rt\nnot in the can:\n  .gitignore\n  BUILD.bazel  (the author's own)\n";
+    let want = "example@0.1.0 holds:\n  BUILD.bazel\n  LICENSE  (from the root of the repository)\n  MODULE.bazel\n  README.md\n  proofs/Lib.antt\n  rack.toml\n  specs/Lib.antt\n  src/lib.rt\nnot in the can:\n  .gitignore\n  BUILD.bazel  (the author's own)\n";
     assert_eq!((ran.code, ran.stdout.as_str(), ran.stderr.as_str()), (0, want, ""));
     let ran = invoke_in(&no_env, &lib, &["--json", "can", "list", "--recipe", "../../0.1.0.toml"]);
     let v: serde_json::Value = serde_json::from_str(&ran.stdout).unwrap();

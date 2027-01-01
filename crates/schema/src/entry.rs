@@ -18,13 +18,9 @@ pub const MAX_ENTRY_BYTES: usize = 256 << 10;
 pub const ROOT_FOLDER: &str = ".";
 
 const FIELDS: [&str; 5] = ["schema", "owner", "owner-id", "bot", "version"];
-const VERSION_FIELDS: [&str; 12] = ["version", "repository", "folder", "commit", "sha256", "recipe", "foreign", GIVEN, "packages", LEFT_OUT, "yanked", "revoked"];
+const VERSION_FIELDS: [&str; 11] = ["version", "repository", "folder", "commit", "sha256", "recipe", "foreign", GIVEN, "packages", "yanked", "revoked"];
 /// The field that has the libraries of the toolchain that the crates of the package are given.
 const GIVEN: &str = "libraries";
-/// The field that names the licence files of the author's that are not known texts and not in the can.
-const LEFT_OUT: &str = "licences-left-out";
-/// The most files that it names.
-const MAX_LEFT_OUT: usize = 32;
 
 /// What the index says of a can.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,9 +61,6 @@ pub struct EntryVersion {
     /// The packages of Ubuntu that a build of it needs beside those that rack does, sorted: what its build script, and those of the cans below it,
     /// look for on the computer. The registry installs them where it builds the version.
     pub packages: Vec<String>,
-    /// The author's licence files, by their paths from the repository's root, that are not made of known licence texts
-    /// alone and that whoever submitted the version left out of the can knowingly.
-    pub left_out: Vec<String>,
     pub state: Status,
     /// Why it is yanked or revoked.
     pub reason: Option<String>,
@@ -157,28 +150,6 @@ impl Fields<'_> {
         self.optional(name, check)?.ok_or_else(|| self.error(name, "is required"))
     }
 
-    /// A list of strings, each once, or none when the field is not there. An empty one is left away, not written.
-    fn each_once(&self, name: &str, max: usize, check: Check) -> Result<Vec<String>, Error> {
-        let Some(item) = self.table.get(name) else { return Ok(vec![]) };
-        let items = item.as_array().ok_or_else(|| self.error(name, format!("must be a list of strings, not {}", item.type_name())))?;
-        if items.is_empty() || items.len() > max {
-            return Err(self.error(name, format!("must name 1 to {max}, not {}", items.len())));
-        }
-        let mut out: Vec<String> = Vec::new();
-        for v in items {
-            let s = v.as_str().ok_or_else(|| self.error(name, format!("must be a list of strings, and has {}", v.type_name())))?;
-            check(s, name).map_err(|e| match e {
-                Error::Field(f) => self.error(name, f.msg),
-                e => e,
-            })?;
-            if out.iter().any(|o| o == s) {
-                return Err(self.error(name, format!("names {s:?} twice")));
-            }
-            out.push(s.to_string());
-        }
-        Ok(out)
-    }
-
     pub(crate) fn integer(&self, name: &str) -> Result<i64, Error> {
         let item = self.table.get(name).ok_or_else(|| self.error(name, "is required"))?;
         item.as_integer().ok_or_else(|| self.error(name, format!("must be an integer, not {}", item.type_name())))
@@ -250,7 +221,6 @@ impl EntryVersion {
         if recipe.is_none() && !libraries.is_empty() {
             return Err(f.error(GIVEN, "is for a version that a recipe packages: the author's own BUILD.bazel gives them"));
         }
-        let left_out = f.each_once(LEFT_OUT, MAX_LEFT_OUT, &check_relative_path)?;
         let reason = bounded_text(1, MAX_REASON_CHARACTERS);
         let (state, reason) = match (f.optional("yanked", &reason)?, f.optional("revoked", &reason)?) {
             (None, None) => (Status::Active, None),
@@ -258,7 +228,7 @@ impl EntryVersion {
             (None, Some(why)) => (Status::Revoked, Some(why)),
             (Some(_), Some(_)) => return Err(f.error("yanked", "is given with revoked: a revoked version is not yanked too")),
         };
-        Ok(EntryVersion { version, repository, folder, commit, sha256, recipe, foreign, libraries, packages, left_out, state, reason })
+        Ok(EntryVersion { version, repository, folder, commit, sha256, recipe, foreign, libraries, packages, state, reason })
     }
 
     /// The `[[version]]` table as an author adds it to the entry.
@@ -282,9 +252,6 @@ impl EntryVersion {
             if !list.is_empty() {
                 out.push_str(&format!("{name} = [{}]\n", list.iter().map(|one| Toml::from(one.as_str()).to_string()).collect::<Vec<_>>().join(", ")));
             }
-        }
-        if !self.left_out.is_empty() {
-            out.push_str(&format!("{LEFT_OUT} = {}\n", Toml::from_iter(self.left_out.iter().map(String::as_str))));
         }
         if let Some(why) = &self.reason {
             out.push_str(&format!("{} = {}\n", self.state.as_str(), Toml::from(why.as_str())));

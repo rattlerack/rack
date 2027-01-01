@@ -46,8 +46,8 @@ Cans with a word in their name come first, then those with a whole word of the q
 
 | Command | `result` with `--json` |
 |---|---|
-| `rack can list [--leave-out NAMES]` | `{name, version, files: [{path, sizeBytes}], leftOut, noticeOutside, fromRoot, repository, commit, notAsCommitted: [{path, state}]}`: run in the project of a library or a program. The [files of its can](#files-of-a-can), and in `leftOut` the files and folders beside `rack.toml` that are not in it, a folder with `/` at its end; `.git` is not named. `noticeOutside` is the `NOTICE` at the repository's root when the can, in a folder below, has none; otherwise null. `repository` says whether the project is in a git repository, and `commit` is its HEAD, null when it has none. `notAsCommitted` names each can file that is not what that commit has, with state `not-committed`, `changed`, `mode` (committed as an executable, a link or a submodule) or `missing` (committed, but not in the folder). It needs no lock, toolchain or network, builds nothing and writes nothing. A file that a can may not hold, or a missing one that it needs, fails with `POLICY`. With `--recipe FILE` it lists the can that [a recipe](#recipes) makes of the crate, and `fromRoot` names the files that are from the repository's root; without, `fromRoot` is empty. |
-| `rack can prepare --out DIR [--leave-out NAMES]`, `[--all]`, `[--member NAMES]` | `{archivePath, versionPath, sha256, notTaken: [{file, line, name, why}]}`: run in the project of a library or a program. rack checks the frozen inputs as `rack build` does (a missing or stale lock fails with `STALE_LOCK`, exit 5), checks the can against the policy below and, in a git repository, against the commit, says what it leaves out, warns when the can does not declare [what its functions may do](#what-a-cans-functions-may-do), builds the crate with every proof checked and runs its tests, if it has any, from the lock, then writes `DIR/can-NAME-VERSION-SHA256.tar.gz` and `DIR/version.toml`, the version's table for [the index](#the-index-of-cans). When the project's repository has no remote `origin` on GitHub there is no `version.toml`, and `versionPath` is null. When no branch or tag of `origin` is known to have the commit, rack says so. DIR must not exist or be empty, and must lie outside the project. Nothing is written until the build and tests pass, and the build's and tests' [logs](cli.md#where-the-reports-are) are kept with the project's others. A member of a [workspace](cli.md#workspaces) is prepared [by itself](#a-member-of-a-workspace), or [several at once](#several-members-at-once). Build scripts run [in the sandbox, without a network](cli.md#build-scripts), as at the registry; `--downloads DIR` has what they download. With `--recipe FILE` it prepares a crate that [a recipe](#recipes) packages, and `notTaken` has [what the author's own `BUILD.bazel` says](#what-the-authors-buildbazel-says) and the can does not take over, with `line` and `name` null where it is of the whole file; without, `notTaken` is empty. |
+| `rack can list` | `{name, version, files: [{path, sizeBytes}], leftOut, notHeld: [{path, atRoot, why}], fromRoot, repository, commit, notAsCommitted: [{path, state}]}`: run in the project of a library or a program. The [files of its can](#files-of-a-can), and in `leftOut` the files and folders beside `rack.toml` that are not in it, a folder with `/` at its end; `.git` is not named. `notHeld` names what lies among the can's files and is not in it, such as a hidden file, each with the reason; `atRoot` says that the path is from the repository's root. `fromRoot` names the [licences and notices](#licence-files) that are from there. `repository` says whether the project is in a git repository, and `commit` is its HEAD, null when it has none. `notAsCommitted` names each can file that is not what that commit has, with state `not-committed`, `changed`, `mode` (committed as a link or a submodule) or `missing` (committed, but not in the folder). It needs no lock, toolchain or network, builds nothing and writes nothing. A source that a can may not hold, or a missing file that it needs, fails with `POLICY`. With `--recipe FILE` it lists the can that [a recipe](#recipes) makes of the crate; `--leave-out NAMES` is then as for `can prepare`. |
+| `rack can prepare --out DIR`, `[--all]`, `[--member NAMES]` | `{archivePath, versionPath, sha256, notTaken: [{file, line, name, why}]}`: run in the project of a library or a program. rack checks the frozen inputs as `rack build` does (a missing or stale lock fails with `STALE_LOCK`, exit 5), checks the can against the policy below and, in a git repository, against the commit, says what it leaves out, warns when the can does not declare [what its functions may do](#what-a-cans-functions-may-do), builds the crate with every proof checked and runs its tests, if it has any, from the lock, then writes `DIR/can-NAME-VERSION-SHA256.tar.gz` and `DIR/version.toml`, the version's table for [the index](#the-index-of-cans). When the project's repository has no remote `origin` on GitHub there is no `version.toml`, and `versionPath` is null. When no branch or tag of `origin` is known to have the commit, rack says so. DIR must not exist or be empty, and must lie outside the project. Nothing is written until the build and tests pass, and the build's and tests' [logs](cli.md#where-the-reports-are) are kept with the project's others. A member of a [workspace](cli.md#workspaces) is prepared [by itself](#a-member-of-a-workspace), or [several at once](#several-members-at-once). Build scripts run [in the sandbox, without a network](cli.md#build-scripts), as at the registry; `--downloads DIR` has what they download. With `--recipe FILE` it prepares a crate that [a recipe](#recipes) packages, and `notTaken` has [what the author's own `BUILD.bazel` says](#what-the-authors-buildbazel-says) and the can does not take over, with `line` and `name` null where it is of the whole file; `--leave-out NAMES` settles some of it. Without a recipe, `notTaken` is empty. |
 
 ### A member of a workspace
 
@@ -88,12 +88,11 @@ repository, at the commit to publish. rack reads the files from that commit, not
 | `build.rt` | the recipe's [build script](#a-recipe-with-a-build-script), if it has one; otherwise the crate's folder |
 | `MODULE.bazel`, `BUILD.bazel` | rack, which generates them from the recipe |
 | `src/`, `specs/`, `proofs/`, `lemmas/`, `README.md` | the crate's folder |
-| `NOTICE`, [the licence files](#licence-files) | the crate's folder; each that it lacks, from the repository's root |
+| [licences and notices](#licence-files) | the crate's folder; each whose name it lacks, from the repository's root |
 
 The author's own `MODULE.bazel` and `BUILD.bazel` are not in the can, and rack [says what of the second it does not take over](#what-the-authors-buildbazel-says). With a build script, the can also has every other file of the crate's folder that
 [a can with one](#files-of-a-can) has. A `rack.toml` in the crate's folder refuses the recipe (rule
-`recipe`), since the author packages the crate then. When neither place has a licence file, the recipe is refused
-(`files`). Every other rule holds as for any can.
+`recipe`), since the author packages the crate then. Every other rule holds as for any can.
 
 `can prepare` resolves the crate from the latest catalog and needs no lock. It writes nothing in the clone: DIR gets the archive,
 `version.toml`, the lock it made as `rack.lock`, and the build's and tests' [logs](cli.md#failure-reports) in `reports/`, which are there when
@@ -120,7 +119,7 @@ give their names, parted by commas, once you know that the can is right without 
 rack can prepare --recipe ~/cans/recipes/snakebyte/1.0.0.toml --out ~/prepared --leave-out processor,crate_features
 ```
 
-A name that the file does not say is refused. [Licence files](#licence-files) are named in the same list. `version.toml` does not have the attributes, so say in the pull request which you
+A name that the file does not say is refused. `version.toml` does not have the attributes, so say in the pull request which you
 left out, and why.
 
 rack reads plain values, `glob`, constants at the top of the file, and `+`. Of a value that is anything else, such as a `select`, it says that it could not read it: `--leave-out` then settles one that
@@ -150,21 +149,22 @@ table as it is.
 A project's can is these files, by their path from `rack.toml`'s folder, which may be a repository's root or any
 folder in it:
 
-- `rack.toml`, `MODULE.bazel` and `BUILD.bazel`, which it must have, and `README.md` and `NOTICE`, if they are there;
-- its [licence files](#licence-files), at least one;
-- every file under `src/`, which must be `.rt` or `.rs` and include the crate's one root: `src/lib.rt` or `src/lib.rs` for a library, `src/main.rt` or
+- `rack.toml`, `MODULE.bazel` and `BUILD.bazel`, which it must have, and `README.md`, if it is there;
+- its [licences and notices](#licence-files), those at the repository's root too;
+- every `.rt` and `.rs` file under `src/`, which must include the crate's one root: `src/lib.rt` or `src/lib.rs` for a library, `src/main.rt` or
   `src/main.rs` for a program, which may have [more in `src/bin/`](cli.md#several-programs-in-one-package), or all of them there;
-- every file under `specs/`, `proofs/` and `lemmas/`, which must be `.antt`, and under those of a program in `src/bin/NAME/`;
-- with a [build script](cli.md#build-scripts), `build.rt` and every other file that git has or would add, of any kind and in the folders above too: but for hidden ones,
-  `rack.lock`, a [licence file](#licence-files) beside `rack.toml` that the licence does not need, and a `BUILD` or `BUILD.bazel` among the sources, which is refused. In no repository, every such file there is. The archive marks none as executable.
+- every `.antt` file under `specs/`, `proofs/` and `lemmas/`, and under those of a program in `src/bin/NAME/`;
+- with a [build script](cli.md#build-scripts), `build.rt` and every other file that git has or would add, of any kind and in the folders above too: but for
+  `rack.lock`, and a `BUILD` or `BUILD.bazel` among the sources, which is refused. In no repository, every such file there is.
 
 Nothing else is packed, and no setting changes that. A subfolder with a `rack.toml` of its own is another project,
-and not in this one's can. When the can has no `NOTICE` and the root of its repository, a folder above, has one,
-both commands say so, and do not pack it. A root file or folder whose name differs only in case from
+and not in this one's can. No hidden file is ever in a can, and the archive marks no file as executable. What lies among these files and is not packed, each command names with the reason: a hidden
+file, and without a build script what is no source in the folders above, such as `specs/README.md`. Where the source takes files in, by `include!`, `include_str!` or `include_bytes!`, a file that is
+no source is refused (`files`) instead, since it may be one of them: a build script, which may do nothing, brings it into the can. A root file or folder whose name differs only in case from
 one of these is refused (`files`), since some filesystems would take it for that one.
 
 In a git repository, `can prepare` compares each file with HEAD: its bytes, and that it is committed as a regular
-file that is not executable. It reads git's objects, so neither git's index nor its settings hide a difference. A
+file. It reads git's objects, so neither git's index nor its settings hide a difference. A
 file that differs, is not committed, or is committed but missing is refused (`uncommitted`), and so is a
 repository with no commit. A repository when git is not installed fails with `UNSUPPORTED_HOST` (exit 3). A
 project in no repository is packed as it is, and rack says so.
@@ -240,7 +240,6 @@ TOML 1.1, at most 256 KiB:
 | `foreign` | the names of the cans below it that call C, in the order of the alphabet, for a version that a recipe packages; absent where there are none |
 | `libraries` | what the crates of the can are given of [Rattle's libraries](cli.md#rattles-libraries) beside `std`, such as `{ wire = ["alloc"], "wire.tests" = ["arena"], "wire.build" = ["heap"] }`: by the name of the crate, with `.tests` for what only its tests need and `.build` for its build script, for a version that a recipe packages; absent where there are none |
 | `packages` | the packages of Ubuntu 24.04 that a build of it needs and rack does not, in the order of the alphabet, such as `["libssl-dev"]`: those for its own [build script](../how-to/write-a-build-script.md#use-a-library-of-the-system) and for those of the cans below it. The registry installs them where it builds the version. You add the line to the table that rack writes; absent where there are none |
-| `licences-left-out` | the author's [licence files that are no known text](#licence-files) and that the can is right without, by their paths from the repository's root, at most 32; absent when there is none |
 | `yanked` or `revoked` | why the version is withdrawn, 1 to 512 characters; absent for an active version |
 
 A commit on no branch or tag is refused because GitHub serves the commits of a repository's forks, and of pull requests
@@ -272,11 +271,11 @@ refused with `POLICY` (exit 8), whose `details.rule` names it:
 | Rule (`details.rule`) | Refused |
 |---|---|
 | `name` | a name that is not one, or [already taken](cli.md#names-already-taken); a name owned by another GitHub user; a toolchain whose Rattle library has a crate named like a published can; a program with the name of a standard command, such as `ls`, `test` or `sudo`, which it would hide |
-| `license` | a `license` that is not [one a can may be under](#licences); a [licence file](#licence-files) that is not the text of it, or a text that is missing; a licence file of the author's that rack does not know and that nobody left out by name |
+| `license` | a `license` that is not [one a can may be under](#licences) |
 | `generated-file` | a `MODULE.bazel` or `BUILD.bazel` that is not exactly what rack generates from `rack.toml`, the toolchain, whether `src/` shows a [test](cli.md#a-project-without-tests), whether there is a [build script](cli.md#build-scripts), the [libraries](cli.md#rattles-libraries) that it has on record, and which crates, this one and those below it, have [foreign code](cli.md#foreign-code) |
 | `foreign-code` | an `extern "Rust"` block, whose functions only rustc links. [C](cli.md#foreign-code) is allowed |
 | `unreadable` | source whose items rack cannot read for a [reference](cli.md#reference-pages); the message gives the file, the line and why |
-| `files` | a link, an executable, a device; a hidden, absolute or traversing path; a path outside the allowed ones, where there is no `build.rt`; a `BUILD` or `BUILD.bazel` among the sources; two paths that differ only in case, or a root name that differs only in case from a can's; a file that the compiler or rack reads and that is not UTF-8 text; a missing required file; two roots of the crate |
+| `files` | a source that is a link or a device; in an archive, a hidden, absolute or traversing path, or one outside the allowed ones where there is no `build.rt`; a `BUILD` or `BUILD.bazel` among the sources; two paths that differ only in case, or a root name that differs only in case from a can's; a file that the compiler or rack reads and that is not UTF-8 text; a missing required file; two roots of the crate |
 | `limits` | more than 2,000 files, 64 MiB in all, 4 MiB in one, 240 bytes in a path, or 16 MiB compressed |
 | `manifest` | an invalid `rack.toml`, or one with no `description`, `homepage` or `license`, or with the description or homepage that `rack init` wrote |
 | `source` | a version's commit that its repository does not have, or not on a branch or tag, or that has no can in the folder; a clone of another repository |
@@ -363,7 +362,8 @@ Some cans are of a kind that a rack from before it does not know. They stand in 
 - a can under another licence than Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC and Zlib, or under an expression such as `MIT OR Apache-2.0`;
 - a can whose version has more than three numbers of nine digits, such as `0.1.0-preview.23` or `2.0.9+zstd.1.5.5`;
 - a can with [programs in `src/bin/`](cli.md#several-programs-in-one-package), or whose build script leaves [files beside them](cli.md#files-beside-an-installed-program). It needs rack 0.439 or newer;
-- a can that is given one of [Rattle's libraries](cli.md#rattles-libraries) beside `std`, for itself, its tests or its build script. It needs rack 0.439 or newer.
+- a can that is given one of [Rattle's libraries](cli.md#rattles-libraries) beside `std`, for itself, its tests or its build script. It needs rack 0.439 or newer;
+- a can without a build script that has [licences or notices](#licence-files) by other names than every rack takes, such as `THIRD_PARTY.md` or a folder `licenses`. It needs rack 0.492 or newer.
 
 rack 0.409 and older never read that list. They use every other can as before, and of a can whose newest version they cannot use they take the newest that they can. Of the others they say:
 
@@ -413,24 +413,16 @@ rack refuses anything else, and names it: an identifier that is not in the list,
 
 ### Licence files
 
-A file whose name begins with `LICENSE`, `LICENCE`, `COPYING` or `UNLICENSE`, in any case, is a licence file. Those of a can together hold the text of every licence and exception that
-`license` names, also of each choice of an `OR`, and nothing else. A file may hold several texts, one after another. Under the LGPL 3 the text of the GPL 3 is needed too.
-When `license` is one of Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC and Zlib alone, the can has the one licence file `LICENSE`.
+A can has its author's licences, notices and lists of authors as they are. They are known by their names, in any case:
 
-rack compares letters and digits, so line breaks, bullets and quotes do not matter. Where a licence leaves a place for the copyright line or a name, it
-takes names, years and addresses. A sentence there, or before or after the text, makes the file unknown.
+- files whose names begin with `LICENSE`, `LICENCE`, `COPYING`, `UNLICENSE`, `COPYRIGHT`, `NOTICE`, `THIRD_PARTY`, `THIRD-PARTY`, `THIRDPARTY`, `AUTHORS`, `CONTRIBUTORS`, `PATENTS`, `CREDITS`, `ACKNOWLEDG` or `ATTRIBUTION`;
+- everything in a folder `licenses`, `licences` or `notices`.
 
-A licence file beside `rack.toml`, or with a recipe also at the repository's root, is one of these:
+Those beside `rack.toml` are taken, and each of the repository's root whose name is not there: a can in `crates/wire` has the repository's `NOTICE`, unless `crates/wire` has one.
 
-| The author's file | |
-|---|---|
-| a text that `license` names | in the can |
-| a known text of another licence, such as `LICENSE-APACHE` beside a can under MIT alone | not in the can; `rack can list` names it |
-| anything else | refuses the can (`license`), naming the file and its first unknown line |
-
-The last may hold a condition that the can would not show. If it holds none, such as a file that only says where the texts are, leave it out by name:
-`--leave-out PATH[,PATH]` for `rack can list` and `rack can prepare`, with paths from the repository's root. `version.toml` then has them in `licences-left-out`, where a reviewer sees
-them. A path that names no such file is refused. With a recipe, the same list has [the attributes that the can goes without](#what-the-authors-buildbazel-says). A folder, such as `LICENSES/`, counts as an unknown file.
+rack shows these files and the licence that `rack.toml` declares, and compares neither with the other. What the files say is the author's to answer for, and no can is refused for them. A can without
+a licence file is taken too, and `rack can list` and `rack can prepare` say that it has none. What a can cannot hold is left out and named with the reason: a link, a file of more than 4 MiB, a `BUILD`
+file, a name with other characters than ASCII letters, digits, `.`, `_` and `-`, and a name that differs only in case from another's.
 
 ### What a licence asks
 

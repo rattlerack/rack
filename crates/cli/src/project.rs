@@ -834,9 +834,18 @@ fn not_taken(all: &[rack_project::NotTaken]) -> J {
     J::Arr(all.iter().map(|n| J::obj([("file", J::str(&n.file)), ("line", n.line.map_or(J::Null, |line| J::Int(line as i64))), ("name", J::opt(&n.name)), ("why", J::str(&n.why))])).collect())
 }
 
-/// What the line names as left out of the can: licence files, and with a recipe attributes of the author's BUILD.bazel.
-fn leave_out(s: &Session) -> Vec<String> {
-    s.line.one("leave-out").map(|paths| paths.split(',').map(str::to_string).collect()).unwrap_or_default()
+/// What a can would have of its author's files and cannot hold.
+pub(crate) fn not_held(all: &[rack_publish::NotHeld]) -> J {
+    J::Arr(all.iter().map(|n| J::obj([("path", J::str(&n.path)), ("atRoot", J::Bool(n.at_root)), ("why", J::str(&n.why))])).collect())
+}
+
+/// The attributes of the author's BUILD.bazel that the line names as left out of a recipe's can.
+fn leave_out(s: &Session) -> Result<Vec<String>> {
+    let Some(names) = s.line.one("leave-out") else { return Ok(vec![]) };
+    if s.line.one("recipe").is_none() {
+        return Err(Error::new(Code::InvalidArgument, "--leave-out is for --recipe: it names what the can goes without of the BUILD.bazel of a crate's author"));
+    }
+    Ok(names.split(',').map(str::to_string).collect())
 }
 
 /// The members that rack can prepare is asked for, where it is for several.
@@ -884,8 +893,8 @@ fn said_of(m: &rack_workflow::Checked) -> String {
 }
 
 /// Prepares several members of a workspace. The tables are the answer's text, in the order in which the registry takes them.
-fn prepare_together(s: &Session, e: &Env, dir: &Path, which: &Together, out: &Path) -> Result<Answer> {
-    let members = rack_workflow::can_prepare_together(e, dir, which, &leave_out(s), out)?;
+fn prepare_together(e: &Env, dir: &Path, which: &Together, out: &Path) -> Result<Answer> {
+    let members = rack_workflow::can_prepare_together(e, dir, which, out)?;
     let (mut tables, mut made, mut each) = (String::new(), vec![], vec![]);
     for m in &members {
         let mut fields = vec![("name", J::str(&m.name)), ("version", J::str(&m.version)), ("folder", J::str(&m.folder))];
@@ -929,15 +938,16 @@ pub(crate) fn can_prepare(s: &Session) -> Result<Answer> {
     let out = s.typed("out", "The folder for the can's archive and its table for the index", "outside the project, new or empty")?;
     let out = s.path("out", &out)?;
     let m = s.manager()?;
+    let left_out = leave_out(s)?;
     let downloads = s.line.one("downloads").map(|dir| s.path("downloads", dir)).transpose()?;
     // It shows what the registry will see, so it has the registry's limits.
     let (e, dir) = (Env { downloads: downloads.as_deref(), ..registry_env(s.ctx, m)? }, s.ctx.cwd()?);
     if let Some(which) = which {
-        return prepare_together(s, &e, &dir, &which, &out);
+        return prepare_together(&e, &dir, &which, &out);
     }
     let r = match recipe(s)? {
-        None => rack_workflow::can_prepare(&e, &dir, &leave_out(s), &out)?,
-        Some(recipe) => rack_workflow::can_prepare_by_recipe(&e, &dir, &recipe, &leave_out(s), &out)?,
+        None => rack_workflow::can_prepare(&e, &dir, &out)?,
+        Some(recipe) => rack_workflow::can_prepare_by_recipe(&e, &dir, &recipe, &left_out, &out)?,
     };
     let archive = r.archive_path.to_string_lossy().into_owned();
     let version = r.version.as_ref().map(|(p, _)| p.to_string_lossy().into_owned());
@@ -951,9 +961,10 @@ pub(crate) fn can_prepare(s: &Session) -> Result<Answer> {
 
 pub(crate) fn can_list(s: &Session) -> Result<Answer> {
     let dir = s.ctx.cwd()?;
+    let left_out = leave_out(s)?;
     let list = match recipe(s)? {
-        None => rack_workflow::can_list(&dir, &leave_out(s))?,
-        Some(recipe) => rack_workflow::can_list_by_recipe(&dir, &recipe, &leave_out(s))?,
+        None => rack_workflow::can_list(&dir)?,
+        Some(recipe) => rack_workflow::can_list_by_recipe(&dir, &recipe, &left_out)?,
     };
     let (repository, commit, differences) = match &list.compared {
         Compared::NoRepository => (false, J::Null, &[][..]),
@@ -965,7 +976,7 @@ pub(crate) fn can_list(s: &Session) -> Result<Answer> {
         ("version", J::str(&list.version)),
         ("files", J::Arr(list.tree.files.iter().map(|f| J::obj([("path", J::str(&f.path)), ("sizeBytes", J::Int(f.data.len() as i64))])).collect())),
         ("leftOut", J::strs(&list.left_out)),
-        ("noticeOutside", list.notice_outside.as_ref().map_or(J::Null, |p| J::str(p.to_string_lossy()))),
+        ("notHeld", not_held(&list.not_held)),
         ("fromRoot", J::strs(&list.from_root)),
         ("repository", J::Bool(repository)),
         ("commit", commit),
@@ -977,19 +988,22 @@ pub(crate) fn can_list(s: &Session) -> Result<Answer> {
 fn can_list_text(list: &CanList, differences: &[Difference]) -> String {
     let mut b = format!("{}@{} holds:\n", list.name, list.version);
     for f in &list.tree.files {
-        let from = if list.from_root.contains(&f.path) { "  (from the root of the author's repository)" } else { "" };
+        let from = if list.from_root.contains(&f.path) { "  (from the root of the repository)" } else { "" };
         b.push_str(&format!("  {}{from}\n", f.path));
     }
-    if !list.left_out.is_empty() {
+    if !list.left_out.is_empty() || !list.not_held.is_empty() {
         b.push_str("not in the can:\n");
         for p in &list.left_out {
             // The can has a file of this name that rack made of the recipe.
             let whose = if list.tree.get(p).is_some() { "  (the author's own)" } else { "" };
             b.push_str(&format!("  {p}{whose}\n"));
         }
+        for n in &list.not_held {
+            b.push_str(&format!("  {}\n", n.told()));
+        }
     }
-    if let Some(notice) = &list.notice_outside {
-        b.push_str(&format!("{}\n", rack_publish::notice_remark(notice)));
+    if let Some(remark) = rack_publish::no_licence_remark(&list.tree) {
+        b.push_str(&format!("{remark}\n"));
     }
     match &list.compared {
         Compared::NoRepository => b.push_str("The project is in no git repository: rack can prepare packs the files as they are here.\n"),

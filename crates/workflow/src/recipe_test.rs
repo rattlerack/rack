@@ -76,7 +76,7 @@ fn a_library_is_prepared_by_a_recipe() {
     let (made, ran) = with(&f, "", |e| can_prepare_by_recipe(e, &dir, &recipe, &[], &out).unwrap());
     assert_eq!(ran, ["build //:wire"]);
     let said = String::from_utf8(f.progress.lock().unwrap().clone()).unwrap();
-    assert!(said.contains("NOTICE is the one at the root of the author's repository") && said.contains("not in the can: BUILD.bazel"), "{said}");
+    assert!(said.contains("NOTICE is the one at the root of the repository") && said.contains("not in the can: BUILD.bazel"), "{said}");
     assert_eq!(made.sha256, rack_project::sha256(&rack_publish::pack("wire", "0.1.0", &list.tree).unwrap()), "can list shows another can than can prepare makes");
     assert_eq!(files(&clone), before, "the author's clone changed");
     let (_, table) = made.version.unwrap();

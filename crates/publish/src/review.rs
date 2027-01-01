@@ -12,10 +12,12 @@ use rack_trust::Catalog;
 
 use crate::archive::{archive_name, pack};
 use crate::index::Index;
-use crate::policy::{Can, RULE_DEPENDENCY, RULE_MANIFEST, RULE_MUTATION, RULE_NAME, RULE_REVIEW, RULE_TOOLCHAIN, RULE_STATUS, check_can, policy_error, read_manifest};
+use crate::policy::{Can, RULE_DEPENDENCY, RULE_DUPLICATE, RULE_MANIFEST, RULE_MUTATION, RULE_NAME, RULE_REVIEW, RULE_TOOLCHAIN, RULE_STATUS, check_can, policy_error, read_manifest};
 use crate::state::State;
+use crate::proof::published_tree;
+use crate::publication::Uploads;
 use crate::recipe::Packaged;
-use crate::tree::{Git, Tree};
+use crate::tree::{Git, NotHeld, Tree};
 
 /// The product the release registry publishes toolchains as. A can is published as a product of its
 /// own name.
@@ -57,9 +59,11 @@ pub struct Candidate {
     /// The bytes of the can's entry in the index.
     pub entry: Vec<u8>,
     pub can: Can,
+    /// What the can would have of its author's files and cannot hold, each with the reason; none for a published version.
+    pub not_held: Vec<NotHeld>,
     /// The digest of the recipe that packages the can, or none when its author does.
     pub recipe: Option<String>,
-    /// The can's canonical archive, rebuilt from the reviewed source.
+    /// The can's canonical archive.
     pub archive: Vec<u8>,
     /// Whether publication adds a new version, or adds a toolchain to a published one.
     pub attest: bool,
@@ -165,33 +169,41 @@ pub fn no_test_dependencies(toolchain: &str) -> String {
 /// and generated Bazel files, that the archive made from them is the one the index names by its
 /// digest, and that the ledger lets the can's owner publish this version checked against the
 /// target toolchain. It reads only the commit, never the clone's working tree, and runs nothing of the
-/// can's. The target is the toolchain of the can's rack.toml (an empty `target`), or another one, which
+/// can's. A published version is its archive, held to the digest that the ledger and the index both name: what was compared with the commit when it was
+/// published is not made from it again, so no later rule of which files a can has changes one. The target is the toolchain of the can's rack.toml (an empty `target`), or another one, which
 /// is added to a published version. Each toolchain must be installed and be the ledger's.
-pub fn review(s: &State, listed: Listed, target: &str, toolchains: ToolchainSource, now: Time) -> Result<Candidate> {
+pub fn review(s: &State, listed: Listed, target: &str, toolchains: ToolchainSource, u: &Uploads, now: Time) -> Result<Candidate> {
     let (indexed, v) = listed.index.version(listed.name, listed.version)?;
     let published = s.ledger.release(listed.name, listed.version);
     if v.state != Status::Active && published.is_none() {
         return Err(policy_error(RULE_STATUS, "", format!("{}@{} is {} in the index and was never published: it is not published now", listed.name, listed.version, v.state)));
     }
     let git = Git::new(listed.clone);
-    let from = match listed.index.recipe(listed.name, v)? {
-        None => From::Author(git.read_version(v)?),
-        Some((recipe, file)) => {
-            git.check_source(v)?;
-            From::Recipe(Box::new(git.package(&v.commit, &v.folder, recipe, &file, &v.left_out)?))
+    git.check_source(v)?;
+    let recipe = listed.index.recipe(listed.name, v)?;
+    let from = match (published, recipe) {
+        (Some(p), _) => {
+            check_same_source(p, v)?;
+            From::Archive(published_tree(s, p, u)?)
         }
+        (None, None) => {
+            let (tree, not_held) = git.read_version(v)?;
+            From::Author(tree, not_held)
+        }
+        (None, Some((recipe, file))) => From::Recipe(Box::new(git.package(&v.commit, &v.folder, recipe, &file)?)),
     };
     let selected = match &from {
-        From::Author(tree) => read_manifest(tree)?.toolchain,
+        From::Archive(tree) | From::Author(tree, _) => read_manifest(tree)?.toolchain,
         From::Recipe(p) => p.manifest.toolchain.clone(),
     };
     let target = if target.is_empty() { selected.clone() } else { target.to_string() };
     let (own, own_names) = s.ledger_toolchain(toolchains, &selected)?;
     let (target_toolchain, target_names) = if target != selected { s.ledger_toolchain(toolchains, &target)? } else { (own.clone(), own_names.clone()) };
-    let tree = match from {
-        From::Author(tree) => tree,
+    let (tree, not_held) = match from {
+        From::Archive(tree) => (tree, vec![]),
+        From::Author(tree, not_held) => (tree, not_held),
         // The build holds these against the sources of the cans below it.
-        From::Recipe(p) => p.tree(&own, &v.foreign, &rack_project::Given::of_table(&v.libraries))?,
+        From::Recipe(p) => (p.tree(&own, &v.foreign, &rack_project::Given::of_table(&v.libraries))?, p.not_held),
     };
     let can = check_can(&tree, &own)?;
     let m = &can.manifest;
@@ -218,7 +230,7 @@ pub fn review(s: &State, listed: Listed, target: &str, toolchains: ToolchainSour
         source_path: v.folder.clone(),
         ..unproved_record(&can, &archive, target, published.map_or(now, |p| p.published_at))
     };
-    let c = Candidate { entry: indexed.data.clone(), can, recipe: v.recipe.clone(), archive, attest: published.is_some(), toolchain: target_toolchain, record };
+    let c = Candidate { entry: indexed.data.clone(), can, not_held, recipe: v.recipe.clone(), archive, attest: published.is_some(), toolchain: target_toolchain, record };
     // Whether the ledger would take the change does not depend on the proof report, which the
     // checked build has yet to write, nor on what that build says of a published release, whose kinds are known.
     let known = c.with_kinds(published.map_or(c.record.kinds.clone(), |p| p.kinds.clone()))?;
@@ -264,12 +276,26 @@ pub fn record_to_come(tree: &crate::tree::Tree, toolchain: &ToolchainManifest, n
 /// The kinds that a can is of by its source. Whether its build script leaves files to install is told by the build.
 fn shown_kinds(can: &crate::policy::Can) -> std::collections::BTreeSet<CanKind> {
     let programs = can.manifest.kind == "bin" && can.tree.files.iter().any(|f| f.path.starts_with(&format!("{}/", rack_project::BINS)));
-    programs.then_some(CanKind::Programs).into_iter().chain(can.has_libraries.then_some(CanKind::Libraries)).collect()
+    let licence = rack_schema::Expr::parse(&can.metadata.license).expect("a can that passed the policy has a licence that is read");
+    // A rack that takes a can with a build script takes any file in it.
+    let files = can.tree.files.iter().filter(|f| rack_licenses::terms(&f.path).is_some()).map(|f| rack_licenses::TermsFile::of(&f.path)).collect::<Vec<_>>();
+    let terms = can.tree.get(rack_project::SCRIPT_FILE).is_none() && rack_licenses::names_terms(&licence, &files);
+    programs.then_some(CanKind::Programs).into_iter().chain(can.has_libraries.then_some(CanKind::Libraries)).chain(terms.then_some(CanKind::Terms)).collect()
 }
 
-/// A version's can as its author has it, or as a recipe packages it.
+/// Refuses an entry that names another source or archive for a published version than the ledger has.
+fn check_same_source(p: &CanRecord, v: &rack_schema::EntryVersion) -> Result<()> {
+    let same = [("repository", &p.source_repo, &v.repository), ("commit", &p.source_commit, &v.commit), ("folder", &p.source_path, &v.folder), ("sha256", &p.archive.sha256, &v.sha256)];
+    match same.into_iter().find(|(_, had, has)| had != has) {
+        None => Ok(()),
+        Some((field, had, has)) => Err(policy_error(RULE_DUPLICATE, "", format!("{}@{} is published with the {field} {had}, and the index names {has}", p.name, p.version))),
+    }
+}
+
+/// A version's can: as it was published, as its author has it, or as a recipe packages it.
 enum From {
-    Author(Tree),
+    Archive(Tree),
+    Author(Tree, Vec<NotHeld>),
     Recipe(Box<Packaged>),
 }
 

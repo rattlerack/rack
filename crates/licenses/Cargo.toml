@@ -1,6 +1,6 @@
 [package]
 name = "rack-licenses"
-description = "The licences a can may be under, their texts, and whether its licence files are those"
+description = "The licences a can may be under, what they ask, and the names of the files that say so"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

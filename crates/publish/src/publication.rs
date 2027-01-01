@@ -173,7 +173,7 @@ impl Uploads<'_> {
 pub fn publish(s: &mut State, index: &Index, clone: &Path, build_dir: &Path, reviewed: &Review, toolchains: ToolchainSource, u: &Uploads, now: Time) -> Result<LedgerEvent> {
     let b = read_built(build_dir)?;
     let rec = &b.record;
-    let c = review(s, Listed { index, name: &rec.name, version: &rec.version, clone }, &rec.supported_toolchains[0], toolchains, now)?;
+    let c = review(s, Listed { index, name: &rec.name, version: &rec.version, clone }, &rec.supported_toolchains[0], toolchains, u, now)?;
     check_review(&c, reviewed)?;
     let toolchain = &c.toolchain;
     check_same(&b, &c)?;

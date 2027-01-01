@@ -5,14 +5,15 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs;
 use std::io::Read;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use rack_failure::{Code, Error, Result};
 use rack_schema::{EntryVersion, ROOT_FOLDER};
 
-use crate::policy::{MAX_FILE_BYTES, MAX_FILES, MAX_TREE_BYTES, RULE_FILES, RULE_LIMITS, RULE_SOURCE, Extent, in_can, miscased, policy_error};
+use crate::policy::{MAX_FILE_BYTES, MAX_FILES, MAX_TREE_BYTES, RULE_FILES, RULE_LIMITS, RULE_SOURCE, Extent, is_stray, leave_strays, miscased, policy_error, unfit};
+use crate::recipe::{Name, Origin, given};
 
 /// One file of a can's source tree, by its path relative to the can's root.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,7 +71,7 @@ impl Tree {
 
 /// Reads the can tree under `root`, without following links. `skip` names the paths,
 /// relative to root, that are not part of the can at all (a project's lock and local state);
-/// everything else must be a regular, non-executable file or a folder, or the tree is refused.
+/// everything else must be a regular file or a folder, or the tree is refused.
 pub fn read_dir(root: &Path, skip: &dyn Fn(&str) -> bool) -> Result<Tree> {
     let mut files = Vec::new();
     let mut total = 0u64;
@@ -103,10 +104,6 @@ fn walk(root: &Path, dir: &Path, skip: &dyn Fn(&str) -> bool, files: &mut Vec<Fi
         }
         if !ft.is_file() {
             return Err(policy_error(RULE_FILES, &rel, format!("{rel} is not a regular file")));
-        }
-        // What only a build script reads may be a program of its own, such as a configure. The archive has it as any other file.
-        if meta.permissions().mode() & 0o111 != 0 && plain(&rel) {
-            return Err(policy_error(RULE_FILES, &rel, format!("{rel} is executable: a can holds no executable file")));
         }
         if meta.len() > MAX_FILE_BYTES as u64 {
             return Err(policy_error(RULE_LIMITS, &rel, format!("{rel} has {} bytes, more than {}", meta.len(), MAX_FILE_BYTES)));
@@ -147,7 +144,7 @@ pub enum FileState {
     NotCommitted,
     /// The commit's file has other bytes.
     Changed,
-    /// The commit has the file as an executable, a link or a submodule.
+    /// The commit has the file as a link or a submodule.
     Mode,
     /// The commit has the file, and the folder does not.
     Missing,
@@ -169,7 +166,7 @@ impl FileState {
         match self {
             FileState::NotCommitted => "is not committed",
             FileState::Changed => "is not what the commit has",
-            FileState::Mode => "is committed as an executable, a link or a submodule",
+            FileState::Mode => "is committed as a link or a submodule",
             FileState::Missing => "is committed, but is missing here",
         }
     }
@@ -202,24 +199,113 @@ pub struct Git {
     program: OsString,
 }
 
-/// A file with a licence's name: its bytes, or what it is instead of a file.
-pub(crate) type LicenceFile = (String, std::result::Result<Vec<u8>, String>);
+/// A file that a can would have and cannot hold: it is left out, and named with the reason.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotHeld {
+    /// Its path from the crate's folder, or from the repository's root.
+    pub path: String,
+    pub at_root: bool,
+    /// What it is, as words that follow its path.
+    pub why: String,
+}
+
+impl NotHeld {
+    /// The file and the reason, as rack tells them.
+    pub fn told(&self) -> String {
+        format!("{}{} {}", self.path, if self.at_root { " at the repository's root" } else { "" }, self.why)
+    }
+}
+
+/// Goes through the files of a crate's folder, or of its repository's root, in the order of their names, and says of each file of terms whether a can holds it.
+pub(crate) struct Sieve {
+    at_root: bool,
+    /// The files of terms and their folders so far, by their paths in small letters.
+    spelled: BTreeMap<String, String>,
+    pub not_held: Vec<NotHeld>,
+}
+
+impl Sieve {
+    pub fn new(at_root: bool) -> Sieve {
+        Sieve { at_root, spelled: BTreeMap::new(), not_held: vec![] }
+    }
+
+    fn leave(&mut self, path: &str, why: String) {
+        self.not_held.push(NotHeld { path: path.to_string(), at_root: self.at_root, why });
+    }
+
+    /// Leaves out these files of the can's folders, which are no source; `sources` are those that are.
+    pub fn strays<'a>(&mut self, strays: &[String], sources: impl IntoIterator<Item = &'a [u8]>) -> Result<()> {
+        let why = leave_strays(strays, sources)?;
+        strays.iter().for_each(|path| self.leave(path, why.into()));
+        Ok(())
+    }
+
+    /// Leaves out what is hidden in a folder that the can has.
+    pub fn hidden(&mut self, path: &str) {
+        if self.not_held.last().is_none_or(|n| n.path != path) {
+            self.leave(path, "is hidden".into());
+        }
+    }
+
+    /// Whether the can holds a file of terms that has this size, or is no file but what the error says.
+    pub fn holds(&mut self, path: &str, size: std::result::Result<u64, &str>) -> bool {
+        let why = match size {
+            Ok(size) => unfit(path, size),
+            Err(what) => Some(what.to_string()),
+        };
+        // A file system may take two names that differ in case alone for one, a folder's too.
+        let why = why.or_else(|| {
+            let parts = path.match_indices('/').map(|(i, _)| &path[..i]).chain([path]);
+            let other = parts.filter_map(|p| self.spelled.get(&p.to_lowercase()).filter(|other| *other != p)).next();
+            other.map(|other| format!("differs only in case from {other}"))
+        });
+        if let Some(why) = why {
+            self.leave(path, why);
+            return false;
+        }
+        self.spelled.extend(path.match_indices('/').map(|(i, _)| &path[..i]).chain([path]).map(|p| (p.to_lowercase(), p.to_string())));
+        true
+    }
+}
+
+/// What a crate's author has at a commit for its can.
+#[derive(Debug)]
+pub(crate) struct Authored {
+    /// Of the crate's folder, each by its path there.
+    pub here: Vec<Entry>,
+    /// The files of terms at the repository's root, where that is another folder.
+    pub top: Vec<Entry>,
+    pub extent: Extent,
+    pub not_held: Vec<NotHeld>,
+}
+
+impl Authored {
+    /// The same, which says nothing of a file at the root whose name the crate's folder has: that one is the can's.
+    fn without_what_the_folder_has(mut self) -> Authored {
+        let name = |path: &str| rack_licenses::terms(path).map(str::to_lowercase);
+        self.not_held.retain(|n| !n.at_root || !self.here.iter().any(|e| name(&e.path) == name(&n.path)));
+        self
+    }
+
+    /// The files of a can that the author packages: all of the crate's folder, and of the root what [`given`] says.
+    fn of_author(self) -> (Vec<Entry>, Vec<Entry>) {
+        let names = |entries: &[Entry]| entries.iter().filter_map(|e| Name::of(&e.path, &self.extent)).collect::<Vec<_>>();
+        let taken = given(&names(&self.here), &names(&self.top));
+        let top = self.top.into_iter().filter(|e| Name::of(&e.path, &self.extent).is_some_and(|n| taken.contains(&(n, Origin::Top)))).collect();
+        (self.here, top)
+    }
+}
 
 /// The name of an author's build file, with its bytes or why they cannot be read.
 pub(crate) type AuthorsBuild = (String, std::result::Result<Vec<u8>, String>);
 
 /// One entry of a commit's tree, by its path under the folder listed.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub(crate) struct Entry {
     pub path: String,
     mode: String,
     pub kind: String,
     object: String,
-}
-
-/// Whether a file is one that no can has executable: only what a build script reads may be.
-fn plain(p: &str) -> bool {
-    in_can(p) || rack_licenses::is_licence_file(p)
 }
 
 impl Git {
@@ -307,10 +393,64 @@ impl Git {
         Ok(self.run(&["for-each-ref", "--format=%(refname)", &branch])?.is_empty())
     }
 
+    /// What the author of the crate in `folder` has for its can at a commit. `script` says that it has a build script whatever the commit has.
+    pub(crate) fn authored(&self, commit: &str, folder: &str, script: bool) -> Result<Authored> {
+        let prefix = if folder == ROOT_FOLDER { String::new() } else { format!("{folder}/") };
+        let here = self.entries(commit, &prefix, true)?;
+        let extent = Extent::of(here.iter().map(|e| e.path.as_str()).chain(script.then_some(rack_project::SCRIPT_FILE)));
+        let mut sieve = Sieve::new(false);
+        let mut kept = Vec::new();
+        for e in here {
+            if let Some(hidden) = extent.hidden(&e.path) {
+                sieve.hidden(hidden);
+            } else if extent.has(&e.path) && (rack_licenses::terms(&e.path).is_none() || sieve.holds(&e.path, self.size_of(&e)?)) {
+                kept.push(e);
+            }
+        }
+        if !extent.has_script() {
+            let (strays, rest): (Vec<_>, Vec<_>) = kept.into_iter().partition(|e| is_stray(&e.path));
+            kept = rest;
+            let strays: Vec<String> = strays.into_iter().map(|e| e.path).collect();
+            let sources = if strays.is_empty() { vec![] } else { kept.iter().filter(|e| e.kind == "blob" && e.path.starts_with("src/")).map(|e| self.run(&["cat-file", "blob", &e.object])).collect::<Result<_>>()? };
+            sieve.strays(&strays, sources.iter().map(Vec::as_slice))?;
+        }
+        let (mut at_root, mut top) = (Sieve::new(true), Vec::new());
+        for e in if folder == ROOT_FOLDER { vec![] } else { self.entries(commit, "", false)? } {
+            // A folder of them is known by what it holds.
+            let inside = format!("{}/", e.path);
+            let of = match e.kind.as_str() {
+                "tree" if rack_licenses::terms(&inside).is_some() => self.entries(commit, &inside, true)?.into_iter().map(|f| Entry { path: format!("{inside}{}", f.path), ..f }).collect(),
+                "tree" => vec![],
+                _ => vec![e],
+            };
+            for e in of.into_iter().filter(|e| rack_licenses::terms(&e.path).is_some()) {
+                if let Some(hidden) = extent.hidden(&e.path) {
+                    at_root.hidden(hidden);
+                } else if at_root.holds(&e.path, self.size_of(&e)?) {
+                    top.push(e);
+                }
+            }
+        }
+        Ok(Authored { here: kept, top, extent, not_held: [sieve.not_held, at_root.not_held].concat() }.without_what_the_folder_has())
+    }
+
+    /// The size of a commit's file, or what it is instead of one.
+    fn size_of(&self, e: &Entry) -> Result<std::result::Result<u64, &'static str>> {
+        match (e.kind.as_str(), e.mode.as_str()) {
+            ("blob", "120000") => Ok(Err("is a link")),
+            ("blob", _) => {
+                let said = self.run(&["cat-file", "-s", &e.object])?;
+                let said = String::from_utf8_lossy(&said).trim().to_string();
+                said.parse().map(Ok).map_err(|err| Error::wrap(Code::Io, err, format!("git cat-file wrote a size rack cannot read: {said:?}")))
+            }
+            _ => Ok(Err("is another repository")),
+        }
+    }
+
     /// How the can files `t`, read from this repository's folder `self.dir`, differ from the
     /// ones that HEAD has there: their bytes and modes, whatever git's index, filters and
     /// configuration say of them.
-    pub fn compare(&self, t: &Tree, licence: &dyn Fn(&str) -> bool) -> Result<Compared> {
+    pub fn compare(&self, t: &Tree) -> Result<Compared> {
         let prefix = self.run(&["rev-parse", "--show-prefix"])?;
         let prefix = String::from_utf8_lossy(prefix.strip_suffix(b"\n").unwrap_or(&prefix)).into_owned();
         let commit = match self.run(&["rev-parse", "--verify", "HEAD^{commit}"]) {
@@ -318,15 +458,16 @@ impl Git {
             Err(_) if self.has_no_commit()? => return Ok(Compared::NoCommit),
             Err(e) => return Err(e),
         };
-        let entries = self.entries(&commit, &prefix, true)?;
+        let folder = prefix.trim_end_matches('/');
         // The files here say whether there is a build script: where the commit lacks it, that is the difference to tell.
-        let extent = Extent::of(entries.iter().map(|e| e.path.as_str()).chain(t.files.iter().map(|f| f.path.as_str())));
-        let mut entries: BTreeMap<String, Entry> = entries.into_iter().filter(|e| if rack_licenses::is_licence_file(&e.path) { licence(&e.path) } else { extent.has(&e.path) }).map(|e| (e.path.clone(), e)).collect();
+        let script = t.get(rack_project::SCRIPT_FILE).is_some();
+        let (here, top) = self.authored(&commit, if folder.is_empty() { ROOT_FOLDER } else { folder }, script)?.of_author();
+        let mut entries: BTreeMap<String, Entry> = here.into_iter().chain(top).map(|e| (e.path.clone(), e)).collect();
         let mut differences = Vec::new();
         for f in &t.files {
             let state = match entries.remove(&f.path) {
                 None => FileState::NotCommitted,
-                Some(e) if e.kind != "blob" || !(e.mode == "100644" || (e.mode == "100755" && !plain(&e.path))) => FileState::Mode,
+                Some(e) if e.kind != "blob" || !matches!(e.mode.as_str(), "100644" | "100755") => FileState::Mode,
                 Some(e) if self.run(&["cat-file", "blob", &e.object])? != f.data => FileState::Changed,
                 Some(_) => continue,
             };
@@ -371,7 +512,7 @@ impl Git {
     /// of a can in its folder at its commit, which must be on a branch or tag. GitHub serves the
     /// commits of a repository's forks, and of pull requests nobody merged, as the repository's own;
     /// only a branch or tag says that its owners took one. What else the folder has is not the can's.
-    pub fn read_version(&self, v: &EntryVersion) -> Result<Tree> {
+    pub(crate) fn read_version(&self, v: &EntryVersion) -> Result<(Tree, Vec<NotHeld>)> {
         self.check_source(v)?;
         let prefix = if v.folder == ROOT_FOLDER { String::new() } else { format!("{}/", v.folder) };
         let entries = self.entries(&v.commit, &prefix, true)?;
@@ -381,32 +522,15 @@ impl Git {
                 return Err(policy_error(RULE_FILES, top, format!("{top} differs only in case from {want}, a can's own")));
             }
         }
-        let extent = Extent::of(entries.iter().map(|e| e.path.as_str()));
-        let manifest = entries.iter().find(|e| e.path == rack_project::MANIFEST_FILE && e.kind == "blob").map(|e| self.run(&["cat-file", "blob", &e.object])).transpose()?;
-        let beside = self.entries(&v.commit, &prefix, false)?;
-        let terms = crate::recipe::author_terms(manifest.as_deref(), &v.folder, &v.left_out, &self.licence_files(&beside)?)?;
-        let ours = |p: &str| if rack_licenses::is_licence_file(p) { terms.iter().any(|t| t == p) } else { extent.has(p) };
-        let files = self.read_files(entries.into_iter().filter(|e| ours(&e.path)).collect(), "")?;
-        if files.is_empty() {
+        let a = self.authored(&v.commit, &v.folder, false)?;
+        let not_held = a.not_held.clone();
+        let (here, top) = a.of_author();
+        if here.is_empty() {
             return Err(policy_error(RULE_SOURCE, "", format!("commit {} of {} has no can in the folder {}", v.commit, v.repository, v.folder)));
         }
-        Ok(Tree::new(files))
-    }
-
-    /// Those of a folder's entries that have a licence's name, each with its bytes, or what it is instead of a file.
-    pub(crate) fn licence_files(&self, entries: &[Entry]) -> Result<Vec<LicenceFile>> {
-        let named = entries.iter().filter(|e| rack_licenses::is_licence_file(&e.path));
-        named
-            .map(|e| {
-                let data = match (e.kind.as_str(), e.mode.as_str()) {
-                    ("blob", "120000") => Err("is a link: a can holds regular files only".to_string()),
-                    ("blob", _) => Ok(self.run(&["cat-file", "blob", &e.object])?),
-                    ("tree", _) => Err("is a folder, not a file".to_string()),
-                    (kind, _) => Err(format!("is a {kind}, not a file")),
-                };
-                Ok((e.path.clone(), data))
-            })
-            .collect()
+        let mut files = self.read_files(here, "")?;
+        files.extend(self.read_files(top, " at the repository's root")?);
+        Ok((Tree::new(files), not_held))
     }
 
     /// The build file that the author of a crate has, of the entries of its folder: its name, with its bytes or why they cannot be read. It is in no
@@ -448,7 +572,7 @@ impl Git {
         Ok(())
     }
 
-    /// Reads these files of a commit, each of which must be regular and not executable. `whence` follows a
+    /// Reads these files of a commit, each of which must be regular. An archive marks none as executable, whatever the commit says. `whence` follows a
     /// file's name in what is wrong with it.
     pub(crate) fn read_files(&self, entries: Vec<Entry>, whence: &str) -> Result<Vec<File>> {
         let mut files = Vec::new();
@@ -459,7 +583,6 @@ impl Git {
             }
             match mode.as_str() {
                 "120000" => return Err(policy_error(RULE_FILES, &p, format!("{p}{whence} is a link: a can holds regular files only"))),
-                "100755" if plain(&p) => return Err(policy_error(RULE_FILES, &p, format!("{p}{whence} is executable: a can holds no executable file"))),
                 "100644" | "100755" => {}
                 _ => return Err(policy_error(RULE_FILES, &p, format!("{p}{whence} has git mode {mode}, not a regular file's"))),
             }

@@ -292,7 +292,7 @@ fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, toolchains: 
     match sub {
         "validate" => {
             let index = Index::read(opts.path("index"))?;
-            let c = rack_publish::review(s, listed(&index), "", &get, now)?;
+            let c = rack_publish::review(s, listed(&index), "", &get, &uploads(&m.archive_policy), now)?;
             let res = J::sorted(vec![
                 ("name".into(), J::str(&c.record.name)),
                 ("version".into(), J::str(&c.record.version)),
@@ -302,13 +302,17 @@ fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, toolchains: 
                 ("archiveSha256".into(), J::str(&c.record.archive.sha256)),
                 // Whether its check needs a computer with more memory than others'.
                 ("large".into(), J::Bool(c.can.manifest.large)),
+                // What the can would have of its author's files and cannot hold.
+                ("notHeld".into(), crate::project::not_held(&c.not_held)),
             ]);
             let did = format!("{}@{} passes review at commit {}", c.record.name, c.record.version, c.record.source_commit);
-            Ok(Done::Answer(Box::new(Answer::did(res, did).more(format!("archive sha256 {}", c.record.archive.sha256)).more("build it with `rack registry build`"))))
+            let told = Answer::did(res, did).more(format!("archive sha256 {}", c.record.archive.sha256));
+            let told = c.not_held.iter().fold(told, |a, n| a.more(format!("not in the can: {}", n.told())));
+            Ok(Done::Answer(Box::new(told.more("build it with `rack registry build`"))))
         }
         "build" => {
             let index = Index::read(opts.path("index"))?;
-            let c = rack_publish::review(s, listed(&index), &opt("toolchain"), &get, now)?;
+            let c = rack_publish::review(s, listed(&index), &opt("toolchain"), &get, &uploads(&m.archive_policy), now)?;
             toolchains.get(&c.toolchain.id)?;
             let held = toolchains.held.lock().expect("the held toolchains");
             let inst = held.iter().find(|h| h.id == c.toolchain.id).expect("the toolchain just held");
@@ -337,7 +341,7 @@ fn maintainer(ctx: &Context, sub: &str, s: &mut State, m: &Manager, toolchains: 
             let dir = opts.path("build");
             let built = rack_publish::read_built(dir)?.record;
             let (name, version, id) = (&built.name, &built.version, &built.supported_toolchains[0]);
-            let c = rack_publish::review(s, Listed { index: &index, name, version, clone: opts.path("source") }, id, &get, now)?;
+            let c = rack_publish::review(s, Listed { index: &index, name, version, clone: opts.path("source") }, id, &get, &uploads(&m.archive_policy), now)?;
             toolchains.get(id)?;
             let held = toolchains.held.lock().expect("the held toolchains");
             let inst = held.iter().find(|h| h.id == *id).expect("the toolchain just held");

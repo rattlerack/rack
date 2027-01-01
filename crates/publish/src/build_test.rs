@@ -44,7 +44,7 @@ fn test_build_runs_the_check_on_the_ledgers_graph() {
     write_file(&results_file, b"proof results");
     let check = |req: &CheckRequest| -> rack_failure::Result<Proved> {
         *seen.borrow_mut() = Some(req.clone());
-        for name in [rack_project::MANIFEST_FILE, rack_project::MODULE_FILE, rack_project::BUILD_FILE, "src/lib.rt", LICENSE_FILE] {
+        for name in [rack_project::MANIFEST_FILE, rack_project::MODULE_FILE, rack_project::BUILD_FILE, "src/lib.rt", "LICENSE"] {
             assert!(req.dir.join(name).exists(), "the staged project lacks {name}");
         }
         let mut want = Vec::new();

@@ -39,21 +39,26 @@ fn records(s: &State, name: &str, version: &str, toolchain: &str, platform: &str
     Ok((record.clone(), file.clone()))
 }
 
-/// Takes a published release from its archive, whose digest the ledger has: its source was reviewed when it was published, so
-/// neither the index nor its repository is asked again. `scratch` is a folder to unpack it in.
-fn release(s: &State, (record, file): (CanRecord, PlatformFile), cancel: &Cancel, policy: &Policy, scratch: &Path) -> Result<Release> {
-    let io = |e: std::io::Error| Error::wrap(Code::Io, e, format!("cannot make a folder in {}", scratch.display()));
-    let dir = make_temp_dir(scratch, "release-").map_err(io)?;
+/// The files of a published release, from its archive, whose digest the ledger has. Its source was reviewed when it was published, so
+/// neither the index nor its repository is asked again.
+pub(crate) fn published_tree(s: &State, record: &CanRecord, u: &Uploads) -> Result<Tree> {
+    let io = |e: std::io::Error| Error::wrap(Code::Io, e, format!("cannot make a folder in {}", u.scratch.display()));
+    let dir = make_temp_dir(&u.scratch, "release-").map_err(io)?;
     let tree = (|| {
         let cas = Cas::new(dir.join("cas"));
         let size = record.archive.size_bytes as u64;
-        let archive = cas.fetch(cancel, policy, &s.root().can_url(&record.archive.url), &record.archive.sha256, size).and_then(|_| cas.open(&record.archive.sha256, size))?;
+        let archive = cas.fetch(u.cancel, &u.policy, &s.root().can_url(&record.archive.url), &record.archive.sha256, size).and_then(|_| cas.open(&record.archive.sha256, size))?;
         let unpacked = dir.join("can");
         rack_transport::extract(archive, &unpacked, CAN_LIMITS, &archive_root(&record.name, &record.version))?;
         read_dir(&unpacked, &|_| false)
     })();
     rack_project::remove_tree(&dir).map_err(|e| Error::wrap(Code::Io, e, format!("cannot remove {}", dir.display())))?;
-    let tree = tree?;
+    tree
+}
+
+/// A published release as its archive has it.
+fn release(s: &State, (record, file): (CanRecord, PlatformFile), cancel: &Cancel, policy: &Policy, scratch: &Path) -> Result<Release> {
+    let tree = published_tree(s, &record, &Uploads { policy: policy.clone(), scratch: scratch.to_path_buf(), cancel })?;
     let manifest = read_manifest(&tree)?;
     Ok(Release { record, file, tree, manifest })
 }

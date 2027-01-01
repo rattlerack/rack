@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use rack_failure::{Code, Error, Result};
-use rack_licenses::{Fault, fault, is_licence_file, table};
+use rack_licenses::{table, terms};
 use rack_project::{BUILD_FILE, MANIFEST_FILE, MODULE_FILE, SCRIPT_FILE, Workspace};
 use rack_schema::{AuthorMetadata, Expr, Manifest, ToolchainManifest};
 
@@ -18,8 +18,6 @@ pub const MAX_ARCHIVE_BYTES: i64 = rack_schema::MAX_CAN_ARCHIVE;
 pub const MAX_PATH_BYTES: usize = 240;
 
 /// Names of a can's own files besides the generated ones.
-pub const LICENSE_FILE: &str = "LICENSE";
-pub const NOTICE_FILE: &str = "NOTICE";
 pub const README_FILE: &str = "README.md";
 
 /// The rules a can can break, as a policy failure's "rule" detail names them.
@@ -64,8 +62,8 @@ pub fn policy_wrap(rule: &str, file: &str, err: impl Into<Box<dyn std::error::Er
     if file.is_empty() { e } else { e.with("file", file) }
 }
 
-/// The files a can may have at its root.
-const ROOT_FILES: [&str; 6] = [MODULE_FILE, BUILD_FILE, MANIFEST_FILE, LICENSE_FILE, NOTICE_FILE, README_FILE];
+/// The files a can may have at its root, beside its files of terms ([`rack_licenses::terms`]).
+const ROOT_FILES: [&str; 4] = [MODULE_FILE, BUILD_FILE, MANIFEST_FILE, README_FILE];
 
 /// The files every can has.
 const REQUIRED_FILES: [&str; 3] = [MODULE_FILE, BUILD_FILE, MANIFEST_FILE];
@@ -74,11 +72,11 @@ const REQUIRED_FILES: [&str; 3] = [MODULE_FILE, BUILD_FILE, MANIFEST_FILE];
 /// the root files they are all that a can holds and all that a build of it reads.
 pub use rack_project::SOURCE_FOLDERS;
 
-/// Whether a path below a project's folder is one of its can's whatever else the project has: a root file, the build script, or
+/// Whether a path below a project's folder is one of its can's whatever else the project has: a root file, a file of terms, the build script, or
 /// anything in the can's folders, where [`check_can`] refuses what a can may not hold.
 pub fn in_can(rel: &str) -> bool {
     let top = rel.split('/').next().unwrap_or_default();
-    ROOT_FILES.contains(&top) || SOURCE_FOLDERS.contains(&top) || rel == SCRIPT_FILE
+    ROOT_FILES.contains(&top) || SOURCE_FOLDERS.contains(&top) || rel == SCRIPT_FILE || terms(rel).is_some()
 }
 
 /// What of a project's or a commit's files is its can's. A build script may read any file, so a can with one has them all, as a crate of
@@ -100,8 +98,23 @@ impl Extent {
         e
     }
 
+    /// Whether there is a build script.
+    pub(crate) fn has_script(&self) -> bool {
+        self.script
+    }
+
+    fn covers(&self, p: &str) -> bool {
+        in_can(p) || (self.script && p != rack_project::LOCK_FILE && !self.others.iter().any(|folder| p.starts_with(folder)))
+    }
+
     pub fn has(&self, p: &str) -> bool {
-        in_can(p) || (self.script && p != rack_project::LOCK_FILE && !p.split('/').any(|s| s.starts_with('.')) && !self.others.iter().any(|folder| p.starts_with(folder)))
+        self.covers(p) && !p.split('/').any(|s| s.starts_with('.'))
+    }
+
+    /// Of a path that the can lacks only because it is hidden in one of its folders, the first part of it that is.
+    pub(crate) fn hidden<'a>(&self, p: &'a str) -> Option<&'a str> {
+        let at = p.find("/.").filter(|_| !p.starts_with('.') && self.covers(p))?;
+        Some(p[at + 1..].find('/').map_or(p, |end| &p[..at + 1 + end]))
     }
 }
 
@@ -120,12 +133,68 @@ fn plain_segment(s: &str) -> bool {
         && b[1..].iter().all(|&c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
 }
 
+/// Why a can cannot hold a file of terms of this size at a path, if it cannot: it is then left out and named, and refuses no can.
+pub(crate) fn unfit(path: &str, size: u64) -> Option<String> {
+    let parts: Vec<&str> = path.split('/').collect();
+    if !parts.iter().all(|s| plain_segment(s)) {
+        Some("has a name that no can holds: each part of a path is ASCII letters, digits, '.', '_' and '-'".into())
+    } else if begins_package(parts[parts.len() - 1]) {
+        Some("is a file of Bazel's".into())
+    } else if path.len() > MAX_PATH_BYTES {
+        Some(format!("has a path of {} bytes, more than {MAX_PATH_BYTES}", path.len()))
+    } else if size > MAX_FILE_BYTES as u64 {
+        Some(format!("has {size} bytes, more than {MAX_FILE_BYTES}"))
+    } else {
+        None
+    }
+}
+
 /// Whether a name is one by which Bazel takes a folder for a package of its own, whose files the crate would then lack.
 fn begins_package(name: &str) -> bool {
     matches!(name, "BUILD" | BUILD_FILE)
 }
 
-/// Checks that a path is one a can may hold (section 8.4): a root file, Rattle or
+/// Of a path in one of the can's folders, whether that holds no such file without a build script: src/ has .rt and .rs, and the others .antt.
+pub(crate) fn is_stray(p: &str) -> bool {
+    let segments: Vec<&str> = p.split('/').collect();
+    segments.len() > 1 && SOURCE_FOLDERS.contains(&segments[0]) && check_source(p, &segments).is_err()
+}
+
+/// Checks the ending of a file in one of the can's folders.
+fn check_source(p: &str, segments: &[&str]) -> Result<()> {
+    // A program in a folder of src/bin has its own specifications there.
+    let folder = match segments[..] {
+        ["src", "bin", _, folder @ ("specs" | "proofs" | "lemmas"), _, ..] => folder,
+        _ => segments[0],
+    };
+    match folder {
+        "src" if p.ends_with(".rt") || p.ends_with(".rs") => Ok(()),
+        "src" => Err(policy_error(RULE_FILES, p, format!("{p} is not Rattle source: src/ holds only .rt and .rs files"))),
+        "specs" | "proofs" | "lemmas" if p.ends_with(".antt") => Ok(()),
+        "specs" | "proofs" | "lemmas" => Err(policy_error(RULE_FILES, p, format!("{p} is not AnTT: {folder}/ holds only .antt files"))),
+        _ => Err(policy_error(RULE_FILES, p, format!("{p} is outside src/, specs/, proofs/ and lemmas/, the folders a can may have"))),
+    }
+}
+
+/// Whether a source file takes another file in, by `include!`, `include_str!` or `include_bytes!`.
+fn takes_files_in(source: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(source);
+    let words: Vec<&str> = rack_source::lex(&text).iter().map(|t| t.text).filter(|t| !t.trim().is_empty()).collect();
+    words.windows(2).any(|w| matches!(w[0], "include" | "include_str" | "include_bytes") && w[1] == "!")
+}
+
+/// Leaves these files of the can's folders out, which are neither source nor included by it, and says why. Where the source takes files in, one of
+/// them may be what it needs: the first is then refused as no file that a can without a build script has.
+pub(crate) fn leave_strays<'a>(strays: &[String], sources: impl IntoIterator<Item = &'a [u8]>) -> Result<&'static str> {
+    if let Some(first) = strays.first()
+        && sources.into_iter().any(takes_files_in)
+    {
+        check_path(first, false)?;
+    }
+    Ok("is neither source nor included by it")
+}
+
+/// Checks that a path is one a can may hold (section 8.4): a root file, a file of terms, Rattle or
 /// Rust-dialect source under src/, or AnTT specifications, proofs and lemmas under specs/,
 /// proofs/ and lemmas/, those of a program too that has a folder in src/bin. Tests are the crates' own #[test] functions, in src/. With a build `script`, which may read it, any other file too.
 pub fn check_path(p: &str, script: bool) -> Result<()> {
@@ -140,35 +209,24 @@ pub fn check_path(p: &str, script: bool) -> Result<()> {
             format!("{} is not a plain can path: each part must be ASCII letters, digits, '.', '_' or '-', not starting with '.'", go_quote(p)),
         ));
     }
-    if script {
-        let in_sources = segments.len() > 1 && SOURCE_FOLDERS.contains(&segments[0]);
-        if in_sources && begins_package(segments[segments.len() - 1]) {
+    if script || terms(p).is_some() {
+        let in_folder = segments.len() > 1 && (SOURCE_FOLDERS.contains(&segments[0]) || terms(p).is_some());
+        if in_folder && begins_package(segments[segments.len() - 1]) {
             return Err(policy_error(RULE_FILES, p, format!("{p} would make Bazel take its folder for a package of its own, and the crate would lack the files there")));
         }
         return Ok(());
     }
     if segments.len() == 1 {
-        if !ROOT_FILES.contains(&p) && !is_licence_file(p) {
+        if !ROOT_FILES.contains(&p) {
             return Err(policy_error(
                 RULE_FILES,
                 p,
-                format!("{p} is not a file a can may have at its root (MODULE.bazel, BUILD.bazel, rack.toml, LICENSE and its other licence files, NOTICE, README.md, build.rt) unless it has a build.rt, which could read it"),
+                format!("{p} is not a file a can may have at its root (MODULE.bazel, BUILD.bazel, rack.toml, README.md, licences and notices, build.rt) unless it has a build.rt, which could read it"),
             ));
         }
         return Ok(());
     }
-    // A program in a folder of src/bin has its own specifications there.
-    let segments = match segments[..] {
-        ["src", "bin", _, folder @ ("specs" | "proofs" | "lemmas"), _, ..] => vec![folder],
-        _ => segments,
-    };
-    match segments[0] {
-        "src" if p.ends_with(".rt") || p.ends_with(".rs") => Ok(()),
-        "src" => Err(policy_error(RULE_FILES, p, format!("{p} is not Rattle source: src/ holds only .rt and .rs files"))),
-        "specs" | "proofs" | "lemmas" if p.ends_with(".antt") => Ok(()),
-        "specs" | "proofs" | "lemmas" => Err(policy_error(RULE_FILES, p, format!("{p} is not AnTT: {}/ holds only .antt files", segments[0]))),
-        _ => Err(policy_error(RULE_FILES, p, format!("{p} is outside src/, specs/, proofs/ and lemmas/, the folders a can may have"))),
-    }
+    check_source(p, &segments)
 }
 
 /// Go's %q of a string: double-quoted with Go's escapes.
@@ -233,7 +291,7 @@ fn check_case(t: &Tree) -> Result<()> {
 
 /// Whether the compiler, Bazel or the registry reads a file, and not a build script alone.
 fn is_read_as_text(p: &str) -> bool {
-    ROOT_FILES.contains(&p) || p == SCRIPT_FILE || [".rt", ".rs", ".antt"].iter().any(|ending| p.ends_with(ending))
+    terms(p).is_none() && (ROOT_FILES.contains(&p) || p == SCRIPT_FILE || [".rt", ".rs", ".antt"].iter().any(|ending| p.ends_with(ending)))
 }
 
 /// Refuses a file that is not text where it is read as one.
@@ -268,7 +326,7 @@ pub fn check_files(t: &Tree) -> Result<()> {
             return Err(policy_error(RULE_LIMITS, &f.path, format!("{} has {} bytes, more than {MAX_FILE_BYTES}", f.path, f.data.len())));
         }
         total += f.data.len();
-        if !script || is_read_as_text(&f.path) {
+        if is_read_as_text(&f.path) {
             check_text(f)?;
         }
     }
@@ -280,9 +338,6 @@ pub fn check_files(t: &Tree) -> Result<()> {
         if t.get(name).is_none() {
             return Err(policy_error(RULE_FILES, name, format!("the can has no {name}")));
         }
-    }
-    if !t.files.iter().any(|f| is_licence_file(&f.path)) {
-        return Err(policy_error(RULE_FILES, LICENSE_FILE, format!("the can has no {LICENSE_FILE}")));
     }
     Ok(())
 }
@@ -343,7 +398,7 @@ pub fn check_can(t: &Tree, toolchain: &ToolchainManifest) -> Result<Can> {
 
     let meta = m.author_metadata().map_err(|e| Error::wrap(Code::Policy, e, "rack.toml lacks what publishing needs").with("rule", RULE_MANIFEST).with("file", MANIFEST_FILE))?;
     check_filled_in(&m)?;
-    check_licence(t, &meta.license)?;
+    licence_of(&meta.license)?;
 
     for f in t.files.iter().filter(|f| f.path.starts_with("src/")) {
         if let Some(line) = rack_source::foreign_code(&f.data).rust {
@@ -374,27 +429,6 @@ pub fn check_can(t: &Tree, toolchain: &ToolchainManifest) -> Result<Can> {
     Ok(Can { tree: t.clone(), manifest: m, metadata: meta, has_libraries })
 }
 
-/// Holds a can's licence files to the licence that its rack.toml declares, which has to be one that a can may be under.
-fn check_licence(t: &Tree, licence: &str) -> Result<()> {
-    let e = licence_of(licence)?;
-    let needed = table().texts(&e);
-    let files: Vec<_> = t.files.iter().filter(|f| is_licence_file(&f.path)).map(|f| terms_of(&needed, &f.path, Some(&f.data))).collect();
-    let refused = |file: &str, why: String| Err(policy_error(RULE_LICENSE, file, why).with("license", licence));
-    match fault(table(), &e, &files) {
-        None => Ok(()),
-        Some(Fault::NotInLicense(file)) => refused(&file, format!("{file} is not {LICENSE_FILE}: a can under {e} alone has its text in {LICENSE_FILE}, and no other licence file")),
-        Some(Fault::OtherText(file)) => {
-            let line = table().made_of(&needed, t.get(&file).unwrap_or_default()).err();
-            let from = line.map_or_else(|| "it has the text of another licence too".to_string(), |line| format!("from line {line} on it is another"));
-            refused(&file, format!("{file} is not the text of {e}, the licence rack.toml declares: {from}"))
-        }
-        Some(Fault::Missing(texts)) => {
-            let there: Vec<String> = files.into_iter().flat_map(|f| f.holds).collect();
-            refused(LICENSE_FILE, lacking_text(&e, &texts, &there))
-        }
-    }
-}
-
 /// Reads the licence that a rack.toml declares, which has to be one that a can may be under.
 pub(crate) fn licence_of(licence: &str) -> Result<Expr> {
     let refused = |why: String| policy_error(RULE_LICENSE, MANIFEST_FILE, format!("rack.toml's license {licence:?} is refused: {why}")).with("license", licence);
@@ -405,20 +439,10 @@ pub(crate) fn licence_of(licence: &str) -> Result<Expr> {
     }
 }
 
-/// A licence file, with the known texts that it is made of. `data` is none for what is no file, such as a folder.
-pub(crate) fn terms_of(needed: &[String], name: &str, data: Option<&[u8]>) -> rack_licenses::File {
-    rack_licenses::File { name: name.to_string(), holds: data.and_then(|d| table().made_of(needed, d).ok()).unwrap_or_default() }
-}
-
-/// What is said of a can that lacks texts of its licence, when it has those in `there`: also which of the choices that
-/// the author gives may be declared alone, since its text is there.
-pub(crate) fn lacking_text(e: &Expr, texts: &[String], there: &[String]) -> String {
-    let mut why = format!("the can is under {e} and lacks the text of {}: it has the text of every licence that rack.toml declares", texts.join(" and "));
-    let offers: Vec<String> = table().offers(there, e).iter().map(|x| if x.is_first() { format!("license = \"{x}\", with its text in {LICENSE_FILE}") } else { format!("license = \"{x}\"") }).collect();
-    if !offers.is_empty() {
-        why.push_str(&format!(". The licence whose text is there may be declared alone: {}", offers.join(", or ")));
-    }
-    why
+/// What rack says of a can without a licence file. It is no reason to refuse it: the licence is what rack.toml declares, and its files are
+/// the author's to answer for.
+pub fn no_licence_remark(t: &Tree) -> Option<String> {
+    (!t.files.iter().any(|f| rack_licenses::is_licence(&f.path))).then(|| "the can has no licence file: whoever takes it has the licence as rack.toml declares it alone".to_string())
 }
 
 /// Refuses a can whose rack.toml still says what `rack init` wrote for its author to replace.

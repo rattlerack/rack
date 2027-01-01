@@ -359,23 +359,22 @@ pub struct CanList {
     pub tree: rack_publish::Tree,
     pub left_out: Vec<String>,
     pub compared: rack_publish::Compared,
-    /// The repository's NOTICE, when the can has none ([`rack_publish::notice_outside`]).
-    pub notice_outside: Option<PathBuf>,
-    /// The can's files that a recipe takes from the root of the author's repository.
+    /// What the can would have and cannot hold, each with the reason.
+    pub not_held: Vec<rack_publish::NotHeld>,
+    /// The can's files that are from the root of the author's repository.
     pub from_root: Vec<String>,
 }
 
 /// Lists the files that rack can prepare packs, from the project's folder alone: it reads no
 /// lock, toolchain or catalog, and writes nothing. The files must be ones a can may hold, and all that
 /// it needs; those that are not the commit's are said to be so, and not refused.
-pub fn can_list(dir: &Path, licences_left_out: &[String]) -> Result<CanList> {
+pub fn can_list(dir: &Path) -> Result<CanList> {
     let m = rack_project::read_manifest(dir)?;
-    let tree = rack_publish::read_project(dir, licences_left_out)?;
+    let rack_publish::Project { tree, from_root, not_held } = rack_publish::read_project(dir)?;
     rack_publish::check_files(&tree)?;
     rack_publish::check_root(&tree, &m)?;
     let compared = rack_publish::compare_with_commit(dir, &tree)?;
-    let notice_outside = rack_publish::notice_outside(dir, &tree)?;
-    Ok(CanList { left_out: rack_publish::left_out(dir, &tree)?, name: m.name, version: m.version, tree, compared, notice_outside, from_root: vec![] })
+    Ok(CanList { left_out: rack_publish::left_out(dir, &tree)?, name: m.name, version: m.version, tree, compared, not_held, from_root })
 }
 
 /// The recipe at a path a user gave, and its name in what is wrong with it.
@@ -385,33 +384,19 @@ fn read_recipe(path: &Path) -> Result<(rack_publish::Recipe, String)> {
     Ok((recipe, shown))
 }
 
-/// What a recipe's can leaves out: what else its crate's folder has, and the author's licence files at the root.
-fn outside_can(p: &rack_publish::Packaged) -> Vec<String> {
-    let mut all = p.left_out.clone();
-    for path in &p.licences_left_out {
-        // Those of the crate's folder are there by their names in it.
-        let in_folder = path.rsplit('/').next().is_some_and(|name| path.contains('/') && p.left_out.iter().any(|l| l == name));
-        if !in_folder && !all.contains(path) {
-            all.push(format!("{path} (the repository's root)"));
-        }
-    }
-    all
-}
-
 /// Lists the files of the can that a recipe makes of the crate in `dir`, a folder of a clone of its
 /// author's repository, as HEAD has it. `left_out` is as for [`can_prepare_by_recipe`].
 pub fn can_list_by_recipe(dir: &Path, recipe: &Path, left_out: &[String]) -> Result<CanList> {
     let (recipe, file) = read_recipe(recipe)?;
-    let (licences, attributes) = authored::left_out(left_out);
-    let (packaged, commit, _) = rack_publish::package_head(dir, &recipe, &file, &licences)?;
-    authored::check_named(&packaged.not_taken()?, &attributes)?;
+    let (packaged, commit, _) = rack_publish::package_head(dir, &recipe, &file)?;
+    authored::check_named(&packaged.not_taken()?, left_out)?;
     let m = &packaged.manifest;
     // Which cans below it call C is told once they are resolved, by rack can prepare.
     let tree = packaged.tree(&crate::archive::generation_toolchain(&m.toolchain), &[], &Default::default())?;
     rack_publish::check_files(&tree)?;
     rack_publish::check_root(&tree, m)?;
     let compared = rack_publish::Compared::Commit { commit, differences: vec![] };
-    Ok(CanList { name: m.name.clone(), version: m.version.clone(), tree, left_out: outside_can(&packaged), compared, notice_outside: None, from_root: packaged.from_root })
+    Ok(CanList { name: m.name.clone(), version: m.version.clone(), tree, left_out: packaged.left_out, compared, not_held: packaged.not_held, from_root: packaged.from_root })
 }
 
 /// What a candidate is checked with: the staged crate, resolved as whoever uses its can will
@@ -431,12 +416,12 @@ struct Candidate {
 /// A member of a workspace is prepared as if it were alone, since its can will be: what it takes
 /// from other members must be published, and is built from what the registry has, never from
 /// their folders. It is resolved from the latest catalog, and that lock goes beside the archive.
-pub fn can_prepare(e: &Env, dir: &Path, licences_left_out: &[String], out: &Path) -> Result<Prepared> {
+pub fn can_prepare(e: &Env, dir: &Path, out: &Path) -> Result<Prepared> {
     if !rack_project::locate(dir)?.listed {
         let pr = prepare(e, dir, &Pick::Here, false)?;
         let c = Candidate { st: frozen_staged(e, &pr), lock_bytes: pr.lock_bytes.clone(), held: None };
         let snapshot = pr.snapshot.as_ref().expect("a prepared project holds its snapshot");
-        let result = can_prepare_with(e, &pr.p, &pr.w.members[0], pr.inst(), snapshot, licences_left_out, out, false, None, || Ok(c));
+        let result = can_prepare_with(e, &pr.p, &pr.w.members[0], pr.inst(), snapshot, out, false, None, || Ok(c));
         pr.close()?;
         return result.map(|made| made.prepared);
     }
@@ -457,7 +442,7 @@ pub fn can_prepare(e: &Env, dir: &Path, licences_left_out: &[String], out: &Path
         }
         let (record, inst) = lockable_toolchain(e, &cat, &m.manifest.toolchain, false)?;
         step.done(format!("toolchain {} checked", inst.id));
-        let made = member_prepared(e, &o, m, (&record, &inst), &cat, licences_left_out, out, None);
+        let made = member_prepared(e, &o, m, (&record, &inst), &cat, out, None);
         inst.release()?;
         made.map(|made| made.prepared)
     })();
@@ -467,8 +452,8 @@ pub fn can_prepare(e: &Env, dir: &Path, licences_left_out: &[String], out: &Path
 
 /// Prepares the member `m` as if it were alone, resolved from the catalog `cat`.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn member_prepared(e: &Env, o: &crate::pick::Open, m: &Member, (record, inst): (&ToolchainRecord, &Installed), cat: &Catalog, licences_left_out: &[String], out: &Path, earlier: Option<&mut Proving>) -> Result<Made> {
-    can_prepare_with(e, &o.p, m, inst, cat, licences_left_out, out, true, earlier, || {
+pub(crate) fn member_prepared(e: &Env, o: &crate::pick::Open, m: &Member, (record, inst): (&ToolchainRecord, &Installed), cat: &Catalog, out: &Path, earlier: Option<&mut Proving>) -> Result<Made> {
+    can_prepare_with(e, &o.p, m, inst, cat, out, true, earlier, || {
         let asked = std::cell::RefCell::new(BTreeMap::new());
         let generate = |cans: &rack_project::CanCode, given: &BTreeMap<String, Given>| {
             asked.replace(given.clone());
@@ -573,26 +558,19 @@ const LOGS: &str = "reports";
 /// project is made in `out`, which also keeps the logs, and is taken away again.
 ///
 /// What the author says in a build file of their own and the can does not take over is told, or refuses the recipe until it is settled.
-/// `left_out` names the attributes of that file that the can goes without, and the licence files.
+/// `left_out` names the attributes of that file that the can goes without.
 pub fn can_prepare_by_recipe(e: &Env, dir: &Path, recipe: &Path, left_out: &[String], out: &Path) -> Result<Prepared> {
     let step = e.progress.begin("inputs");
     let (recipe, file) = read_recipe(recipe)?;
     let abs = outside(&resolved(out)?, &rack_publish::repository_root(dir)?, "the author's repository")?;
-    let (licences, attributes) = authored::left_out(left_out);
-    let (packaged, _, source) = rack_publish::package_head(dir, &recipe, &file, &licences)?;
-    let not_taken = authored::settle(&e.progress, packaged.not_taken()?, &attributes, left_out)?;
+    let (packaged, _, source) = rack_publish::package_head(dir, &recipe, &file)?;
+    let not_taken = authored::settle(&e.progress, packaged.not_taken()?, left_out)?;
     let m = &packaged.manifest;
     let cat = e.manager.catalog(e.cancel, false)?;
     let (record, inst) = lockable_toolchain(e, &cat, &m.toolchain, false)?;
     step.done(format!("toolchain {} checked", inst.id));
     let step = e.progress.begin("files");
-    for path in &packaged.from_root {
-        e.progress.note(format!("{path} is the one at the root of the author's repository"));
-    }
-    let not_in_can = outside_can(&packaged);
-    if !not_in_can.is_empty() {
-        e.progress.note(format!("not in the can: {}", not_in_can.join(", ")));
-    }
+    tell_files(e, &packaged.from_root, &packaged.left_out, &packaged.not_held);
     match &source {
         Some(s) if !s.pushed => e.progress.note(format!("no branch or tag of {} is known here to have commit {}", s.repository, s.commit)),
         _ => {}
@@ -602,6 +580,7 @@ pub fn can_prepare_by_recipe(e: &Env, dir: &Path, recipe: &Path, left_out: &[Str
         let tree = make(&[], &BTreeMap::new())?;
         rack_publish::check_can(&tree, &inst.manifest)?;
         check_against(m, &inst, &cat)?;
+        rack_publish::no_licence_remark(&tree).into_iter().for_each(|remark| e.progress.note(remark));
         if let Some(remark) = rack_publish::allowances_remark(m, &tree, rack_publish::Reader::Packager) {
             e.progress.warning(remark);
         }
@@ -623,6 +602,19 @@ pub fn can_prepare_by_recipe(e: &Env, dir: &Path, recipe: &Path, left_out: &[Str
     })();
     inst.release()?;
     made
+}
+
+/// Tells which of a can's files are from the root of the repository, and which files it lacks.
+fn tell_files(e: &Env, from_root: &[String], left_out: &[String], not_held: &[rack_publish::NotHeld]) {
+    for path in from_root {
+        e.progress.note(format!("{path} is the one at the root of the repository"));
+    }
+    if !left_out.is_empty() {
+        e.progress.note(format!("not in the can: {}", left_out.join(", ")));
+    }
+    for n in not_held {
+        e.progress.note(format!("not in the can: {}", n.told()));
+    }
 }
 
 /// A can that a recipe makes, once it is resolved, built and tested.
@@ -761,11 +753,11 @@ pub(crate) struct Made {
 /// Checks the can of `m`, then resolves it with `candidate`, builds and tests it, and packs it.
 /// `keep_lock` writes the lock beside the archive. `earlier` is as for [`check_candidate`].
 #[allow(clippy::too_many_arguments)]
-fn can_prepare_with(e: &Env, p: &Project, m: &Member, inst: &Installed, cat: &Catalog, licences_left_out: &[String], out: &Path, keep_lock: bool, earlier: Option<&mut Proving>, candidate: impl FnOnce() -> Result<Candidate>) -> Result<Made> {
+fn can_prepare_with(e: &Env, p: &Project, m: &Member, inst: &Installed, cat: &Catalog, out: &Path, keep_lock: bool, earlier: Option<&mut Proving>, candidate: impl FnOnce() -> Result<Candidate>) -> Result<Made> {
     let (name, dir) = (&m.manifest.name, if m.folder == "." { p.dir.clone() } else { p.dir.join(&m.folder) });
     let abs = outside(out, &dir, "the project")?;
     let step = e.progress.begin("files");
-    let tree = rack_publish::read_project(&dir, licences_left_out)?;
+    let rack_publish::Project { tree, from_root, not_held } = rack_publish::read_project(&dir)?;
     rack_publish::check_can(&tree, &inst.manifest)?;
     if m.manifest.kind == "lib" && !Manifest::says_const_eval(&m.text).map_err(|err| Error::wrap(Code::InvalidManifest, err, "rack.toml is invalid"))? {
         return Err(rack_publish::policy_error(rack_publish::RULE_MANIFEST, rack_project::MANIFEST_FILE, format!("rack.toml has no line for const-eval. Without `const-eval = true` a proof of a crate that uses {name} may not know the value of a constant of it, and only {name} can change that. Run `rack lock`, which writes the line, or write `const-eval = false` if its proofs need it so")));
@@ -775,17 +767,12 @@ fn can_prepare_with(e: &Env, p: &Project, m: &Member, inst: &Installed, cat: &Ca
     if compared == rack_publish::Compared::NoRepository {
         e.progress.note("the project is in no git repository: its files are packed as they are here");
     }
-    let source = rack_publish::source_of(&dir, &compared, licences_left_out)?;
+    let source = rack_publish::source_of(&dir, &compared)?;
     if let Some(s) = source.as_ref().filter(|s| !s.pushed) {
         e.progress.note(format!("no branch or tag of {} is known here to have commit {}: push it before you submit the can", s.repository, s.commit));
     }
-    let left_out = rack_publish::left_out(&dir, &tree)?;
-    if !left_out.is_empty() {
-        e.progress.note(format!("not in the can: {}", left_out.join(", ")));
-    }
-    if let Some(notice) = rack_publish::notice_outside(&dir, &tree)? {
-        e.progress.note(rack_publish::notice_remark(&notice));
-    }
+    tell_files(e, &from_root, &rack_publish::left_out(&dir, &tree)?, &not_held);
+    rack_publish::no_licence_remark(&tree).into_iter().for_each(|remark| e.progress.note(remark));
     check_against(&m.manifest, inst, cat)?;
     if let Some(remark) = rack_publish::allowances_remark(&m.manifest, &tree, rack_publish::Reader::Author) {
         e.progress.warning(remark);
@@ -797,7 +784,7 @@ fn can_prepare_with(e: &Env, p: &Project, m: &Member, inst: &Installed, cat: &Ca
         held.release();
     }
     checked?;
-    let after = rack_publish::read_project(&dir, licences_left_out)?;
+    let after = rack_publish::read_project(&dir)?.tree;
     if rack_publish::file_hashes(&tree) != rack_publish::file_hashes(&after) {
         return Err(Error::new(Code::Io, "the project's files changed during its checked build: run rack can prepare again"));
     }

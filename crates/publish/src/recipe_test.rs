@@ -1,6 +1,6 @@
 //! Cans that the registry packages by a recipe, from a repository that has nothing of rack's.
 
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::symlink;
 use std::path::Path;
 
 use rack_project::{BUILD_FILE, MANIFEST_FILE, MODULE_FILE, SCRIPT_FILE};
@@ -14,7 +14,7 @@ const AUTHORS_BUILD: &[u8] = b"load(\"@rattle//bazel:rules.bzl\", \"rattle_libra
 
 /// The library as [`lib_tree`] packages it, which is what its recipe has to make of it.
 fn whole(f: &Fixture) -> Tree {
-    lib_tree(&f.toolchain.manifest, "hexbite", "1.0.0", &[]).set(NOTICE_FILE, b"Tables from elsewhere\n")
+    lib_tree(&f.toolchain.manifest, "hexbite", "1.0.0", &[]).set("NOTICE", b"Tables from elsewhere\n")
 }
 
 /// A recipe without a build script.
@@ -38,7 +38,7 @@ fn submit(f: &Fixture, want: &Tree, edit: Option<&dyn Fn(&Path)>) -> Submitted {
     for file in &want.files {
         let to = match file.path.as_str() {
             MANIFEST_FILE | MODULE_FILE | BUILD_FILE | SCRIPT_FILE => continue,
-            LICENSE_FILE | NOTICE_FILE => origin.join(&file.path),
+            "LICENSE" | "NOTICE" => origin.join(&file.path),
             path => origin.join("checker").join(path),
         };
         write_file(&to, &file.data);
@@ -71,7 +71,6 @@ fn submit(f: &Fixture, want: &Tree, edit: Option<&dyn Fn(&Path)>) -> Submitted {
         recipe: Some(recipe.digest()),
         foreign: vec![], libraries: Default::default(),
         packages: vec![],
-        left_out: vec![],
         state: Status::Active,
         reason: None,
     };
@@ -116,7 +115,7 @@ fn test_a_recipe_packages_a_program() {
     let f = Fixture::new();
     let tree = program_tree(&f.toolchain.manifest, "hexbite");
     let s = submit(&f, &tree, None);
-    let (p, ..) = package_head(&s.clone.join("checker"), &alone(tree.get(MANIFEST_FILE).unwrap()), "recipe", &[]).unwrap();
+    let (p, ..) = package_head(&s.clone.join("checker"), &alone(tree.get(MANIFEST_FILE).unwrap()), "recipe").unwrap();
     assert_eq!(p.manifest.kind, "bin");
     assert_eq!(p.tree(&f.toolchain.manifest, &[], &Default::default()).unwrap(), tree);
 }
@@ -143,19 +142,19 @@ fn test_a_recipe_with_cans_of_the_tests() {
     assert_eq!(f.publish(&s).dependencies.into_keys().collect::<Vec<_>>(), ["buzztail"]);
 }
 
-// LICENSE and NOTICE are each the folder's own where it has one, and the root's where it has none.
+// Each file of terms is the folder's own where it has one, and the root's where it has none.
 #[test]
 fn test_the_root_gives_only_what_the_folder_lacks() {
     let mut f = Fixture::new();
     let tree = whole(&f);
-    let s = submit(&f, &tree.set(NOTICE_FILE, b"the library's\n"), Some(&|origin| {
+    let s = submit(&f, &tree.set("NOTICE", b"the library's\n"), Some(&|origin| {
         write_file(&origin.join("checker/NOTICE"), b"the library's\n");
         write_file(&origin.join("NOTICE"), b"the root's\n");
     }));
     let c = f.review(&s, "").unwrap();
-    assert_eq!(c.can.tree.get(NOTICE_FILE), Some(&b"the library's\n"[..]));
+    assert_eq!(c.can.tree.get("NOTICE"), Some(&b"the library's\n"[..]));
     let recipe = tree.get(MANIFEST_FILE).unwrap();
-    let (p, _, source) = package_head(&s.clone.join("checker"), &alone(recipe), "recipe", &[]).unwrap();
+    let (p, _, source) = package_head(&s.clone.join("checker"), &alone(recipe), "recipe").unwrap();
     assert_eq!(p.from_root, ["LICENSE"]);
     assert_eq!(p.left_out, ["BUILD.bazel", "MODULE.bazel", "check/"]);
     let source = source.unwrap();
@@ -173,47 +172,7 @@ fn test_what_refuses_a_recipe() {
         assert!(rule_of(&err) == rule && err.to_string().contains(mention), "{err} (rule {}): want {rule}, {mention:?}", rule_of(&err));
     };
     refused(&|o| write_file(&o.join("checker/rack.toml"), b"schema = 1\n"), RULE_RECIPE, "its author packages it");
-    refused(&|o| std::fs::remove_file(o.join("LICENSE")).unwrap(), RULE_FILES, "the crate's folder and the root of its repository have no LICENSE");
-    refused(
-        &|o| write_file(&o.join("LICENSE-COMMERCIAL"), b"Terms\n\nCompanies pay.\n"),
-        RULE_LICENSE,
-        "LICENSE-COMMERCIAL is no licence's text that rack knows from line 3 on: \"Companies pay.\"",
-    );
-    // Also one whose name the crate's folder has too.
-    refused(
-        &|o| {
-            std::fs::copy(o.join("LICENSE"), o.join("checker/LICENSE")).unwrap();
-            write_file(&o.join("LICENSE"), b"Companies pay.\n");
-        },
-        RULE_LICENSE,
-        "LICENSE is no licence's text that rack knows",
-    );
-    refused(&|o| write_file(&o.join("checker/COPYING"), b"Ask me.\n"), RULE_LICENSE, "checker/COPYING is no licence's text");
     refused(&|o| std::fs::rename(o.join("checker/src"), o.join("checker/Src")).unwrap(), RULE_FILES, "Src differs only in case from src");
-    for name in ["LICENSE", "NOTICE"] {
-        refused(
-            &|o| {
-                std::fs::rename(o.join(name), o.join("text")).unwrap();
-                symlink("text", o.join(name)).unwrap();
-            },
-            RULE_FILES,
-            &format!("{name} at the repository's root is a link"),
-        );
-        refused(&|o| std::fs::set_permissions(o.join(name), std::fs::Permissions::from_mode(0o755)).unwrap(), RULE_FILES, &format!("{name} at the repository's root is executable"));
-        refused(
-            &|o| {
-                // A submodule: a commit in the tree, with a repository of its own in its folder.
-                std::fs::remove_file(o.join(name)).unwrap();
-                let sub = o.join(name);
-                write_file(&sub.join("a"), b"a");
-                git(&sub, &["init", "-q", "-b", "main"]);
-                git(&sub, &["add", "-A"]);
-                git(&sub, &["commit", "-q", "-m", "a"]);
-            },
-            RULE_FILES,
-            &format!("{name} at the repository's root is a commit, not a file"),
-        );
-    }
     refused(&|o| write_file(&o.join("checker/src/ffi.rt"), b"extern \"Rust\" {}\n"), RULE_FOREIGN, "only rustc links");
 }
 
@@ -293,9 +252,9 @@ fn test_a_recipe_brings_the_build_script_and_the_can_its_files() {
     assert!(String::from_utf8_lossy(tree.get(BUILD_FILE).unwrap()).contains("rattle_build_script("));
     let recipe = Recipe::read(&recipe_path(&f, "1.0.0")).unwrap().unwrap();
     assert_eq!(recipe.script.as_deref(), Some(SCRIPT));
-    let (p, _, source) = package_head(&s.clone.join("checker"), &recipe, "recipe", &[]).unwrap();
+    let (p, _, source) = package_head(&s.clone.join("checker"), &recipe, "recipe").unwrap();
     assert_eq!((p.left_out, source.unwrap().recipe), (vec!["BUILD.bazel".to_string(), "MODULE.bazel".into()], Some(recipe.digest())));
-    let (without, ..) = package_head(&s.clone.join("checker"), &alone(&recipe.manifest), "recipe", &[]).unwrap();
+    let (without, ..) = package_head(&s.clone.join("checker"), &alone(&recipe.manifest), "recipe").unwrap();
     assert_eq!(without.left_out, ["BUILD.bazel", "MODULE.bazel", "c/", "check/", "shim.c"]);
 
     f.publish(&s);
@@ -358,50 +317,43 @@ fn test_the_versions_table_names_the_cans_below_that_call_c() {
     assert_eq!(f.review(&s, "").unwrap().can.tree, tree);
 }
 
-// An author names licence files in many ways and a recipe cannot change them: rack takes them by what they hold.
+// An author names files of terms in many ways and a recipe cannot change them: the can has them as they are, and neither the recipe nor the entry says
+// anything of them.
 #[test]
-fn test_a_recipe_takes_the_licence_files_by_what_they_hold() {
-    let mut f = Fixture::new();
-    let tree = whole(&f);
-    let mit = include_bytes!("../../licenses/testdata/published/MIT");
-    let files = |o: &Path| {
-        std::fs::rename(o.join("LICENSE"), o.join("LICENSE-APACHE")).unwrap();
-        write_file(&o.join("LICENSE-MIT"), mit);
-    };
-    // Apache-2.0 alone: its file is LICENSE in the can, and the other choice's is left out.
-    let s = submit(&f, &tree, Some(&files));
-    let c = f.review(&s, "").unwrap();
-    assert_eq!(c.can.tree, tree);
-    let dir = s.clone.join("checker");
-    let recipe = |licence: &str| {
-        let mut m = rack_schema::Manifest::parse(tree.get(MANIFEST_FILE).unwrap()).unwrap();
-        m.license = Some(licence.into());
-        alone(m.text().as_bytes())
-    };
-    let (p, ..) = package_head(&dir, &recipe("Apache-2.0"), "recipe", &[]).unwrap();
-    assert_eq!((p.from_root, p.licences_left_out), (vec!["LICENSE-APACHE".to_string(), "NOTICE".into()], vec!["LICENSE-MIT".to_string()]));
-    // Both: each under the name that its author gave it.
-    let (p, ..) = package_head(&dir, &recipe("MIT OR Apache-2.0"), "recipe", &[]).unwrap();
-    let both = p.tree(&f.toolchain.manifest, &[], &Default::default()).unwrap();
-    assert!(both.get("LICENSE-MIT") == Some(&mit[..]) && both.get("LICENSE-APACHE").is_some() && both.get(LICENSE_FILE).is_none());
-    assert!(p.licences_left_out.is_empty());
-    let e = package_head(&dir, &recipe("MIT OR Zlib"), "recipe", &[]).unwrap_err();
-    assert!(e.to_string().contains("lacks the text of Zlib") && e.to_string().contains("license = \"MIT\""), "{e}");
+fn test_a_recipe_takes_the_files_of_terms_as_they_are() {
+    for (path, text) in [("THIRD_PARTY.md", "Tables from Unicode\n"), ("THIRD-PARTY-NOTICES.txt", "zlib\n"), ("licenses/zlib.txt", "zlib\n"), ("LICENSE", "See LICENSE-APACHE.\n"), ("LICENSE-MIT", "MIT, but not on Sundays\n")] {
+        for place in ["", "checker"] {
+            let mut f = Fixture::new();
+            let tree = whole(&f).set(path, text.as_bytes());
+            let s = submit(&f, &tree, Some(&|o| {
+                let _ = std::fs::remove_file(o.join("checker").join(path));
+                write_file(&o.join(place).join(path), text.as_bytes());
+                write_file(&o.join("checker/src/.gitkeep"), b"");
+            }));
+            let c = f.review(&s, "").unwrap_or_else(|e| panic!("{path} in {place:?}: {e}"));
+            assert_eq!(c.can.tree, tree, "{path} in {place:?}");
+            assert_eq!(c.not_held.iter().map(NotHeld::told).collect::<Vec<_>>(), ["src/.gitkeep is hidden"]);
+            f.publish(&s);
+        }
+    }
 }
 
-// A LICENSE that only says where the texts are is left out when the version's entry says so, and the registry finds the same can.
+// A file of terms that is a link, or another repository's, is no file that a can holds: it is left out and named, and the can is made without it.
 #[test]
-fn test_a_licence_file_is_left_out_by_name() {
+fn test_a_recipe_goes_on_without_what_a_can_cannot_hold() {
     let mut f = Fixture::new();
-    let tree = whole(&f);
+    let tree = whole(&f).without("NOTICE").without("LICENSE");
     let s = submit(&f, &tree, Some(&|o| {
-        std::fs::rename(o.join("LICENSE"), o.join("LICENSE-APACHE")).unwrap();
-        write_file(&o.join("LICENSE"), b"See LICENSE-APACHE.\n");
+        write_file(&o.join("terms/all.txt"), b"all");
+        symlink("terms/all.txt", o.join("NOTICE")).unwrap();
+        // A submodule: a commit in the tree, with a repository of its own in its folder.
+        let sub = o.join("LICENSE");
+        write_file(&sub.join("a"), b"a");
+        git(&sub, &["init", "-q", "-b", "main"]);
+        git(&sub, &["add", "-A"]);
+        git(&sub, &["commit", "-q", "-m", "a"]);
     }));
-    want_rule(f.review(&s, ""), RULE_LICENSE);
-    f.edit_entry("hexbite", "recipe = ", "licences-left-out = [\"LICENSE\"]\nrecipe = ");
-    assert_eq!(f.review(&s, "").unwrap().can.tree, tree);
-    f.edit_entry("hexbite", "[\"LICENSE\"]", "[\"LICENSE\", \"COPYING\"]");
-    let e = f.review(&s, "").unwrap_err();
-    assert!(e.to_string().contains("COPYING is named as left out"), "{e}");
+    let c = f.review(&s, "").unwrap();
+    assert_eq!(c.can.tree, tree);
+    assert_eq!(c.not_held.iter().map(NotHeld::told).collect::<Vec<_>>(), ["LICENSE at the repository's root is another repository", "NOTICE at the repository's root is a link"]);
 }

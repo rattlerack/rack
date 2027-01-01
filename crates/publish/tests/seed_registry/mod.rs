@@ -151,7 +151,7 @@ pub fn publish_seeds(dir: &Path) -> BTreeMap<String, Vec<u8>> {
         git(&clone, step, &["commit", "-q", "-m", &format!("{name} 1.0.0")]);
         let repository = format!("https://github.com/{owner}/{name}");
         git(&clone, step, &["remote", "add", "origin", &repository]);
-        let archive = pack(name, "1.0.0", &read_project(&clone, &[]).unwrap()).unwrap();
+        let archive = pack(name, "1.0.0", &read_project(&clone).unwrap().tree).unwrap();
         let v = EntryVersion {
             version: "1.0.0".into(),
             repository,
@@ -162,7 +162,6 @@ pub fn publish_seeds(dir: &Path) -> BTreeMap<String, Vec<u8>> {
             foreign: vec![],
             libraries: Default::default(),
             packages: vec![],
-            left_out: vec![],
             state: Status::Active,
             reason: None,
         };
@@ -178,14 +177,14 @@ pub fn publish_seeds(dir: &Path) -> BTreeMap<String, Vec<u8>> {
             recipe: None,
         };
 
-        let c = review(&s, Listed { index: &index, name, version: "1.0.0", clone: &clone }, "", &toolchains, at(step + 1)).unwrap();
+        let uploads = Uploads { policy: policy.clone(), scratch: dir.to_path_buf(), cancel: &cancel };
+        let c = review(&s, Listed { index: &index, name, version: "1.0.0", clone: &clone }, "", &toolchains, &uploads, at(step + 1)).unwrap();
         let out = dir.join(format!("build-{name}"));
         build(&s, &c, &proves, &cas, &cancel, &policy, &out, at(step + 1)).unwrap();
         let rec = test(&s, &c, &out, &tests, &cas, &cancel, &policy, at(step + 1)).unwrap();
         let built = read_built(&out).unwrap();
         origin.put(&rec.archive.url, built.archive.clone());
         origin.put(&rec.proof_report_url_by_toolchain[&rec.supported_toolchains[0]], built.report.clone());
-        let uploads = Uploads { policy: policy.clone(), scratch: dir.to_path_buf(), cancel: &cancel };
         publish(&mut s, &index, &clone, &out, &reviewed, &toolchains, &uploads, at(step + 2)).unwrap();
         git(&repo, step + 2, &["add", "-A"]);
         git(&repo, step + 2, &["commit", "-q", "-m", &format!("Publish {name} 1.0.0")]);

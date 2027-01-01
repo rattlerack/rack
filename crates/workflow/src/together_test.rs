@@ -38,7 +38,7 @@ fn workspace(f: &Fixture) -> PathBuf {
 fn on(f: &Fixture, played: &Played, top: &Path, which: Together, out: &str) -> (Result<Vec<Checked>>, Vec<Ran>, PathBuf) {
     let sandbox = || Ok(Box::new(played.clone()) as Box<dyn Confine>);
     let out = f.temp(out);
-    let r = can_prepare_together(&Env { sandbox: &sandbox, ..f.env() }, top, &which, &[], &out);
+    let r = can_prepare_together(&Env { sandbox: &sandbox, ..f.env() }, top, &which, &out);
     (r, std::mem::take(&mut *played.ran.lock().unwrap()), out)
 }
 
@@ -73,7 +73,7 @@ fn members_that_use_each_other_are_prepared_in_the_registrys_order() {
     // The digest of each is that of its packed source, whatever was published.
     for m in &all {
         let Outcome::Prepared { made, tests, pushed, .. } = &m.outcome else { panic!("{}", m.name) };
-        let archive = rack_publish::pack(&m.name, "0.1.0", &rack_publish::read_project(&top.join(&m.folder), &[]).unwrap()).unwrap();
+        let archive = rack_publish::pack(&m.name, "0.1.0", &rack_publish::read_project(&top.join(&m.folder)).unwrap().tree).unwrap();
         assert_eq!((&made.sha256, &fs::read(&made.archive_path).unwrap()), (&rack_project::sha256(&archive), &archive));
         assert!(made.archive_path.starts_with(out.join(&m.name)) && out.join(&m.name).join("rack.lock").exists());
         assert_eq!((*tests, *pushed), (rack_project::project_shows_tests(&top.join(&m.folder)).unwrap(), None));
@@ -93,7 +93,7 @@ fn a_member_that_is_refused_stops_only_those_that_use_it() {
     assert_eq!(e.text("log"), Some(out.join("floor/build.log").to_str().unwrap()));
     assert!(out.join("floor/build.log").exists() && !out.join("mid").exists());
 
-    fs::remove_file(top.join("seeds/LICENSE")).unwrap();
+    fs::write(top.join("seeds/src/notes.rt"), [0xff]).unwrap();
     let (r, ran, _) = on(&f, &Played::default(), &top, Together::All, "policy");
     let all = r.unwrap();
     assert_eq!(told(&all), ["floor prepared", "seeds refused POLICY", "mid waits for seeds", "app waits for mid", "other waits for seeds"]);
@@ -108,7 +108,7 @@ fn the_members_named_bring_those_that_they_use_and_a_published_one_is_passed_ove
     let (r, ..) = on(&f, &Played::default(), &top, named(&["mid"]), "named");
     assert_eq!(told(&r.unwrap()), ["floor prepared", "seeds prepared", "mid prepared after floor+seeds"]);
     want_code("no member", on(&f, &Played::default(), &top, named(&["mid", "nobody"]), "nobody").0, Code::InvalidArgument, "--member nobody: the workspace has no member of that name");
-    want_code("--out in the workspace", { let sandbox = || Ok(Box::new(Played::default()) as Box<dyn Confine>); can_prepare_together(&Env { sandbox: &sandbox, ..f.env() }, &top, &Together::All, &[], &top.join("out")) }, Code::InvalidArgument, "is inside the workspace");
+    want_code("--out in the workspace", { let sandbox = || Ok(Box::new(Played::default()) as Box<dyn Confine>); can_prepare_together(&Env { sandbox: &sandbox, ..f.env() }, &top, &Together::All, &top.join("out")) }, Code::InvalidArgument, "is inside the workspace");
     let alone = f.project("alone", "lib");
     want_code("no workspace", on(&f, &Played::default(), &alone, Together::All, "alone").0, Code::InvalidArgument, "there is none here");
 
@@ -122,5 +122,5 @@ fn the_members_named_bring_those_that_they_use_and_a_published_one_is_passed_ove
 fn a_failure_of_the_computer_ends_the_command() {
     let f = Fixture::that_takes_results();
     let top = workspace(&f);
-    want_code("no sandbox", can_prepare_together(&f.env(), &top, &Together::All, &[], &f.temp("out")), Code::UnsupportedHost, "no sandbox");
+    want_code("no sandbox", can_prepare_together(&f.env(), &top, &Together::All, &f.temp("out")), Code::UnsupportedHost, "no sandbox");
 }

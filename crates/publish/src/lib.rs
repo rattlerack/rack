@@ -30,18 +30,17 @@ pub use index::{CANS_DIR, Index, IndexSource, Indexed, Listing, RECIPES_DIR, Rec
 pub use ledger::{Dep, Event, Facts, Ledger, MAX_RELEASES, Owner, Refusal, describe, event_of, refusal_of, step};
 pub use platforms::{PlatformEvent, PlatformFacts, PlatformRefusal, platform_event_of, step_platforms};
 pub use policy::*;
-pub use prepare::{Prepared, Reader, Source, VERSION_FILE, allowances_remark, compare_with_commit, left_out, notice_outside, notice_remark, prepare, read_project, repository_root, require_committed, source_of, write_prepared};
+pub use prepare::{Prepared, Project, Reader, Source, VERSION_FILE, allowances_remark, compare_with_commit, left_out, prepare, read_project, repository_root, require_committed, source_of, write_prepared};
 pub use publication::{Built, ENTRY_FILE, EVIDENCE_DIR, RELEASE_FILE, Uploads, add_platform_file, add_toolchain, publish, read_built, set_owner, set_platform_file, set_release, set_toolchain, write_built};
 pub use news::{Brought, Can as KnownCan, Followed, Listed as ListedVersion, News, Next, Tag, followed, match_seen, next};
 pub use proof::{PROOF_FILE, add_proof, prove};
 pub use proved::{Contracted, Derived, ProvedFacts, ProvedRefusal, TRUSTED, decide_statement, derive};
-pub use rack_licenses::is_licence_file;
-pub use recipe::{Name as CanFile, Origin, Packaged, Recipe, RecipeRefusal, Taken, Terms, package_head, packed, take};
+pub use recipe::{Name as CanFile, Origin, Packaged, Recipe, RecipeRefusal, given, package_head, take};
 pub use review::{CHANNEL, Candidate, Listed, TOOLCHAIN_PRODUCT, ToolchainSource, asset_url, no_test_dependencies, record_to_come, report_name, results_name, review};
 pub use snapshot::{CANS_FILE, Made, PAYLOAD_FILE, PLATFORMS_FILE, SEED_SIZE, envelope_size, make_snapshot, prepare_out, read_signing_key, sign, sign_cans, sign_platforms, snapshot_file, unwritable, write_new};
 pub use state::{CAN_LISTS_DIR, CONFIG_FILE, LEDGER_DIR, PLATFORMS_DIR, SNAPSHOTS_DIR, STATE_DIR, Snapshot, State, check_review_policy, create_file, init_state};
 pub use targets::{LIBRARY_ROOTS, OtherTargets, other_targets, roots, target_of};
-pub use tree::{Compared, Difference, File, FileState, Git, Tree, clean_path, github_repository, read_dir, read_regular};
+pub use tree::{Compared, Difference, File, FileState, Git, NotHeld, Tree, clean_path, github_repository, read_dir, read_regular};
 
 #[cfg(test)]
 mod fixture_test;

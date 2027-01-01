@@ -7,15 +7,14 @@ its author's (specification section 8.4): which of the author's files are taken,
 from where, and when a recipe is refused. rack's crates/publish follows these
 definitions; a defect is fixed here first.
 
+`given` says which files of terms a can has, whoever packages it: the author's
+licences, notices and the like, by the names that people give them. They are taken as they are. What they
+say is the author's to answer for: none is read, and none refuses a can.
+
 `take` reads whether the recipe has a build script beside its rack.toml, which
 of a can's names the library's folder has at the author's
-commit, and which the root of the repository has, and what the licence files of
-both hold. It takes those files by what they hold, since a recipe cannot change
-the author's repository, and authors name them in many ways. `packed` in the same
-way takes those of a crate that its author packages. A file with a licence's name
-that is not made of known texts may hold a condition of its author's, so it
-refuses both, unless whoever submits the version names it as left out. That holds
-with a build script too, which may read every other file. Reading the commit, and the
+commit, and which the root of the repository has. Reading the commit, what a can cannot hold whatever
+its name, such as a link, and the
 publication policy, which checks the files taken as it does any can's, are
 outside the model.
 
@@ -23,14 +22,13 @@ outside the model.
 and the pull requests on the index, and says which new version is to be brought,
 or why none is. Reading them, and building the version, are outside the model.
 -/
-import RackFormal.Licences
 import RackFormal.Project
 
 namespace Rack.Recipe
 
 open Rack.Project (Version)
 
-/-- A file of a can that is no licence's, by what it is. -/
+/-- A file of a can, by what it is. -/
 inductive Name where
   /-- rack.toml -/
   | manifest
@@ -38,8 +36,9 @@ inductive Name where
   | module
   /-- BUILD.bazel -/
   | build
-  /-- NOTICE -/
-  | notice
+  /-- A licence, a notice or another file of terms, or a folder of them, by its name in small letters: a
+  file system may take two names that differ in case alone for one. -/
+  | terms (name : String)
   /-- README.md -/
   | readme
   /-- build.rt -/
@@ -67,26 +66,11 @@ inductive Refusal where
   | packagedByAuthor
   /-- The recipe has a build script, and the library's folder has one too. -/
   | scriptByAuthor
-  /-- Neither the library's folder nor the root of its repository has a licence file. -/
-  | noLicense
-  /-- This file is not made of known licence texts alone, and is not named as left out. -/
-  | unknownTerms (origin : Origin) (name : String)
-  /-- This file is named as left out, and there is none of that name that is not known. -/
-  | nothingToLeave (origin : Origin) (name : String)
-  /-- No file there that is made of the declared licences' texts alone has these. -/
-  | lacking (texts : List String)
-  deriving DecidableEq, Repr
-
-/-- A licence file of the can: its name there, and the author's file that it is. -/
-structure Terms where
-  name : String
-  file : Licences.File
-  origin : Origin
   deriving DecidableEq, Repr
 
 /-- What a can is made of. -/
 inductive Verdict where
-  | taken (files : List (Name × Origin)) (terms : List Terms)
+  | taken (files : List (Name × Origin))
   | refused (why : Refusal)
   deriving DecidableEq, Repr
 
@@ -97,76 +81,26 @@ def own : Name → Bool
   | .source _ => true
   | _ => false
 
-/-- Where a file that covers the whole repository is taken from: the library's
-folder, or the repository's root when the folder has none. -/
-def pick (folder top : List Name) (n : Name) : Option Origin :=
-  if folder.contains n then some .folder
-  else if top.contains n then some .top
-  else none
+def isTerms : Name → Bool
+  | .terms _ => true
+  | _ => false
 
-/-- The licence files that there are: the folder's, and each of the root's whose name the folder lacks. -/
-def found (folder top : List Licences.File) : List Terms :=
-  folder.map (fun f => ⟨f.name, f, .folder⟩) ++
-  (top.filter (fun f => !folder.any (fun g => g.name == f.name))).map (fun f => ⟨f.name, f, .top⟩)
+/-- The files of terms that a can has: those of the library's folder, and each of
+the repository's root whose name the folder lacks, since those at the root cover the whole repository. -/
+def given (folder top : List Name) : List (Name × Origin) :=
+  (folder.filter isTerms).map (fun n => (n, .folder)) ++
+  (top.filter (fun n => isTerms n && !folder.contains n)).map (fun n => (n, .top))
 
-/-- Those that the can takes: each that is made of texts that it needs and of nothing else. A can under one
-of the first licences by itself has the one file LICENSE, so it takes one, that of this name first, and
-gives it this name. -/
-def terms (alone : Bool) (needed : List String) (there : List Terms) : List Terms :=
-  if alone then
-    match (there.filter (fun x => Licences.fits needed x.file)).find? (fun x => x.name == Licences.licenseFile) with
-    | some x => [x]
-    | none => ((there.filter (fun x => Licences.fits needed x.file)).take 1).map (fun x => { x with name := Licences.licenseFile })
-  else there.filter (fun x => Licences.fits needed x.file)
-
-/-- A file with a licence's name that is not made of known texts alone. -/
-def unknown (f : Licences.File) : Bool := f.holds.isEmpty
-
-/-- What is wrong with what is left out, if anything is: an unknown file that is not named, in the folder or
-the root, also one whose name the other has too; or a name that no such file has. -/
-def unsaid (leave : List (Origin × String)) (folder top : List Licences.File) : Option Refusal :=
-  match folder.find? (fun f => unknown f && !leave.contains (.folder, f.name)) with
-  | some f => some (.unknownTerms .folder f.name)
-  | none =>
-    match top.find? (fun f => unknown f && !leave.contains (.top, f.name)) with
-    | some f => some (.unknownTerms .top f.name)
-    | none =>
-      match leave.find? (fun l => !((folder.any (fun f => unknown f && l == (.folder, f.name))) || (top.any (fun f => unknown f && l == (.top, f.name))))) with
-      | some l => some (.nothingToLeave l.1 l.2)
-      | none => none
-
-/-- A can's licence files as `Licences.fault` reads them. -/
-def named (ts : List Terms) : List Licences.File := ts.map (fun x => ⟨x.name, x.file.holds⟩)
-
-/-- What a can is made of by a recipe that declares the licence `e` and may have a build `script`. `folder` and `top` are the names that the
-library's folder and the root have, and `folderTerms` and `topTerms` their licence files, each with the known texts that it is made of, or none; `leave` are
-those that the version's entry in the index names as left out. -/
-def take (script : Bool) (t : Licences.Table) (e : Licences.Expr) (leave : List (Origin × String)) (folder top : List Name) (folderTerms topTerms : List Licences.File) : Verdict :=
+/-- What a can is made of by a recipe that may have a build `script`. `folder` and `top` are the names that the
+library's folder and the root of its repository have. -/
+def take (script : Bool) (folder top : List Name) : Verdict :=
   if folder.contains .manifest then .refused .packagedByAuthor
   else if script && folder.contains .script then .refused .scriptByAuthor
-  else if (found folderTerms topTerms).isEmpty then .refused .noLicense
-  else match unsaid leave folderTerms topTerms with
-  | some why => .refused why
-  | none =>
-    let ts := terms (Licences.isFirst e) (Licences.texts t e) (found folderTerms topTerms)
-    if (Licences.lacking (Licences.texts t e) (named ts)).isEmpty then
-      .taken (
-        [(.manifest, .recipe), (.module, .generated), (.build, .generated)]
-        ++ ((if script then [(.script, .recipe)] else [])
-        ++ ((pick folder top .notice).toList.map (fun o => (.notice, o))
-        ++ (folder.filter own).map (fun n => (n, .folder))))) ts
-    else .refused (.lacking (Licences.lacking (Licences.texts t e) (named ts)))
-
-/-- The licence files of a can that its author packages, from those beside rack.toml. They keep their names, so
-one of the first licences by itself has to stand in LICENSE already. -/
-def packed (t : Licences.Table) (e : Licences.Expr) (leave : List (Origin × String)) (there : List Licences.File) : Except Refusal (List Licences.File) :=
-  if there.isEmpty then .error .noLicense
-  else match unsaid leave there [] with
-  | some why => .error why
-  | none =>
-    let fs := there.filter (fun f => Licences.fits (Licences.texts t e) f && (!Licences.isFirst e || f.name == Licences.licenseFile))
-    if (Licences.lacking (Licences.texts t e) fs).isEmpty then .ok fs
-    else .error (.lacking (Licences.lacking (Licences.texts t e) fs))
+  else .taken (
+    [(.manifest, .recipe), (.module, .generated), (.build, .generated)]
+    ++ ((if script then [(.script, .recipe)] else [])
+    ++ (given folder top
+    ++ (folder.filter own).map (fun n => (n, .folder)))))
 
 /-! ## The next version -/
 

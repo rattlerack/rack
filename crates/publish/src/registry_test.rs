@@ -83,7 +83,8 @@ impl Fixture {
         let now = self.tick();
         let toolchains = self.reg.toolchains();
         let index = self.reg.index();
-        review(&self.reg.state, Listed { index: &index, name: &s.name, version: &s.version, clone: &s.clone }, target, &toolchains, now)
+        let uploads = Uploads { policy: self.server.policies().1, scratch: self.reg.home.path().to_path_buf(), cancel: &self.cancel };
+        review(&self.reg.state, Listed { index: &index, name: &s.name, version: &s.version, clone: &s.clone }, target, &toolchains, &uploads, now)
     }
 
     /// Reviews a version and writes a checked build's output for it with a report, which
@@ -339,6 +340,81 @@ fn test_a_program_is_published_as_a_library_is() {
     assert!(!String::from_utf8(cat.payload).unwrap().contains("\"kind\""), "the catalog says what kind of crate a can is");
 }
 
+// A can that was published before more of its author's files were taken stays what it is: the review of it for another toolchain takes its archive, held to
+// the digest that the ledger and the index name, and makes none from the commit again. An entry that names another source or archive is refused.
+#[test]
+fn test_a_published_version_is_its_archive() {
+    let mut f = Fixture::new();
+    let id = f.toolchain.manifest.id.clone();
+    let s = f.submit_tree("hexbite", "1.0.0", &[], "alice");
+    let c = f.review(&s, &id).unwrap();
+    let old = git(&s.clone, &["rev-parse", "HEAD"]);
+    write_file(&s.clone.join("THIRD-PARTY-NOTICES.md"), b"Tables from Unicode\n");
+    write_file(&s.clone.join("licenses/unicode.txt"), b"Unicode\n");
+    git(&s.clone, &["add", "-A"]);
+    git(&s.clone, &["commit", "-qm", "as an older rack read it"]);
+    let commit = git(&s.clone, &["rev-parse", "HEAD"]);
+    f.edit_entry("hexbite", &old, &commit);
+    // A new version of this commit has the two files, so this is not its archive.
+    want_rule(f.review(&s, &id).map(|_| ()), RULE_MUTATION);
+
+    // It was published all the same, by a rack that left them out, and there is a later toolchain.
+    let report = report_for(&c, &f.toolchain, None);
+    let digest = rack_project::sha256(&report);
+    let url = asset_url(&f.state.config.release_registry, "hexbite", "1.0.0", &report_name("hexbite", "1.0.0", &id, &digest));
+    let was = Candidate { record: CanRecord { source_commit: commit.clone(), ..c.record.clone() }, ..c.clone() };
+    let (reviewed, now) = (f.review_of(&s), f.tick());
+    f.reg.state.append(was.change(&reviewed, &digest, &url), now).unwrap();
+    let (next, now) = (new_toolchain("0.2.0"), f.tick());
+    f.state.append(rack_schema::Change::AddToolchain(next.record.clone()), now).unwrap();
+    f.state.append(rack_schema::Change::AddFile(rack_schema::PlatformFile { toolchain: "0.2.0".into(), ..platform_file(rack_schema::LINUX_X86_64) }), now).unwrap();
+    let earlier = std::mem::replace(&mut f.reg.toolchain, next);
+    f.reg.earlier.push(earlier);
+    f.server.put(&f.state.root().can_url(&c.record.archive.url), c.archive.clone());
+    let again = f.review(&s, "0.2.0").unwrap();
+    assert!(again.attest && again.archive == c.archive && again.can.tree == c.can.tree && again.record.source_commit == commit);
+
+    for (from, to) in [(commit.clone(), old), (c.record.archive.sha256.clone(), "0".repeat(64))] {
+        f.edit_entry("hexbite", &from, &to);
+        let e = f.review(&s, "0.2.0").unwrap_err();
+        assert!(rule_of(&e) == RULE_DUPLICATE && e.to_string().contains("is published with the"), "{e}");
+        f.edit_entry("hexbite", &to, &from);
+    }
+    // An archive of other bytes is not it.
+    f.server.put(&f.state.root().can_url(&c.record.archive.url), vec![b'x'; c.archive.len()]);
+    assert_eq!(f.review(&s, "0.2.0").unwrap_err().code, rack_failure::Code::Integrity);
+}
+
+// A rack from before refuses a can with a file of terms that it does not know by its name. So such a can stands in the list beside the catalog, with the rack
+// that it needs, and one whose files every rack takes stands where it did.
+#[test]
+fn test_a_can_says_that_its_files_of_terms_need_a_later_rack() {
+    let mut f = Fixture::new();
+    let with = |f: &Fixture, name: &str, licence: &str, files: &[&str]| {
+        let tree = lib_tree(&f.toolchain.manifest, name, "1.0.0", &[]);
+        let mut m = Manifest::parse(tree.get(rack_project::MANIFEST_FILE).unwrap()).unwrap();
+        m.license = Some(licence.into());
+        files.iter().fold(tree.set(rack_project::MANIFEST_FILE, m.text().as_bytes()), |t, path| t.set(path, b"terms\n"))
+    };
+    for (name, licence, files) in [
+        ("buzztail", "MIT", &["NOTICE"][..]),
+        ("crumbs", "MIT", &["LICENSE-MIT"]),
+        ("gnu", "MIT OR Apache-2.0", &["LICENSE-MIT", "COPYING"]),
+        ("hexbite", "MIT", &["THIRD_PARTY.md"]),
+        ("tincan", "MIT", &["licenses/MIT"]),
+    ] {
+        let s = f.submit(&with(&f, name, licence, files), "alice", None);
+        f.publish(&s);
+        f.reopen();
+    }
+    let envelope = f.snapshot();
+    let catalog = Payload::parse(&Envelope::parse(&envelope).unwrap().payload).unwrap();
+    assert_eq!(catalog.cans.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["buzztail"]);
+    let list = f.state.ledger.cans("", 1, String::new(), None);
+    let needs: Vec<_> = list.needs.iter().map(|n| (n.name.as_str(), n.rack.as_str())).collect();
+    assert_eq!(needs, [("crumbs", rack_schema::TERMS_RACK), ("gnu", rack_schema::FIRST_RACK), ("hexbite", rack_schema::TERMS_RACK), ("tincan", rack_schema::TERMS_RACK)]);
+}
+
 // A can in a folder of its repository publishes as one at the root does, and what the release
 // records of its source leads to it.
 #[test]
@@ -577,8 +653,8 @@ fn test_publication_refusals_at_review() {
         ),
         ("a module's name the toolchain bundles", |f| f.submit_tree("zlib", "1.0.0", &[], "alice"), RULE_NAME),
         (
-            "license mismatch",
-            |f| f.submit(&lib_tree(&f.toolchain.manifest, "hexbite", "1.0.0", &[]), "alice", Some(&edited("LICENSE", |b| replace(b, "Apache License", "Other License")))),
+            "a licence that is none",
+            |f| f.submit(&lib_tree(&f.toolchain.manifest, "hexbite", "1.0.0", &[]), "alice", Some(&edited("rack.toml", |b| replace(b, "\"Apache-2.0\"", "\"Mine-1.0\"")))),
             RULE_LICENSE,
         ),
         (
@@ -594,11 +670,6 @@ fn test_publication_refusals_at_review() {
                 )
             },
             RULE_GENERATED,
-        ),
-        (
-            "hook file",
-            |f| f.submit(&lib_tree(&f.toolchain.manifest, "hexbite", "1.0.0", &[]), "alice", Some(&|dir: &Path| write_file(&dir.join("specs/hooks.bzl"), b"def hook(): pass\n"))),
-            RULE_FILES,
         ),
         (
             "a crate of Rust",
@@ -1233,12 +1304,12 @@ fn test_a_can_with_cans_of_its_tests() {
     assert!(taken.parsed.cans.iter().find(|r| r.name == "tincan").unwrap().dependencies.is_empty());
 }
 
-/// The library under another licence than the first six, whose text its LICENSE is.
+/// The library under another licence than the first six.
 fn under_gpl(f: &Fixture, name: &str, deps: &[(&str, &str)]) -> Tree {
     let tree = lib_tree(&f.toolchain.manifest, name, "1.0.0", deps);
     let mut m = Manifest::parse(tree.get(rack_project::MANIFEST_FILE).unwrap()).unwrap();
     m.license = Some("GPL-3.0-or-later".into());
-    tree.set(rack_project::MANIFEST_FILE, m.text().as_bytes()).set(LICENSE_FILE, include_bytes!("../../licenses/testdata/published/GPL-3.0-only"))
+    tree.set(rack_project::MANIFEST_FILE, m.text().as_bytes())
 }
 
 // A can that an older rack could not take is in the list beside the catalog, and so is one that needs it. The catalog that such

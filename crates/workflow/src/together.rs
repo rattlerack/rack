@@ -78,7 +78,7 @@ fn picked<'a>(infos: &'a [MemberInfo], order: &[String], which: &Together) -> Re
 ///
 /// A member that is refused, or that waits for one that is not there, does not stop those that do not use it. An error is this computer's, or the
 /// command's.
-pub fn can_prepare_together(e: &Env, dir: &Path, which: &Together, licences_left_out: &[String], out: &Path) -> Result<Vec<Checked>> {
+pub fn can_prepare_together(e: &Env, dir: &Path, which: &Together, out: &Path) -> Result<Vec<Checked>> {
     let place = rack_project::locate(dir)?;
     if !place.listed {
         return Err(Error::new(Code::InvalidArgument, "--all and --member are for the members of a workspace, and there is none here: run `rack can prepare` without them"));
@@ -88,14 +88,13 @@ pub fn can_prepare_together(e: &Env, dir: &Path, which: &Together, licences_left
         let abs = outside(out, &o.p.dir, "the workspace")?;
         let infos = o.w.infos();
         let members = picked(&infos, &o.w.order, which)?;
-        let left_out = each_ones(&o, &members, licences_left_out)?;
         rack_publish::prepare_out(&abs)?;
         let step = e.progress.begin("inputs");
         let cat = e.manager.catalog(e.cancel, false)?;
         let (record, inst) = lockable_toolchain(e, &cat, o.w.toolchain(), false)?;
         step.done(format!("toolchain {} checked, {}", inst.id, count_of(members.len(), "member")));
         let work = temp_dir(&o.p.state(""), "together-").map_err(|err| Error::wrap(Code::Io, err, "cannot make a folder for the proof results"))?;
-        let done = in_turn(e, &o, &members, &infos, (&record, &inst), &cat, &left_out, &abs, &work);
+        let done = in_turn(e, &o, &members, &infos, (&record, &inst), &cat, &abs, &work);
         let _ = rack_project::remove_tree(&work);
         inst.release()?;
         done
@@ -104,27 +103,8 @@ pub fn can_prepare_together(e: &Env, dir: &Path, which: &Together, licences_left
     result
 }
 
-/// The licence files that each of these members leaves out: those of its folder, among paths from the repository's root.
-fn each_ones(o: &Open, members: &[&MemberInfo], left_out: &[String]) -> Result<Vec<Vec<String>>> {
-    if left_out.is_empty() {
-        return Ok(vec![vec![]; members.len()]);
-    }
-    let top = std::fs::canonicalize(&o.p.dir).map_err(|e| Error::wrap(Code::Io, e, "cannot resolve the workspace's folder"))?;
-    let root = rack_publish::repository_root(&top)?;
-    let folder_of = |path: &String| Path::new(path).parent().map(|folder| root.join(folder));
-    let of = |m: &&MemberInfo| {
-        let folder = if m.folder == "." { top.clone() } else { top.join(&m.folder) };
-        left_out.iter().filter(|path| folder_of(path).as_ref() == Some(&folder)).cloned().collect::<Vec<_>>()
-    };
-    let each: Vec<Vec<String>> = members.iter().map(of).collect();
-    match left_out.iter().find(|path| !each.iter().flatten().any(|p| p == *path)) {
-        Some(path) => Err(Error::new(Code::InvalidArgument, format!("--leave-out {path}: it is in the folder of no member that is prepared here"))),
-        None => Ok(each),
-    }
-}
-
 #[allow(clippy::too_many_arguments)]
-fn in_turn(e: &Env, o: &Open, members: &[&MemberInfo], infos: &[MemberInfo], (record, inst): (&rack_schema::ToolchainRecord, &rack_toolchain::Installed), cat: &Catalog, left_out: &[Vec<String>], out: &Path, work: &Path) -> Result<Vec<Checked>> {
+fn in_turn(e: &Env, o: &Open, members: &[&MemberInfo], infos: &[MemberInfo], (record, inst): (&rack_schema::ToolchainRecord, &rack_toolchain::Installed), cat: &Catalog, out: &Path, work: &Path) -> Result<Vec<Checked>> {
     let published = |name: &str, version: &str| record_of(cat, name, version).is_some();
     // What the registry has once it took those that this command has prepared.
     let mut to_come = cat.clone();
@@ -140,7 +120,7 @@ fn in_turn(e: &Env, o: &Open, members: &[&MemberInfo], infos: &[MemberInfo], (re
                 e.progress.note(format!("member {} of {}: {} {}", n + 1, members.len(), info.name, info.version));
                 let first = info.dependencies.iter().filter(|(name, version)| infos.iter().any(|i| i.name == **name) && prepared(name, version)).map(|(n, v)| (n.clone(), v.clone())).collect();
                 let m = o.w.by_name(&info.name).expect("a member of the workspace");
-                match member_prepared(e, o, m, (record, inst), &to_come, &left_out[n], &out.join(&info.name), proving.as_mut()) {
+                match member_prepared(e, o, m, (record, inst), &to_come, &out.join(&info.name), proving.as_mut()) {
                     Ok(made) => {
                         let (can, archive) = rack_publish::record_to_come(&made.tree, &inst.manifest, rack_schema::Time::now())?;
                         let cas = e.manager.cache();

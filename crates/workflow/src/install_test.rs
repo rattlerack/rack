@@ -350,7 +350,7 @@ fn a_can_may_have_several_programs() {
     s.write("rack.toml", &m.text());
     fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../LICENSE"), s.dir.join("LICENSE")).unwrap();
     s.lock();
-    let made = s.on(|e, dir| can_prepare(e, dir, &[], &s.f.temp("prepared"))).0.unwrap();
+    let made = s.on(|e, dir| can_prepare(e, dir, &s.f.temp("prepared"))).0.unwrap();
     let member = |path: &str| rack_transport::read_member(fs::File::open(&made.archive_path).unwrap(), &format!("app-0.1.0/{path}"), 1 << 20).unwrap();
     assert!(member("src/bin/helper.rt").is_some() && member("src/bin/inner.rt").is_some() && member("data.txt").is_some());
 

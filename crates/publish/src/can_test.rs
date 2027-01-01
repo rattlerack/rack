@@ -33,13 +33,13 @@ fn test_prepare_is_deterministic() {
     let home = Home::new("prepare");
     let toolchain = new_toolchain("0.1.0");
     let tree = lib_tree(&toolchain.manifest, "hexbite", "1.0.0", &[]);
-    let source = Source { repository: "https://github.com/alice/tools".into(), folder: "cans/hexbite".into(), commit: "a".repeat(40), pushed: true, recipe: None, foreign: vec![], libraries: Default::default(), left_out: vec![] };
+    let source = Source { repository: "https://github.com/alice/tools".into(), folder: "cans/hexbite".into(), commit: "a".repeat(40), pushed: true, recipe: None, foreign: vec![], libraries: Default::default() };
     let mut results = Vec::new();
     let mut versions = Vec::new();
     for (i, (mode, mtime)) in [(0o644, T0), (0o600, T0.add(1000 * 3600))].into_iter().enumerate() {
         let dir = home.path().join("place").join(format!("{}", (b'a' + i as u8) as char)).join("hexbite");
         write_project(&dir, &tree, mode, mtime);
-        let read = read_project(&dir, &[]).unwrap();
+        let read = read_project(&dir).unwrap().tree;
         let res = prepare(&read, &toolchain.manifest, Some(&source), &home.path().join(format!("out-{i}"))).unwrap();
         let (file, text) = res.version.clone().unwrap();
         assert_eq!(std::fs::read_to_string(file).unwrap(), text);
@@ -120,7 +120,7 @@ fn test_check_can_accepts_a_library() {
     let toolchain = new_toolchain("0.1.0");
     let tree = lib_tree(&toolchain.manifest, "hexbite", "1.0.0", &[("buzztail", "1.0.0")])
         .set("src/lib.rt", b"// external, externs\nconst S: &str = r#\"an_extern\"#;\nconst C: char = 'e'; fn f<'a>() {}\n#[test]\nfn t() {}\n")
-        .set(NOTICE_FILE, b"Notice\n")
+        .set("NOTICE", b"Notice\n")
         .set("lemmas/More.antt", b"-- lemmas\n");
     // The author's own layout and comments are theirs to keep.
     let manifest = [b"# Hex, both ways.\n", tree.get(rack_project::MANIFEST_FILE).unwrap(), b"\n# The end.\n"].concat();
@@ -149,7 +149,6 @@ fn test_check_can_takes_a_program() {
         ("another program that cannot be read", regenerated(good.set("src/bin/helper.rt", b"mod gone;\nfn main() {}\n")), RULE_UNREADABLE, "src/bin/helper.rt:1: the module gone has no file"),
         ("two roots", good.set("src/main.rs", b"fn main() {}\n"), RULE_FILES, "a program has exactly one root"),
         ("a crate of Rust", good.set("src/ffi.rt", b"\nextern \"Rust\" {}\n"), RULE_FOREIGN, "src/ffi.rt:2: `extern \"Rust\"`"),
-        ("no licence", good.without(LICENSE_FILE), RULE_FILES, "no LICENSE"),
         ("source that cannot be read", good.set("src/main.rt", b"mod gone;\nfn main() {}\n#[test]\nfn t() {}\n"), RULE_UNREADABLE, "the module gone has no file"),
     ] {
         let e = check_can(&tree, &toolchain.manifest).expect_err(what);
@@ -214,11 +213,9 @@ fn test_check_can_refuses() {
         change(&mut m);
         good.set(rack_project::MANIFEST_FILE, m.text().as_bytes())
     };
-    let altered = String::from_utf8(rack_licenses::apache2().to_vec()).unwrap().replacen("perpetual", "revocable", 1);
     let cases: Vec<(&str, Tree, &str)> = vec![
         ("a reserved name", manifest(&|m| m.name = "core".into()), RULE_NAME),
-        ("licence that is not rack.toml's", manifest(&|m| m.license = Some("MIT".into())), RULE_LICENSE),
-        ("licence text altered", good.set(LICENSE_FILE, altered.as_bytes()), RULE_LICENSE),
+        ("a licence that is none", manifest(&|m| m.license = Some("Mine-1.0".into())), RULE_LICENSE),
         ("BUILD with an unproved module", good.set(rack_project::BUILD_FILE, &edited("    ],\n)", "    ],\n    unproved = [\"lib\"],\n)")), RULE_GENERATED),
         ("BUILD that skips proofs", good.set(rack_project::BUILD_FILE, &edited("    ],\n)", "    ],\n    proved = False,\n)")), RULE_GENERATED),
         ("BUILD with a foreign dependency", good.set(rack_project::BUILD_FILE, &edited("    ],\n)", "    ],\n    cc_deps = [],\n)")), RULE_GENERATED),
@@ -243,7 +240,8 @@ fn test_check_can_refuses() {
         ("proofs that are not AnTT", good.set("proofs/run.sh", b"x\n"), RULE_FILES),
         ("a file over 4 MiB", good.set("src/big.rt", &vec![b'a'; MAX_FILE_BYTES + 1]), RULE_LIMITS),
         ("a path over 240 bytes", good.set(&format!("src/{}.rt", "a".repeat(240)), b"a\n"), RULE_LIMITS),
-        ("no LICENSE", good.without(LICENSE_FILE), RULE_FILES),
+        ("a hidden file among the licences", good.set("licenses/.hidden", b"x\n"), RULE_FILES),
+        ("a BUILD file among the licences", good.set("licenses/BUILD", b"genrule()\n"), RULE_FILES),
         ("two library roots", good.set("src/lib.rs", b"x\n"), RULE_FILES),
         ("rack.toml with an unknown field", good.set(rack_project::MANIFEST_FILE, b"schema = 1\nproved = true\n"), RULE_MANIFEST),
         ("a program without a program's root", manifest(&|m| m.kind = "bin".into()), RULE_FILES),
@@ -318,12 +316,12 @@ fn test_a_build_script_brings_the_files_that_it_may_read() {
     git(&["add", "-A"]);
     git(&["commit", "-qm", "a"]);
     let names = |t: &Tree| t.files.iter().map(|f| f.path.clone()).collect::<Vec<_>>();
-    let without = read_project(&dir, &[]).unwrap();
+    let without = read_project(&dir).unwrap().tree;
     assert_eq!(names(&without), names(&tree));
     assert_eq!(left_out(&dir, &without).unwrap(), [".gitignore", "c/", "configure", "other/", "rack.lock", "target/"]);
 
     write_file(&dir.join("build.rt"), b"fn main() {}\n");
-    let with = read_project(&dir, &[]).unwrap();
+    let with = read_project(&dir).unwrap().tree;
     let extra: Vec<_> = names(&with).into_iter().filter(|p| tree.get(p).is_none()).collect();
     assert_eq!(extra, ["build.rt", "c/hex.c", "configure"]);
     assert_eq!(left_out(&dir, &with).unwrap(), [".gitignore", "other/", "rack.lock", "target/"]);
@@ -337,26 +335,25 @@ fn test_a_build_script_brings_the_files_that_it_may_read() {
     assert_eq!(states(&with), []);
     // A file that nobody has committed yet is told, and not left out in silence.
     write_file(&dir.join("c/new.c"), b"int y;\n");
-    assert_eq!(states(&read_project(&dir, &[]).unwrap()), [("c/new.c".to_string(), FileState::NotCommitted)]);
+    assert_eq!(states(&read_project(&dir).unwrap().tree), [("c/new.c".to_string(), FileState::NotCommitted)]);
 }
 
-// A build script may read any file, and which licence files a can has is still its licence's to say: another licence's text stays out, and one
-// that rack does not know is not packed in silence. Those of a library in a folder below are files like any other there.
+// Files of terms are the can's with a build script and without one, whatever licence rack.toml declares. Those of a library in a folder below are
+// files like any other there.
 #[test]
-fn test_a_build_script_brings_no_licence_file_that_the_licence_does_not() {
+fn test_a_build_script_changes_nothing_of_the_files_of_terms() {
     let home = Home::new("extent-licences");
     let toolchain = new_toolchain("0.1.0");
-    let tree = lib_tree(&toolchain.manifest, "hexbite", "1.0.0", &[]).set("build.rt", b"fn main() {}\n").set("c/COPYING", b"As the author of c says.\n");
+    let plain = lib_tree(&toolchain.manifest, "hexbite", "1.0.0", &[]).set("LICENSE-MIT", b"The MIT licence\n").set("licenses/zlib.txt", b"zlib\n");
     let dir = home.path().join("hexbite");
-    write_project(&dir, &tree, 0o644, T0);
+    write_project(&dir, &plain, 0o644, T0);
+    write_file(&dir.join("c/COPYING"), b"As the author of c says.\n");
     git(&dir, &["init", "-q"]);
-    write_file(&dir.join("LICENSE-MIT"), &published("MIT"));
-    let read = read_project(&dir, &[]).unwrap();
-    assert!(read.get(LICENSE_FILE).is_some() && read.get("c/COPYING").is_some() && read.get("LICENSE-MIT").is_none());
-    assert_eq!(left_out(&dir, &read).unwrap(), [".gitignore", "LICENSE-MIT", "rack.lock"]);
-    write_file(&dir.join("COPYING"), b"Only on Sundays.\n");
-    assert_eq!(rule_of(&read_project(&dir, &[]).unwrap_err()), RULE_LICENSE);
-    assert!(read_project(&dir, &["COPYING".into()]).unwrap().get("COPYING").is_none());
+    assert_eq!(read_project(&dir).unwrap().tree, plain);
+    write_file(&dir.join("build.rt"), b"fn main() {}\n");
+    let read = read_project(&dir).unwrap().tree;
+    assert_eq!(read, plain.set("build.rt", b"fn main() {}\n").set("c/COPYING", b"As the author of c says.\n"));
+    assert_eq!(left_out(&dir, &read).unwrap(), [".gitignore", "rack.lock"]);
 }
 
 // A can whose items rack cannot read would stop the registry's site: it is refused before it is published, with the place and why.
@@ -379,15 +376,14 @@ fn test_check_can_refuses_source_that_has_no_reference() {
     }
 }
 
-// A project folder's links, executables and devices are refused as it is read, before anything
+// A project folder's links and devices are refused as it is read, before anything
 // is packed.
 #[test]
-fn test_read_project_refuses_links_and_executables() {
+fn test_read_project_refuses_links_and_pipes() {
     let toolchain = new_toolchain("0.1.0");
     let tree = lib_tree(&toolchain.manifest, "hexbite", "1.0.0", &[]);
-    let cases: [(&str, &dyn Fn(&Path)); 3] = [
+    let cases: [(&str, &dyn Fn(&Path)); 2] = [
         ("link", &|dir| std::os::unix::fs::symlink("lib.rt", dir.join("src/other.rt")).unwrap()),
-        ("executable", &|dir| std::fs::set_permissions(dir.join("src/lib.rt"), std::fs::Permissions::from_mode(0o755)).unwrap()),
         ("fifo", &|dir| {
             let p = std::ffi::CString::new(dir.join("src/pipe.rt").to_string_lossy().as_bytes()).unwrap();
             assert_eq!(unsafe { libc::mkfifo(p.as_ptr(), 0o644) }, 0);
@@ -398,7 +394,7 @@ fn test_read_project_refuses_links_and_executables() {
         let dir = home.path().join("hexbite");
         write_project(&dir, &tree, 0o644, T0);
         setup(&dir);
-        let res = read_project(&dir, &[]);
+        let res = read_project(&dir);
         assert_eq!(res.as_ref().err().map(rule_of), Some(RULE_FILES.to_string()), "{name}");
     }
 }
@@ -445,10 +441,10 @@ fn test_files_beside_the_can_are_left_out_and_named() {
     let dir = home.path().join("hexbite");
     write_project(&dir, &tree, 0o644, T0);
     write_beside(&dir);
-    let read = read_project(&dir, &[]).unwrap();
+    let read = read_project(&dir).unwrap().tree;
     assert_eq!(read, tree, "the can is not its own files alone");
     check_can(&read, &toolchain.manifest).unwrap();
-    assert_eq!(left_out(&dir, &read_project(&dir, &[]).unwrap()).unwrap(), [".agents/", ".claude/", ".gitignore", "CONTRIBUTING.md", "conformance/", "examples/", "rack.lock", "run"]);
+    assert_eq!(left_out(&dir, &read_project(&dir).unwrap().tree).unwrap(), [".agents/", ".claude/", ".gitignore", "CONTRIBUTING.md", "conformance/", "examples/", "rack.lock", "run"]);
 }
 
 // A root entry that a filesystem without case would take for one of the can's is refused, not
@@ -457,7 +453,7 @@ fn test_files_beside_the_can_are_left_out_and_named() {
 fn test_read_project_refuses_a_root_name_in_another_case() {
     let toolchain = new_toolchain("0.1.0");
     let tree = lib_tree(&toolchain.manifest, "hexbite", "1.0.0", &[]);
-    for (path, name) in [("Readme.md", "Readme.md"), ("Specs/Lib.antt", "Specs"), ("license", "license")] {
+    for (path, name) in [("Readme.md", "Readme.md"), ("Specs/Lib.antt", "Specs")] {
         let home = Home::new("miscased");
         let dir = home.path().join("hexbite");
         write_project(&dir, &tree, 0o644, T0);
@@ -469,7 +465,7 @@ fn test_read_project_refuses_a_root_name_in_another_case() {
             std::fs::remove_file(&own).unwrap();
         }
         write_file(&dir.join(path), b"x\n");
-        let err = read_project(&dir, &[]).unwrap_err();
+        let err = read_project(&dir).unwrap_err();
         assert_eq!((rule_of(&err).as_str(), err.text("file")), (RULE_FILES, Some(name)), "{path}: {err}");
     }
 }
@@ -482,7 +478,7 @@ fn test_can_files_must_be_the_commits() {
     let tree = lib_tree(&toolchain.manifest, "hexbite", "1.0.0", &[]).set("src/codec.rt", b"// codec\n");
     let changed = |dir: &Path| write_file(&dir.join("src/codec.rt"), b"// other\n");
     type Case<'a> = (&'a str, &'a dyn Fn(&Path), &'a [(&'a str, FileState)]);
-    let cases: [Case; 12] = [
+    let cases: [Case; 11] = [
         ("as committed", &|_| {}, &[]),
         ("changes beside the can", &|d| write_file(&d.join("conformance/new"), b"x"), &[]),
         ("an untracked file", &|d| write_file(&d.join("src/new.rt"), b"// new\n"), &[("src/new.rt", FileState::NotCommitted)]),
@@ -525,16 +521,6 @@ fn test_can_files_must_be_the_commits() {
             },
             &[("src/codec.rt", FileState::Changed)],
         ),
-        (
-            "a file committed as an executable",
-            &|d| {
-                git(d, &["config", "core.fileMode", "false"]);
-                git(d, &["update-index", "--chmod=+x", "src/codec.rt"]);
-                git(d, &["commit", "-q", "-m", "mode"]);
-                assert_eq!(git(d, &["status", "--porcelain"]), "");
-            },
-            &[("src/codec.rt", FileState::Mode)],
-        ),
         ("a missing file", &|d| std::fs::remove_file(d.join("src/codec.rt")).unwrap(), &[("src/codec.rt", FileState::Missing)]),
         (
             "an object this clone replaces",
@@ -552,7 +538,7 @@ fn test_can_files_must_be_the_commits() {
             let home = Home::new("committed");
             let dir = committed_can(&home, at, &tree);
             setup(&dir);
-            let compared = compare_with_commit(&dir, &read_project(&dir, &[]).unwrap()).unwrap();
+            let compared = compare_with_commit(&dir, &read_project(&dir).unwrap().tree).unwrap();
             let Compared::Commit { commit, differences } = &compared else { panic!("{name}: {compared:?}") };
             assert_eq!(*commit, git(&dir, &["rev-parse", "HEAD"]));
             let got: Vec<_> = differences.iter().map(|d| (d.path.as_str(), d.state)).collect();
@@ -590,7 +576,7 @@ fn test_a_repository_that_cannot_be_compared_is_refused() {
     let err = require_committed(&compared).unwrap_err();
     assert!(rule_of(&err) == RULE_UNCOMMITTED && err.to_string().contains("no commit yet"), "{err}");
 
-    let err = Git::with_program(&dir, "/nonexistent/git").compare(&tree, &|_| true).unwrap_err();
+    let err = Git::with_program(&dir, "/nonexistent/git").compare(&tree).unwrap_err();
     assert!(err.code == rack_failure::Code::UnsupportedHost && err.to_string().contains("git is not installed"), "{err}");
 
     // A HEAD that git cannot read is git's error, not a repository with no commit.
@@ -609,27 +595,128 @@ fn test_a_can_in_a_subfolder_is_left_out_of_the_outer_can() {
     let dir = home.path().join("js");
     write_project(&dir, &outer, 0o644, T0);
     write_project(&dir.join("lexer"), &inner, 0o644, T0);
-    assert_eq!(read_project(&dir, &[]).unwrap(), outer);
-    assert_eq!(left_out(&dir, &read_project(&dir, &[]).unwrap()).unwrap(), [".gitignore", "lexer/", "rack.lock"]);
-    assert_eq!(read_project(&dir.join("lexer"), &[]).unwrap(), inner);
+    assert_eq!(read_project(&dir).unwrap().tree, outer);
+    assert_eq!(left_out(&dir, &read_project(&dir).unwrap().tree).unwrap(), [".gitignore", "lexer/", "rack.lock"]);
+    assert_eq!(read_project(&dir.join("lexer")).unwrap().tree, inner);
 }
 
-// A can without a NOTICE, in a repository that has one at its root, is said to lack it. The
-// repository's is not packed.
+/// What a can cannot hold of its author's files, as rack tells it.
+fn told(all: &[NotHeld]) -> Vec<String> {
+    all.iter().map(NotHeld::told).collect()
+}
+
+// Authors say under what terms their work and that of others is in files of many names. A can has them as they are, and refuses none: a text that
+// nobody knows, one that says otherwise than rack.toml, one that is no UTF-8, and one that is executable.
 #[test]
-fn test_a_notice_outside_the_can_is_named() {
-    let home = Home::new("notice");
+fn test_files_of_terms_are_taken_as_they_are() {
+    let toolchain = new_toolchain("0.1.0");
+    let good = lib_tree(&toolchain.manifest, "hexbite", "1.0.0", &[]);
+    for (path, text) in [
+        ("THIRD_PARTY.md", &b"Tables from Unicode\n"[..]),
+        ("THIRD-PARTY-NOTICES.txt", b"zlib, by its authors\n"),
+        ("licenses/zlib.txt", b"zlib\n"),
+        ("LICENSES/MIT.txt", b"MIT\n"),
+        ("NOTICE.md", b"A notice\n"),
+        ("AUTHORS", b"Zo\xeb\n"),
+        ("COPYING", b"Only on Sundays.\n"),
+        ("LICENSE", b"Apache License 2.0, see https://www.apache.org/licenses/LICENSE-2.0\n"),
+    ] {
+        let home = Home::new("terms");
+        let tree = good.set(path, text);
+        let dir = committed_can(&home, "", &good);
+        write_file(&dir.join(path), text);
+        std::fs::set_permissions(dir.join(path), std::fs::Permissions::from_mode(0o755)).unwrap();
+        git(&dir, &["add", "-A"]);
+        git(&dir, &["commit", "-qm", "terms"]);
+        let p = read_project(&dir).unwrap();
+        assert_eq!((&p.tree, p.not_held.len()), (&tree, 0), "{path}");
+        check_can(&p.tree, &toolchain.manifest).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let compared = compare_with_commit(&dir, &p.tree).unwrap();
+        assert!(matches!(&compared, Compared::Commit { differences, .. } if differences.is_empty()), "{path}: {compared:?}");
+    }
+    // None at all is said, and is no reason to refuse the can.
+    let bare = good.without("LICENSE");
+    check_can(&bare, &toolchain.manifest).unwrap();
+    assert!(no_licence_remark(&bare).unwrap().contains("no licence file"));
+    for path in ["LICENSE", "license.md", "COPYING", "licenses/MIT"] {
+        assert_eq!(no_licence_remark(&bare.set(path, b"x\n")), None, "{path}");
+    }
+    assert!(no_licence_remark(&bare.set("NOTICE", b"x\n")).is_some());
+}
+
+// What is at the root of the repository covers the can in a folder below, which has its own where it has one of that name.
+#[test]
+fn test_the_repositorys_files_of_terms_are_the_cans_too() {
+    let home = Home::new("terms-root");
     let toolchain = new_toolchain("0.1.0");
     let tree = lib_tree(&toolchain.manifest, "hexbite", "1.0.0", &[]);
     let dir = committed_can(&home, "crates/wire", &tree);
-    let root = std::fs::canonicalize(home.path().join("repo")).unwrap();
-    assert_eq!(notice_outside(&dir, &tree).unwrap(), None, "no NOTICE anywhere");
-    write_file(&root.join("NOTICE"), b"Unicode\n");
-    let read = read_project(&dir, &[]).unwrap();
-    assert_eq!(read, tree, "the repository's NOTICE is in the can");
-    assert_eq!(notice_outside(&dir, &read).unwrap(), Some(root.join("NOTICE")));
-    assert_eq!(notice_outside(&dir, &tree.set("NOTICE", b"Unicode\n")).unwrap(), None, "the can has its own");
-    assert_eq!(notice_outside(&root, &tree).unwrap(), None, "the can is at the repository's root");
+    let root = home.path().join("repo");
+    for (path, text) in [("LICENSE", "another's"), ("Notice", "Unicode"), ("licenses/a/zlib.txt", "zlib"), ("THIRD_PARTY/zlib.h", "no file of terms"), ("src/lib.rt", "another crate")] {
+        write_file(&root.join(path), text.as_bytes());
+    }
+    let p = read_project(&dir).unwrap();
+    let want = tree.set("Notice", b"Unicode").set("licenses/a/zlib.txt", b"zlib");
+    assert_eq!((&p.tree, &p.from_root[..]), (&want, &["Notice".to_string(), "licenses/a/zlib.txt".into()][..]));
+    let states = |t: &Tree| match compare_with_commit(&dir, t).unwrap() {
+        Compared::Commit { differences, .. } => differences.into_iter().map(|d| (d.path, d.state)).collect::<Vec<_>>(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(states(&p.tree), [("Notice".to_string(), FileState::NotCommitted), ("licenses/a/zlib.txt".into(), FileState::NotCommitted)]);
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-qm", "terms"]);
+    assert_eq!(states(&p.tree), []);
+    write_file(&root.join("Notice"), b"ICU");
+    assert_eq!(states(&read_project(&dir).unwrap().tree), [("Notice".to_string(), FileState::Changed)]);
+    // The folder's own, whatever the case of its name.
+    write_file(&dir.join("NOTICE"), b"the library's");
+    let p = read_project(&dir).unwrap();
+    assert_eq!((p.tree.get("NOTICE"), p.tree.get("Notice"), &p.from_root[..]), (Some(&b"the library's"[..]), None, &["licenses/a/zlib.txt".to_string()][..]));
+}
+
+// What a can cannot hold of them is left out and named with the reason, from the folder and from the commit alike, and refuses nothing. So is a hidden file in
+// the can's folders, of which none is ever in an archive.
+#[test]
+fn test_what_a_can_cannot_hold_is_left_out_and_named() {
+    let home = Home::new("not-held");
+    let toolchain = new_toolchain("0.1.0");
+    let tree = lib_tree(&toolchain.manifest, "hexbite", "1.0.0", &[]);
+    let dir = committed_can(&home, "crates/wire", &tree.without("LICENSE"));
+    let root = home.path().join("repo");
+    write_file(&root.join("LICENSE"), tree.get("LICENSE").unwrap());
+    write_file(&root.join("NOTICE big.txt"), b"x");
+    std::os::unix::fs::symlink("../../LICENSE", dir.join("LICENSE")).unwrap();
+    for path in ["THIRD PARTY.md", "Third party notices.txt", "licenses/BUILD", "src/.gitkeep", "src/.cache/a", "src/.cache/b", "proofs/.gitkeep", "licenses/.keep", "COPYING", "Copying"] {
+        write_file(&dir.join(path), b"x\n");
+    }
+    write_file(&dir.join("AUTHORS"), &vec![b'a'; MAX_FILE_BYTES + 1]);
+    git(&root, &["add", "-A", "-f"]);
+    git(&root, &["commit", "-qm", "more"]);
+    let p = read_project(&dir).unwrap();
+    assert_eq!(p.tree, tree.set("COPYING", b"x\n"));
+    check_can(&p.tree, &toolchain.manifest).unwrap();
+    assert_eq!(p.from_root, ["LICENSE"]);
+    let mut said = told(&p.not_held);
+    said.sort();
+    let name = "has a name that no can holds: each part of a path is ASCII letters, digits, '.', '_' and '-'";
+    assert_eq!(said, [
+        "AUTHORS has 4194305 bytes, more than 4194304".to_string(),
+        "Copying differs only in case from COPYING".into(),
+        "LICENSE is a link".into(),
+        format!("NOTICE big.txt at the repository's root {name}"),
+        "licenses/.keep is hidden".into(),
+        "licenses/BUILD is a file of Bazel's".into(),
+        "proofs/.gitkeep is hidden".into(),
+        "src/.cache is hidden".into(),
+        "src/.gitkeep is hidden".into(),
+    ]);
+    // The commit says the same.
+    let compared = compare_with_commit(&dir, &p.tree).unwrap();
+    assert!(matches!(&compared, Compared::Commit { differences, .. } if differences.is_empty()), "{compared:?}");
+    let commit = git(&root, &["rev-parse", "HEAD"]);
+    let mut of_commit = told(&Git::new(&root).authored(&commit, "crates/wire", false).unwrap().not_held);
+    of_commit.sort();
+    assert_eq!(of_commit, said);
 }
 
 // What prepare gives the index of a project: its GitHub repository, its folder and commit there,
@@ -644,7 +731,7 @@ fn test_source_of_a_project() {
     for f in &tree.files {
         write_file(&dir.join(&f.path), &f.data);
     }
-    let find = || source_of(&dir, &compare_with_commit(&dir, &tree).unwrap(), &[]).unwrap();
+    let find = || source_of(&dir, &compare_with_commit(&dir, &tree).unwrap()).unwrap();
     assert_eq!(find(), None, "a project in no repository");
     git(&top, &["init", "-q", "-b", "main"]);
     assert_eq!(find(), None, "a repository with no commit");
@@ -656,7 +743,7 @@ fn test_source_of_a_project() {
     let commit = git(&top, &["rev-parse", "HEAD"]);
     for url in ["https://github.com/alice/tools", "https://github.com/alice/tools.git", "git@github.com:alice/tools.git", "ssh://git@github.com/alice/tools.git"] {
         git(&top, &["remote", "set-url", "origin", url]);
-        assert_eq!(find(), Some(Source { repository: "https://github.com/alice/tools".into(), folder: "cans/hexbite".into(), commit: commit.clone(), pushed: false, recipe: None, foreign: vec![], libraries: Default::default(), left_out: vec![] }), "{url}");
+        assert_eq!(find(), Some(Source { repository: "https://github.com/alice/tools".into(), folder: "cans/hexbite".into(), commit: commit.clone(), pushed: false, recipe: None, foreign: vec![], libraries: Default::default() }), "{url}");
     }
     git(&top, &["update-ref", "refs/remotes/origin/main", &commit]);
     assert!(find().unwrap().pushed);
@@ -668,44 +755,22 @@ fn under(t: &Tree, licence: &str) -> Tree {
     t.set(rack_project::MANIFEST_FILE, m.text().as_bytes())
 }
 
-/// A licence as its maker publishes it.
-fn published(id: &str) -> Vec<u8> {
-    let path = format!("{}/../licenses/testdata/published/{id}", env!("CARGO_MANIFEST_DIR"));
-    std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
-}
-
-// A can may be under any open-source licence, alone or in an expression, and holds the text of each that it names.
+// A can may be under any open-source licence, alone or in an expression: the one that rack.toml declares.
 #[test]
 fn test_check_can_takes_every_open_licence() {
     let toolchain = new_toolchain("0.1.0");
     let apache = lib_tree(&toolchain.manifest, "hexbite", "1.0.0", &[]);
-    let bare = apache.without(LICENSE_FILE);
-    let of = |licence: &str, files: &[(&str, &str)]| files.iter().fold(under(&bare, licence), |t, (name, id)| t.set(name, &if *id == "Apache-2.0" { rack_licenses::apache2().to_vec() } else { published(id) }));
-    for (licence, files) in [
-        ("GPL-3.0-or-later", &[("LICENSE", "GPL-3.0-only")][..]),
-        ("GPL-2.0-only", &[("COPYING", "GPL-2.0-only")]),
-        ("LGPL-3.0-only", &[("COPYING", "GPL-3.0-only"), ("COPYING.LESSER", "LGPL-3.0-only")]),
-        ("LGPL-2.1-or-later", &[("LICENSE", "LGPL-2.1-only")]),
-        ("AGPL-3.0-only", &[("LICENSE", "AGPL-3.0-only")]),
-        ("MPL-2.0", &[("LICENSE", "MPL-2.0")]),
-        ("MIT OR Apache-2.0", &[("LICENSE-MIT", "MIT"), ("LICENSE-APACHE", "Apache-2.0")]),
-    ] {
-        let can = check_can(&of(licence, files), &toolchain.manifest).unwrap_or_else(|e| panic!("{licence}: {e}"));
+    for licence in ["GPL-3.0-or-later", "LGPL-3.0-only", "MPL-2.0", "MIT OR Apache-2.0", "MIT"] {
+        let can = check_can(&under(&apache, licence), &toolchain.manifest).unwrap_or_else(|e| panic!("{licence}: {e}"));
         assert_eq!(can.metadata.license, licence);
     }
-    for (licence, files, rule, says) in [
-        ("GPL-3.0", &[("LICENSE", "GPL-3.0-only")][..], RULE_LICENSE, "say GPL-3.0-only or GPL-3.0-or-later"),
-        ("BUSL-1.1", &[("LICENSE", "MIT")], RULE_LICENSE, "BUSL-1.1 is not known to rack as an open-source licence"),
-        ("Mine-1.0", &[("LICENSE", "MIT")], RULE_LICENSE, "Mine-1.0 is no licence of the SPDX list"),
-        ("GPL-3.0-only", &[("LICENSE", "GPL-2.0-only")], RULE_LICENSE, "LICENSE is not the text of GPL-3.0-only"),
-        ("LGPL-3.0-only", &[("LICENSE", "LGPL-3.0-only")], RULE_LICENSE, "lacks the text of GPL-3.0"),
-        ("MIT OR Apache-2.0", &[("LICENSE-MIT", "MIT")], RULE_LICENSE, "may be declared alone: license = \"MIT\", with its text in LICENSE"),
-        // An older rack refuses a can of the catalog that has any other licence file.
-        ("MIT", &[("LICENSE-MIT", "MIT")], RULE_LICENSE, "LICENSE-MIT is not LICENSE"),
-        ("MPL-2.0", &[], RULE_FILES, "no LICENSE"),
+    for (licence, says) in [
+        ("GPL-3.0", "say GPL-3.0-only or GPL-3.0-or-later"),
+        ("BUSL-1.1", "BUSL-1.1 is not known to rack as an open-source licence"),
+        ("Mine-1.0", "Mine-1.0 is no licence of the SPDX list"),
     ] {
-        let e = check_can(&of(licence, files), &toolchain.manifest).expect_err(licence);
-        assert!(rule_of(&e) == rule && e.to_string().contains(says), "{licence}: {e}");
+        let e = check_can(&under(&apache, licence), &toolchain.manifest).expect_err(licence);
+        assert!(rule_of(&e) == RULE_LICENSE && e.to_string().contains(says), "{licence}: {e}");
     }
     let mut none = Manifest::parse(apache.get(rack_project::MANIFEST_FILE).unwrap()).unwrap();
     none.license = None;
@@ -713,29 +778,60 @@ fn test_check_can_takes_every_open_licence() {
     assert!(rule_of(&e) == RULE_MANIFEST && e.to_string().contains("license"), "{e}");
 }
 
-// A licence file beside rack.toml that rack does not know may hold a condition of the author's: it is not left out unseen.
+// What lies among the sources and is none, such as a README.md, is left out and named, from the folder and from the commit alike. Where the source takes
+// files in, it may be what the crate needs, and is refused as before.
 #[test]
-fn test_an_unknown_licence_file_is_not_dropped_unseen() {
+fn test_what_is_no_source_is_left_out_of_the_cans_folders() {
+    let home = Home::new("strays");
     let toolchain = new_toolchain("0.1.0");
     let tree = lib_tree(&toolchain.manifest, "hexbite", "1.0.0", &[]);
-    let home = Home::new("licences");
-    let dir = &home.path().join("project");
-    std::fs::create_dir_all(dir).unwrap();
-    for f in &tree.files {
-        write_file(&dir.join(&f.path), &f.data);
+    let dir = committed_can(&home, "crates/wire", &tree);
+    let root = home.path().join("repo");
+    for path in ["specs/README.md", "src/Json.antt", "src/BUILD.bazel", "src/deep/notes.txt"] {
+        write_file(&dir.join(path), b"include_str! is a word here\n");
     }
-    // A known text that rack.toml does not declare is the author's choice.
-    write_file(&dir.join("LICENSE-MIT"), &published("MIT"));
-    assert_eq!(read_project(dir, &[]).unwrap(), tree);
-    assert_eq!(left_out(dir, &tree).unwrap(), ["LICENSE-MIT"]);
-    write_file(&dir.join("LICENSE-EXTRA"), b"Additional terms\n\nNot for commercial use.\n");
-    let e = read_project(dir, &[]).unwrap_err();
-    assert!(rule_of(&e) == RULE_LICENSE && e.to_string().contains("LICENSE-EXTRA is no licence's text that rack knows from line 3 on: \"Not for commercial use.\""), "{e}");
-    assert_eq!(read_project(dir, &["LICENSE-EXTRA".into()]).unwrap(), tree);
-    let e = read_project(dir, &["LICENSE-EXTRA".into(), "LICENSE-MIT".into()]).unwrap_err();
-    assert!(e.to_string().contains("LICENSE-MIT is named as left out, and there is no such licence file, or its text is known"), "{e}");
-    std::fs::remove_file(dir.join("LICENSE-EXTRA")).unwrap();
-    std::fs::create_dir(dir.join("LICENSES")).unwrap();
-    let e = read_project(dir, &[]).unwrap_err();
-    assert!(e.to_string().contains("LICENSES is a folder"), "{e}");
+    let commit = |what: &str| {
+        git(&root, &["add", "-A"]);
+        git(&root, &["commit", "-qm", what]);
+        git(&root, &["rev-parse", "HEAD"])
+    };
+    let one = commit("strays");
+    let p = read_project(&dir).unwrap();
+    assert_eq!(p.tree, tree);
+    let names = ["specs/README.md", "src/BUILD.bazel", "src/Json.antt", "src/deep/notes.txt"];
+    let mut said = told(&p.not_held);
+    said.sort();
+    assert_eq!(said, names.map(|n| format!("{n} is neither source nor included by it")));
+    let mut of_commit = told(&Git::new(&root).authored(&one, "crates/wire", false).unwrap().not_held);
+    of_commit.sort();
+    assert_eq!(of_commit, said);
+    assert!(matches!(compare_with_commit(&dir, &p.tree).unwrap(), Compared::Commit { differences, .. } if differences.is_empty()));
+
+    write_file(&dir.join("src/page.rt"), b"// include_str!(\"a\") in words\npub const PAGE: &str = include_str!(\"deep/notes.txt\");\n");
+    let two = commit("it takes one in");
+    for e in [read_project(&dir).unwrap_err(), Git::new(&root).authored(&two, "crates/wire", false).unwrap_err()] {
+        assert!(rule_of(&e) == RULE_FILES && e.to_string().contains("specs/README.md is not AnTT"), "{e}");
+    }
+    // A build script may read each, so the can has them.
+    std::fs::remove_file(dir.join("run")).unwrap();
+    write_file(&dir.join("build.rt"), b"fn main() {}\n");
+    let with = read_project(&dir).unwrap();
+    assert!(with.tree.get("src/deep/notes.txt").is_some() && with.tree.get("specs/README.md").is_some());
+}
+
+// An archive marks no file as executable, so that mark on an author's file changes nothing.
+#[test]
+fn test_an_executable_source_is_a_plain_one() {
+    let home = Home::new("marks");
+    let toolchain = new_toolchain("0.1.0");
+    let tree = lib_tree(&toolchain.manifest, "hexbite", "1.0.0", &[]);
+    let dir = committed_can(&home, "", &tree);
+    for path in ["src/lib.rt", "rack.toml", "specs/Lib.antt"].iter().filter(|p| tree.get(p).is_some()) {
+        std::fs::set_permissions(dir.join(path), std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    git(&dir, &["commit", "-qam", "marked"]);
+    assert!(git(&dir, &["ls-tree", "HEAD", "src/lib.rt"]).starts_with("100755") || git(&dir, &["ls-tree", "-r", "HEAD"]).contains("100755"));
+    let read = read_project(&dir).unwrap().tree;
+    assert_eq!(pack("hexbite", "1.0.0", &read).unwrap(), pack("hexbite", "1.0.0", &tree).unwrap());
+    assert!(matches!(compare_with_commit(&dir, &read).unwrap(), Compared::Commit { differences, .. } if differences.is_empty()));
 }

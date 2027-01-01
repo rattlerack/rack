@@ -629,7 +629,7 @@ fn a_crate_with_c_and_a_script_is_prepared_with_its_files() {
     fs::write(dir.join("BUILD.bazel"), rack_project::generate_build(&m, rack_project::project_shows(&dir).unwrap()).unwrap()).unwrap();
     lock_by_hand(&s.f, &dir);
     let out = s.f.temp("prepared");
-    let made = s.on(|e, _| can_prepare(e, &dir, &[], &out)).0.unwrap();
+    let made = s.on(|e, _| can_prepare(e, &dir, &out)).0.unwrap();
     assert_eq!((ran_in_order(&s), s.confined()), ("crc".into(), "crc".into()));
     assert_eq!(s.read(".rack/ran/out/libcrc.a").unwrap(), "int crc;\n");
     let mut names = vec![];

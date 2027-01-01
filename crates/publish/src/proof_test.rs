@@ -43,7 +43,7 @@ fn proved(f: &mut Fixture, version: &str, platform: &str, archive: &str, tests: 
     let step = |target: &str| ProofReportStep { targets: vec![target.into()], exit_code: 0, events_sha256: rack_project::sha256(b"events") };
     let out_now = out.clone();
     let prove_it = |req: &CheckRequest| -> rack_failure::Result<Proved> {
-        for name in [rack_project::MANIFEST_FILE, rack_project::MODULE_FILE, rack_project::BUILD_FILE, "src/lib.rt", LICENSE_FILE] {
+        for name in [rack_project::MANIFEST_FILE, rack_project::MODULE_FILE, rack_project::BUILD_FILE, "src/lib.rt", "LICENSE"] {
             assert!(req.dir.join(name).exists(), "the staged project lacks {name}");
         }
         std::fs::copy(files.join("results.tar.gz"), req.dir.join("results.tar.gz")).unwrap();

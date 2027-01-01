@@ -34,12 +34,17 @@ pub const KINDS_RACK: &str = "0.429.0";
 /// The first rack that takes from a can's BUILD.bazel which libraries of the toolchain it is given ([`CanKind::Libraries`]).
 pub const LIBRARIES_RACK: &str = "0.433.0";
 
+/// The first rack that takes files of terms by the names that people give them ([`CanKind::Terms`]).
+pub const TERMS_RACK: &str = "0.492.0";
+
 /// The field of a record that says which rack it needs.
 const RACK: &str = "rack";
 
 /// The oldest rack that can use what a release itself has. It never changes for a release that is published.
 pub fn rack_for(r: &CanRecord) -> &'static str {
-    if r.kinds.contains(&CanKind::Libraries) {
+    if r.kinds.contains(&CanKind::Terms) {
+        TERMS_RACK
+    } else if r.kinds.contains(&CanKind::Libraries) {
         LIBRARIES_RACK
     } else if r.kinds.is_empty() {
         FIRST_RACK

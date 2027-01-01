@@ -85,7 +85,7 @@ const MEMBER: Flag = flag("member", "MEMBER", false, "only the workspace's membe
 const BIN: Flag = flag("bin", "NAME", false, "only the program of this name, of a package that has several");
 const ALL: Flag = switch("all", "every member of the workspace, each after those it depends on");
 const RECIPE: Flag = flag("recipe", "FILE", false, "the rack.toml that packages a crate whose author does not: a recipe of the index");
-const LEAVE_OUT: Flag = flag("leave-out", "NAME[,NAME]", false, "what the can goes without: licence files that no licence's text is in, by their paths in the repository, and with --recipe attributes of the author's BUILD.bazel");
+const LEAVE_OUT: Flag = flag("leave-out", "NAME[,NAME]", false, "with --recipe, attributes of the author's BUILD.bazel that the can goes without");
 const SHARED: Flag = flag("shared", "DIR", false, "take the toolchain's own libraries compiled from DIR, where the first check puts them");
 const DOWNLOADS: Flag = flag("downloads", "DIR", false, "what the build scripts may take of the network, downloaded before: each file as DIR/SHA256/NAME");
 const REPO: Flag = flag("repo", "DIR", true, "the registry's folder");
@@ -482,14 +482,17 @@ What this computer lacks of what the program needs is told before anything is bu
         name: "can list",
         flags: &[RECIPE, LEAVE_OUT],
         what: "show the files this crate's can holds, and what it leaves out",
-        more: "A can holds rack.toml, MODULE.bazel, BUILD.bazel, its licence files, README.md and
-NOTICE if they are there, and everything under src/, specs/, proofs/ and lemmas/;
-nothing else beside rack.toml is in it. The files that are not as the git commit has them
-are named. It needs no lock and builds nothing.
+        more: "A can holds rack.toml, MODULE.bazel, BUILD.bazel, README.md if it is there, and
+everything under src/, specs/, proofs/ and lemmas/ but for hidden files. It holds its
+licences and notices as they are, by the names that people give them, such as
+LICENSE-MIT, NOTICE, THIRD_PARTY.md, AUTHORS or a folder licenses: those beside rack.toml,
+and those at the repository's root whose names are not there. Nothing else beside
+rack.toml is in it. The files that are not as the git commit has them are named. It needs
+no lock and builds nothing.
 
 With --recipe, the can is the one that the recipe makes of the crate in this folder of
 a clone of its author's repository, as the commit has it.",
-        result: "{name, version, files: [{path, sizeBytes}], leftOut, noticeOutside, fromRoot, repository, commit, notAsCommitted: [{path, state}]}",
+        result: "{name, version, files: [{path, sizeBytes}], leftOut, notHeld: [{path, atRoot, why}], fromRoot, repository, commit, notAsCommitted: [{path, state}]}",
         ..PLAIN
     },
     Command {
@@ -520,10 +523,9 @@ those that use it are left out; the command then fails once it is through the ot
 
 With --recipe, the crate is one whose author has no packaging files in the repository.
 Run it in the crate's folder of a clone, at the release's commit. The recipe is the
-can's rack.toml, and rack makes both Bazel files; the author's own are left out. NOTICE
-and the licence files are taken from the repository's root when the folder has none. A
-build script for it lies beside the recipe, VERSION.build.rt by VERSION.toml. It needs no
-lock, and writes nothing in the clone: the logs are in DIR/reports.
+can's rack.toml, and rack makes both Bazel files; the author's own are left out. A build
+script for it lies beside the recipe, VERSION.build.rt by VERSION.toml. It needs no lock,
+and writes nothing in the clone: the logs are in DIR/reports.
 
 A build script, the crate's own or that of a can below it, runs in rack's sandbox here, as
 it does at the registry: with the can's files and the system's programs and libraries,
@@ -712,7 +714,7 @@ library's of the same repository otherwise.",
         flags: &[REPO, INDEX, NAME, VERSION, SOURCE],
         what: "review a version against the publication policy and ledger",
         more: "Runs nothing of the can's.",
-        result: "{name, version, change, toolchain, sourceCommit, archiveSha256, large}",
+        result: "{name, version, change, toolchain, sourceCommit, archiveSha256, large, notHeld: [{path, atRoot, why}]}",
         ..PLAIN
     },
     Command {

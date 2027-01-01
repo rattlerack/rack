@@ -4,67 +4,91 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use rack_failure::{Code, Error, Result};
-use rack_licenses::is_licence_file;
+use rack_licenses::terms;
 use rack_project::NotTaken;
 use rack_schema::{EntryVersion, Manifest, ToolchainManifest, Status};
 
 use crate::archive::{archive_name, pack};
-use crate::policy::{NOTICE_FILE, RULE_FILES, RULE_UNCOMMITTED, Extent, check_can, in_can, miscased, policy_error};
-use crate::recipe::author_terms;
+use crate::policy::{RULE_FILES, RULE_UNCOMMITTED, Extent, check_can, in_can, is_stray, miscased, policy_error};
+use crate::recipe::{Name, Origin, given};
 use crate::snapshot::{prepare_out, unwritable};
 use crate::state::create_file;
-use crate::tree::{Compared, Git, Tree, read_dir, read_regular};
+use crate::tree::{Compared, File, Git, NotHeld, Sieve, Tree, read_dir};
 
-/// Reads a library project's can tree: the root files a can may have and everything in its
-/// folders ([`in_can`]), and beside a build script every other file that git has or would add ([`Extent`]). What else the project has is not the can's: [`left_out`] names it. A
+/// What a project's folder gives its can.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Project {
+    pub tree: Tree,
+    /// The files of terms in it that are from the root of the repository and not from the project's folder.
+    pub from_root: Vec<String>,
+    /// What the can would have and cannot hold, each with the reason.
+    pub not_held: Vec<NotHeld>,
+}
+
+/// Reads a project's can: the root files a can may have and everything in its
+/// folders ([`in_can`]), the files of terms at the root of its repository whose names it lacks, and beside a build script every other file that
+/// git has or would add ([`Extent`]). What else the project has is not the can's: [`left_out`] names it. A
 /// root entry whose name is a can's but for its case is refused, since a filesystem that ignores
-/// case would take it for the can's own. `licences_left_out` are the licence files, by their paths from the repository's
-/// root, that are not known texts and that the author leaves out knowingly.
-pub fn read_project(dir: &Path, licences_left_out: &[String]) -> Result<Tree> {
-    let mut licences = Vec::new();
+/// case would take it for the can's own.
+pub fn read_project(dir: &Path) -> Result<Project> {
     for (name, _) in root_entries(dir)? {
         if let Some(want) = miscased(&name) {
             return Err(policy_error(RULE_FILES, &name, format!("{name} differs only in case from {want}, a can's own: rename one of them")));
         }
-        if is_licence_file(&name) {
-            let path = dir.join(&name);
-            let meta = fs::symlink_metadata(&path).map_err(|e| Error::wrap(Code::Io, e, format!("cannot inspect {}", path.display())))?;
-            let data = match meta.file_type() {
-                t if t.is_file() => Ok(read_regular(&path, meta.len())?),
-                t if t.is_dir() => Err("is a folder, not a file".to_string()),
-                t if t.is_symlink() => Err("is a link: a can holds regular files only".to_string()),
-                _ => Err("is no regular file".to_string()),
-            };
-            licences.push((name, data));
+    }
+    let (resolved, root) = repository(dir)?;
+    let mut taken = std::collections::BTreeSet::new();
+    let script = rack_project::project_has_script(dir)?;
+    if script {
+        let paths = if root.is_some() { Git::new(resolved.clone()).listed()? } else { files_below(&resolved)? };
+        let extent = Extent::of(paths.iter().map(String::as_str));
+        for p in paths.iter().filter(|p| extent.has(p)) {
+            // With each folder on the way, which is read for them.
+            taken.extend(p.match_indices('/').map(|(i, _)| p[..i].to_string()).chain([p.clone()]));
         }
     }
-    licences.sort();
-    let manifest = rack_project::read_bounded(&dir.join(rack_project::MANIFEST_FILE), rack_schema::MAX_MANIFEST_BYTES as u64)?;
-    let terms = author_terms(manifest.as_deref(), &folder_of(dir)?, licences_left_out, &licences)?;
-    // Which licence files the can has is the licence's to say, whatever a build script may read.
-    let unlicensed = |rel: &str| is_licence_file(rel) && !terms.iter().any(|t| t == rel);
-    let licence = |rel: &str| is_licence_file(rel) && terms.iter().any(|t| t == rel);
-    if !rack_project::project_has_script(dir)? {
-        return read_dir(dir, &|rel: &str| unlicensed(rel) || !(licence(rel) || in_can(rel)));
-    }
-    let paths = match repository(dir)? {
-        (dir, Some(_)) => Git::new(dir).listed()?,
-        (dir, None) => files_below(&dir)?,
+    let (here, mut not_held) = read_held(dir, false, script, &|rel| in_can(rel) || taken.contains(rel))?;
+    let Some(root) = root.filter(|root| *root != resolved) else {
+        return Ok(Project { tree: here, from_root: vec![], not_held });
     };
-    let extent = Extent::of(paths.iter().map(String::as_str));
-    let mut taken = std::collections::BTreeSet::new();
-    for p in paths.iter().filter(|p| extent.has(p)) {
-        // With each folder on the way, which is read for them.
-        taken.extend(p.match_indices('/').map(|(i, _)| p[..i].to_string()).chain([p.clone()]));
-    }
-    read_dir(dir, &|rel: &str| unlicensed(rel) || !(licence(rel) || in_can(rel) || taken.contains(rel)))
+    let (top, not_at_root) = read_held(&root, true, false, &|rel| terms(rel).is_some())?;
+    let names = |t: &Tree| t.files.iter().filter_map(|f| Name::of(&f.path, &Extent::default())).collect::<Vec<_>>();
+    let from_top = given(&names(&here), &names(&top));
+    let is_given = |path: &str| Name::of(path, &Extent::default()).is_some_and(|n| from_top.contains(&(n, Origin::Top)));
+    let top: Vec<File> = top.files.into_iter().filter(|f| is_given(&f.path)).collect();
+    let has = |path: &str| here.files.iter().any(|f| terms(&f.path).map(str::to_lowercase) == terms(path).map(str::to_lowercase));
+    not_held.extend(not_at_root.into_iter().filter(|n| !has(&n.path)));
+    Ok(Project { from_root: top.iter().map(|f| f.path.clone()).collect(), tree: Tree::new([here.files, top].concat()), not_held })
 }
 
-/// A project's folder from the root of its repository, or the root itself, also for a project in none.
-fn folder_of(dir: &Path) -> Result<String> {
-    let (dir, root) = repository(dir)?;
-    let below = root.as_ref().and_then(|root| dir.strip_prefix(root).ok()).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-    Ok(if below.is_empty() { rack_schema::ROOT_FOLDER.to_string() } else { below })
+/// Reads those files below a folder that `wanted` names, but for what is hidden, for files of terms that a can cannot hold, and without a build `script` for
+/// what is no source in the can's folders. These are given beside them.
+fn read_held(dir: &Path, at_root: bool, script: bool, wanted: &dyn Fn(&str) -> bool) -> Result<(Tree, Vec<NotHeld>)> {
+    let (sieve, strays) = (std::cell::RefCell::new(Sieve::new(at_root)), std::cell::RefCell::new(Vec::new()));
+    let skip = |rel: &str| {
+        let name = rel.rsplit('/').next().unwrap_or_default();
+        if name.starts_with('.') {
+            // Only a folder that the can has is read: what is hidden beside the can's files is no more its own than what else is there.
+            if rel != name {
+                sieve.borrow_mut().hidden(rel);
+            }
+            return true;
+        }
+        if !wanted(rel) {
+            return true;
+        }
+        if !script && is_stray(rel) && !fs::symlink_metadata(dir.join(rel)).is_ok_and(|meta| meta.is_dir()) {
+            strays.borrow_mut().push(rel.to_string());
+            return true;
+        }
+        let Some(meta) = terms(rel).and_then(|_| fs::symlink_metadata(dir.join(rel)).ok()).filter(|meta| !meta.is_dir()) else { return false };
+        let size = if meta.is_symlink() { Err("is a link") } else if meta.is_file() { Ok(meta.len()) } else { Err("is not a regular file") };
+        !sieve.borrow_mut().holds(rel, size)
+    };
+    let tree = read_dir(dir, &skip)?;
+    let mut sieve = sieve.into_inner();
+    sieve.strays(&strays.into_inner(), tree.files.iter().filter(|f| f.path.starts_with("src/")).map(|f| f.data.as_slice()))?;
+    Ok((tree, sieve.not_held))
 }
 
 /// The files below a folder, by their paths from it, but for what is hidden.
@@ -87,7 +111,7 @@ pub fn left_out(dir: &Path, t: &Tree) -> Result<Vec<String>> {
     let packed: std::collections::BTreeSet<&str> = t.files.iter().filter_map(|f| f.path.split('/').next()).collect();
     let mut names: Vec<String> = root_entries(dir)?
         .into_iter()
-        .filter(|(name, _)| if is_licence_file(name) { t.get(name).is_none() } else { !in_can(name) && !packed.contains(name.as_str()) })
+        .filter(|(name, _)| !packed.contains(name.as_str()) && (!in_can(name) || terms(name).is_some()))
         .filter(|(name, _)| name != ".git" && name != rack_project::STATE_DIR)
         .map(|(name, folder)| if folder { format!("{name}/") } else { name })
         .collect();
@@ -137,26 +161,9 @@ pub fn repository_root(dir: &Path) -> Result<PathBuf> {
 /// Compares a project's can tree, read from `dir`, with the commit its repository is at.
 pub fn compare_with_commit(dir: &Path, t: &Tree) -> Result<Compared> {
     match repository(dir)? {
-        (dir, Some(_)) => {
-            // A licence file that the can leaves out is there; one that the commit has and the folder lacks is missing.
-            let licence = |p: &str| t.get(p).is_some() || !dir.join(p).exists();
-            Git::new(dir.clone()).compare(t, &licence)
-        }
+        (dir, Some(_)) => Git::new(dir).compare(t),
         (_, None) => Ok(Compared::NoRepository),
     }
-}
-
-/// The NOTICE at the root of the repository of a can that has none of its own: what it says may
-/// be of the can too, and the can's archive does not hold it.
-pub fn notice_outside(dir: &Path, t: &Tree) -> Result<Option<PathBuf>> {
-    let (dir, Some(root)) = repository(dir)? else { return Ok(None) };
-    let notice = root.join(NOTICE_FILE);
-    Ok((t.get(NOTICE_FILE).is_none() && root != dir && is_there(&notice)?).then_some(notice))
-}
-
-/// What rack says of a [`notice_outside`].
-pub fn notice_remark(notice: &Path) -> String {
-    format!("the can has no NOTICE, and its repository has {}: if that covers files of the can, put a NOTICE beside its rack.toml", notice.display())
 }
 
 /// The file in which a crate declares what its functions may do beside giving their results: Rattle's table of
@@ -229,16 +236,14 @@ pub struct Source {
     pub foreign: Vec<String>,
     /// What its crates are given of the toolchain's library, where a recipe packages it, as [`rack_project::Given::table`] has it.
     pub libraries: std::collections::BTreeMap<String, rack_schema::Libraries>,
-    /// The author's licence files that are not known texts and are left out knowingly.
-    pub left_out: Vec<String>,
 }
 
 /// Where the can of the project at `dir` is, when that is a commit of a GitHub repository.
-pub fn source_of(dir: &Path, c: &Compared, licences_left_out: &[String]) -> Result<Option<Source>> {
+pub fn source_of(dir: &Path, c: &Compared) -> Result<Option<Source>> {
     let Compared::Commit { commit, .. } = c else { return Ok(None) };
     let git = Git::new(dir);
     let Some(repository) = git.origin() else { return Ok(None) };
-    Ok(Some(Source { repository, folder: git.folder()?, commit: commit.clone(), pushed: git.is_on(commit, &["refs/remotes/origin"])?, recipe: None, foreign: vec![], libraries: Default::default(), left_out: licences_left_out.to_vec() }))
+    Ok(Some(Source { repository, folder: git.folder()?, commit: commit.clone(), pushed: git.is_on(commit, &["refs/remotes/origin"])?, recipe: None, foreign: vec![], libraries: Default::default() }))
 }
 
 /// The version's table for the can's entry in the index, in a prepared can's folder.
@@ -288,7 +293,6 @@ pub fn write_prepared(t: &Tree, toolchain: &ToolchainManifest, source: Option<&S
                 libraries: s.libraries.clone(),
                 // Whoever submits it knows what its script looks for.
                 packages: vec![],
-                left_out: s.left_out.clone(),
                 state: Status::Active,
                 reason: None,
             };

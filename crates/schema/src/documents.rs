@@ -228,13 +228,15 @@ pub enum CanKind {
     Libraries,
     /// It has programs in `src/bin/`.
     Programs,
+    /// It has files of terms, such as licences and notices, by other names than a rack from before this kind may take.
+    Terms,
 }
 
 /// The field of a record that names them.
 const KINDS: &str = "kinds";
 
 impl CanKind {
-    pub const ALL: [CanKind; 3] = [CanKind::InstalledFiles, CanKind::Libraries, CanKind::Programs];
+    pub const ALL: [CanKind; 4] = [CanKind::InstalledFiles, CanKind::Libraries, CanKind::Programs, CanKind::Terms];
 
     /// Its name in a record.
     pub fn word(self) -> &'static str {
@@ -242,6 +244,7 @@ impl CanKind {
             CanKind::InstalledFiles => "installed-files",
             CanKind::Libraries => "libraries",
             CanKind::Programs => "programs",
+            CanKind::Terms => "terms",
         }
     }
 }

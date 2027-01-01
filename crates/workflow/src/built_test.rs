@@ -368,7 +368,7 @@ fn a_can_that_fails_its_checks_takes_the_librarys_build_back() {
     let (e, m, dir) = (f.env(), Machine::default(), library(&f, PLAIN));
     let prepare = |fails, code| {
         let m = Machine { bazel: Played { fails, ..Played::default() }, ..Machine::default() };
-        on(&f, &e, &m, &|e| want_code("a library that fails", can_prepare(e, &dir, &[], &f.temp("prepared")), code, ""));
+        on(&f, &e, &m, &|e| want_code("a library that fails", can_prepare(e, &dir, &f.temp("prepared")), code, ""));
     };
     build_on(&f, &e, &m, &dir);
     prepare(Fails::Bazel, Code::BuildFailed);

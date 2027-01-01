@@ -309,7 +309,7 @@ fn a_preparation_says_what_the_crate_lacks() {
     fs::write(dir.join("src/lib.rt"), "/// One.\npub fn one() -> u8 { env!(\"KEY\").len() }\n").unwrap();
     write(&dir, &rack_project::read_manifest(&dir).unwrap());
     lock_by_hand(&f, &dir);
-    let e = refused(&f, ("//:wire", "RattleBodies"), &error(NO_VARIABLE, "src/lib.rt:2:22"), |e| can_prepare(e, &dir, &[], &f.temp("prepared")));
+    let e = refused(&f, ("//:wire", "RattleBodies"), &error(NO_VARIABLE, "src/lib.rt:2:22"), |e| can_prepare(e, &dir, &f.temp("prepared")));
     assert_eq!(e.message, "rack gives a crate no variables but those of its build script, and `KEY` is none of them: have build.rt print `cargo::rustc-env=KEY=VALUE`");
 }
 

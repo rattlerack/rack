@@ -3,9 +3,7 @@ Copyright 2026 RattleRack contributors
 SPDX-License-Identifier: Apache-2.0
 
 What is guaranteed of a can's licence, proved, and registered with lungo as claims: an expression is taken
-exactly when every licence and exception in it is known and open; a can has every text that its expression
-needs and no other, and one of the first licences by itself stands in LICENSE alone; what is offered in place
-of an expression is a choice that it gives, with its texts there; and it is said to ask nothing only when
+exactly when every licence and exception in it is known and open, and it is said to ask nothing only when
 whoever uses the can may choose licences that ask nothing.
 -/
 import Lungo
@@ -21,13 +19,6 @@ inductive Names : Expr → Term → Prop where
   | eitherLeft {a b : Expr} {t : Term} : Names a t → Names (.either a b) t
   | eitherRight {a b : Expr} {t : Term} : Names b t → Names (.either a b) t
 
-/-- An expression that is one of the choices of another, and not all of it. -/
-inductive Choice : Expr → Expr → Prop where
-  | left {a b : Expr} : Choice (.either a b) a
-  | right {a b : Expr} : Choice (.either a b) b
-  | inLeft {a b x : Expr} : Choice a x → Choice (.either a b) x
-  | inRight {a b x : Expr} : Choice b x → Choice (.either a b) x
-
 /-- The licences that whoever uses a can under an expression may keep to. -/
 inductive Keeps : Expr → List Term → Prop where
   | term {t : Term} : Keeps (.term t) [t]
@@ -38,10 +29,10 @@ inductive Keeps : Expr → List Term → Prop where
 /-- Whether a licence of an expression is taken: its identifier is an open licence's, and its exception, if
 it has one, is known. -/
 def Open (t : Table) (x : Term) : Prop :=
-  (∃ texts a, standing t x.licence = some (.taken texts a)) ∧ ∀ e, x.exception = some e → (exceptionText t e).isSome
+  (∃ a, standing t x.licence = some (.taken a)) ∧ ∀ e, x.exception = some e → e ∈ t.exceptions
 
 /-- A licence that is known to ask nothing. -/
-def AsksNothing (t : Table) (x : Term) : Prop := ∃ texts, standing t x.licence = some (.taken texts false)
+def AsksNothing (t : Table) (x : Term) : Prop := standing t x.licence = some (.taken false)
 
 /-! ## The laws -/
 
@@ -57,27 +48,7 @@ def RefusalIsSo (f : Table → Expr → Option Refusal) : Prop :=
     | .unknownLicence id => x.licence = id ∧ standing t id = none
     | .unclearLicence id cs => x.licence = id ∧ standing t id = some (.unclear cs)
     | .notOpen id => x.licence = id ∧ standing t id = some .notOpen
-    | .unknownException id => x.exception = some id ∧ exceptionText t id = none
-
-/-- Nothing is wrong exactly when each file is made of texts of the declared licences and of nothing else,
-every text is there, and one of the first licences by itself stands in LICENSE alone. -/
-@[lungo_spec "lungo.property"]
-def FaultlessWhenWhole (f : Table → Expr → List File → Option Fault) : Prop :=
-  ∀ t e fs, f t e fs = none ↔
-    (isFirst e = true → ∀ x ∈ fs, x.name = licenseFile) ∧
-    (∀ x ∈ fs, x.holds ≠ [] ∧ ∀ y ∈ x.holds, y ∈ texts t e) ∧
-    (∀ y ∈ texts t e, ∃ x ∈ fs, y ∈ x.holds)
-
-/-- The texts that a fault says are missing are needed, are in no file, and are all such. -/
-@[lungo_spec "lungo.property"]
-def MissingIsSo (f : Table → Expr → List File → Option Fault) : Prop :=
-  ∀ t e fs xs, f t e fs = some (.missing xs) →
-    xs ≠ [] ∧ ∀ y, y ∈ xs ↔ y ∈ texts t e ∧ ∀ x ∈ fs, y ∉ x.holds
-
-/-- What is offered in place of an expression is a choice that it gives, and its texts are all there. -/
-@[lungo_spec "lungo.property"]
-def OffersAreChoices (f : Table → List String → Expr → List Expr) : Prop :=
-  ∀ t there e, ∀ x ∈ f t there e, Choice e x ∧ ∀ y ∈ texts t x, y ∈ there
+    | .unknownException id => x.exception = some id ∧ id ∉ t.exceptions
 
 /-- An expression is said to ask nothing exactly when its user may keep to licences that are all known to ask
 nothing. -/
@@ -88,8 +59,8 @@ def AsksNothingWhenOneMay (f : Table → Expr → Asks) : Prop :=
 /-- What is said to ask something, or to be unknown, is a licence of the expression of which that is so. -/
 @[lungo_spec "lungo.property"]
 def AsksWhatIsSo (f : Table → Expr → Asks) : Prop :=
-  ∀ t e, (∀ id ∈ (f t e).asking, ∃ x, Names e x ∧ x.licence = id ∧ ∃ texts, standing t id = some (.taken texts true)) ∧
-    (∀ id ∈ (f t e).unknown, ∃ x, Names e x ∧ x.licence = id ∧ ∀ texts a, standing t id ≠ some (.taken texts a))
+  ∀ t e, (∀ id ∈ (f t e).asking, ∃ x, Names e x ∧ x.licence = id ∧ standing t id = some (.taken true)) ∧
+    (∀ id ∈ (f t e).unknown, ∃ x, Names e x ∧ x.licence = id ∧ ∀ a, standing t id ≠ some (.taken a))
 
 /-! ## Proofs -/
 
@@ -101,10 +72,10 @@ theorem refuseTerm_none {t : Table} {x : Term} : refuseTerm t x = none ↔ Open 
     cases s with
     | unclear c => simp
     | notOpen => simp
-    | taken ts a =>
+    | taken a =>
       cases he : x.exception with
       | none => simp
-      | some e => cases hx : exceptionText t e <;> simp [hx]
+      | some e => simp
 
 @[lungo_claim "lungo.law" subject refuse spec TakenWhenAllAreOpen]
 theorem refuse_taken_when_all_are_open : TakenWhenAllAreOpen refuse := by
@@ -159,95 +130,6 @@ theorem refuse_refusal_is_so : RefusalIsSo refuse := by
     · obtain ⟨x, hx, hr⟩ := iha h; exact ⟨x, .eitherLeft hx, hr⟩
     · obtain ⟨x, hx, hr⟩ := ihb h; exact ⟨x, .eitherRight hx, hr⟩
 
-theorem fits_iff {needed : List String} {f : File} : fits needed f = true ↔ f.holds ≠ [] ∧ ∀ y ∈ f.holds, y ∈ needed := by
-  simp [fits]
-
-theorem mem_lacking {needed : List String} {fs : List File} {y : String} :
-    y ∈ lacking needed fs ↔ y ∈ needed ∧ ∀ x ∈ fs, y ∉ x.holds := by
-  simp [lacking]
-
-@[lungo_claim "lungo.law" subject fault spec FaultlessWhenWhole]
-theorem fault_faultless_when_whole : FaultlessWhenWhole fault := by
-  intro t e fs
-  unfold fault
-  split
-  next f hf =>
-    have hm := List.mem_of_find?_eq_some hf
-    have hp := List.find?_some hf
-    simp only [Bool.and_eq_true, bne_iff_ne] at hp
-    simp only [reduceCtorEq, false_iff]
-    exact fun h => hp.2 (h.1 hp.1 f hm)
-  next hn =>
-    have h1 : isFirst e = true → ∀ x ∈ fs, x.name = licenseFile := by
-      intro hi x hx
-      have := List.find?_eq_none.mp hn x hx
-      simpa [hi] using this
-    split
-    next f hf =>
-      have hm := List.mem_of_find?_eq_some hf
-      have hp := List.find?_some hf
-      simp only [reduceCtorEq, false_iff]
-      intro h
-      rw [fits_iff.mpr (h.2.1 f hm)] at hp
-      cases hp
-    next hg =>
-      have h2 : ∀ x ∈ fs, x.holds ≠ [] ∧ ∀ y ∈ x.holds, y ∈ texts t e := by
-        intro x hx
-        have := List.find?_eq_none.mp hg x hx
-        exact fits_iff.mp (by simpa using this)
-      split
-      next hl =>
-        simp only [true_iff]
-        refine ⟨h1, h2, fun y hy => ?_⟩
-        apply Classical.byContradiction
-        intro hc
-        have : y ∈ lacking (texts t e) fs := mem_lacking.mpr ⟨hy, fun x hx hh => hc ⟨x, hx, hh⟩⟩
-        rw [List.isEmpty_iff.mp hl] at this
-        cases this
-      next hl =>
-        simp only [reduceCtorEq, false_iff]
-        intro h
-        apply hl
-        rw [List.isEmpty_iff, List.eq_nil_iff_forall_not_mem]
-        intro y hy
-        obtain ⟨hy, hno⟩ := mem_lacking.mp hy
-        obtain ⟨x, hx, hh⟩ := h.2.2 y hy
-        exact hno x hx hh
-
-@[lungo_claim "lungo.law" subject fault spec MissingIsSo]
-theorem fault_missing_is_so : MissingIsSo fault := by
-  intro t e fs xs h
-  unfold fault at h
-  split at h; · cases h
-  split at h; · cases h
-  split at h; · cases h
-  next hl =>
-    injection h with h
-    injection h with h
-    subst h
-    exact ⟨fun h => hl (List.isEmpty_iff.mpr h), fun y => mem_lacking⟩
-
-@[lungo_claim "lungo.law" subject offers spec OffersAreChoices]
-theorem offers_are_choices : OffersAreChoices offers := by
-  intro t there e
-  induction e with
-  | term x => simp [offers]
-  | both a b _ _ => simp [offers]
-  | either a b iha ihb =>
-    intro x hx
-    simp only [offers, List.mem_append] at hx
-    rcases hx with hx | hx
-    · split at hx
-      next ht =>
-        simp only [List.mem_singleton] at hx; subst hx
-        exact ⟨.left, by simpa using ht⟩
-      next => exact ⟨.inLeft (iha x hx).1, (iha x hx).2⟩
-    · split at hx
-      next ht =>
-        simp only [List.mem_singleton] at hx; subst hx
-        exact ⟨.right, by simpa using ht⟩
-      next => exact ⟨.inRight (ihb x hx).1, (ihb x hx).2⟩
-
 theorem joined_nothing {a b : Asks} : (⟨a.asking ++ b.asking, a.unknown ++ b.unknown⟩ : Asks) = nothing ↔ a = nothing ∧ b = nothing := by
   obtain ⟨p, q⟩ := a
   obtain ⟨r, s⟩ := b
@@ -271,8 +153,8 @@ theorem asks_nothing_when_one_may : AsksNothingWhenOneMay asks := by
     next hs => simp [hs, nothing]
     next hs => simp [hs]
     next h1 h2 =>
-      simp only [nothing, Asks.mk.injEq, List.cons_ne_nil, and_false, false_iff, not_exists]
-      exact fun ts h => h2 ts h
+      simp only [nothing, Asks.mk.injEq, List.cons_ne_nil, and_false, false_iff]
+      exact h2
   | both a b iha ihb =>
     simp only [asks, joined_nothing, iha, ihb]
     constructor
@@ -312,15 +194,15 @@ theorem asks_what_is_so : AsksWhatIsSo asks := by
   | term x =>
     unfold asks
     split
-    next ts hs => simp only [List.mem_singleton, List.not_mem_nil, false_implies, implies_true, and_true]; rintro _ rfl; exact ⟨x, .term, rfl, ts, hs⟩
+    next hs => simp only [List.mem_singleton, List.not_mem_nil, false_implies, implies_true, and_true]; rintro _ rfl; exact ⟨x, .term, rfl, hs⟩
     next hs => simp [nothing]
     next h1 h2 =>
       simp only [List.mem_singleton, List.not_mem_nil, false_implies, implies_true, true_and]
       rintro _ rfl
-      refine ⟨x, .term, rfl, fun ts a h => ?_⟩
+      refine ⟨x, .term, rfl, fun a h => ?_⟩
       cases a
-      · exact h2 ts h
-      · exact h1 ts h
+      · exact h2 h
+      · exact h1 h
   | both a b iha ihb =>
     simp only [asks, List.mem_append]
     constructor

@@ -191,13 +191,13 @@ fn an_agents_skills_are_in_no_page_can_or_stage() {
         doc(&f.env(), &dir, &Pick::Here, false, false, None).unwrap();
         tree(&f.at(&dir, "doc"))
     };
-    let (stage, page, can) = (staged(), pages(), can_list(&dir, &[]).unwrap());
+    let (stage, page, can) = (staged(), pages(), can_list(&dir).unwrap());
     assert!(stage.contains_key("src/lib.rt") && !can.left_out.iter().any(|p| p == ".agents/"));
     let p = f.open(&dir);
     p.write_skills(&rack_project::Skills::of("0.3.58").unwrap()).unwrap();
     p.close().unwrap();
     assert!(std::fs::symlink_metadata(dir.join(".claude/skills/rattle")).unwrap().is_symlink());
-    let with = can_list(&dir, &[]).unwrap();
+    let with = can_list(&dir).unwrap();
     assert_eq!((staged(), pages(), &with.tree), (stage, page, &can.tree));
     assert_eq!(&with.left_out[..2], [".agents/", ".claude/"]);
 }

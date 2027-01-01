@@ -1,46 +1,79 @@
 //! The licences a can may be under (specification section 5): every one of the SPDX licence list that the OSI has
-//! approved, the FSF calls free or Fedora allows for code, alone or in an expression; the texts that a can under it holds, and whether its
-//! licence files are those; and what it asks of whoever passes on a program made with the can.
+//! approved, the FSF calls free or Fedora allows for code, alone or in an expression; and what it asks of whoever passes on a
+//! program made with the can. It is what the author declares: no licence file is read here, and [`terms`] says by its name which files a can
+//! has for that.
 //!
-//! The decisions are the Lean model's (`formal/RackFormal/Licences.lean`), definition by definition: [`Table::refuse`],
-//! [`Table::texts`], [`fault`], [`Table::offers`] and [`Table::asks`]. A defect is fixed in the model first. What the
-//! model takes as given is here: the table, which `examples/spdx.rs` makes from SPDX's list, and
-//! which texts a file is made of ([`Table::made_of`]).
+//! The decisions are the Lean model's (`formal/RackFormal/Licences.lean`), definition by definition: [`Table::refuse`]
+//! and [`Table::asks`]. A defect is fixed in the model first. What the model takes as given is here: the table, which `examples/spdx.rs`
+//! makes from the two lists.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::sync::OnceLock;
 
 use rack_schema::{Expr, Term};
 
-mod text;
-use text::{Letters, Part};
+/// How the names of the files begin in which authors say under what terms a crate is and who made it, in capitals.
+const TERMS: [&str; 15] =
+    ["LICENSE", "LICENCE", "COPYING", "UNLICENSE", "COPYRIGHT", "NOTICE", "THIRD_PARTY", "THIRD-PARTY", "THIRDPARTY", "AUTHORS", "CONTRIBUTORS", "PATENTS", "CREDITS", "ACKNOWLEDG", "ATTRIBUTION"];
 
-/// The one licence file that every released rack takes in a can.
-pub const LICENSE_FILE: &str = "LICENSE";
+/// The folders in which they keep more of them.
+const TERMS_FOLDERS: [&str; 3] = ["LICENSES", "LICENCES", "NOTICES"];
 
-/// Whether a file of a crate's folder, or of its repository's root, has a licence's name.
-pub fn is_licence_file(name: &str) -> bool {
-    let name = name.to_ascii_uppercase();
-    !name.contains('/') && ["LICENSE", "LICENCE", "COPYING", "UNLICENSE"].iter().any(|l| name.starts_with(l))
+/// A file of terms: a licence, a notice, a list of authors or of what others made, by the names that people give them, in any case. For
+/// the path of one from a crate's folder or its repository's root, its name there, or that of the folder of them that it is in; none for
+/// any other file.
+pub fn terms(path: &str) -> Option<&str> {
+    let (top, inside) = path.split_once('/').map_or((path, false), |(top, _)| (top, true));
+    let name = top.to_ascii_uppercase();
+    (if inside { TERMS_FOLDERS.contains(&name.as_str()) } else { TERMS.iter().any(|t| name.starts_with(t)) }).then_some(top)
 }
 
-/// The text of the Apache License 2.0, as the Apache Software Foundation publishes it.
-pub fn apache2() -> &'static [u8] {
-    include_bytes!("../texts/Apache-2.0.txt")
+/// How the names of licence files among them begin.
+const LICENCES: [&str; 4] = ["LICENSE", "LICENCE", "COPYING", "UNLICENSE"];
+
+/// Whether a file of terms is a licence by its name, or lies in a folder of them.
+pub fn is_licence(path: &str) -> bool {
+    terms(path).is_some_and(|name| LICENCES.iter().any(|l| name.to_ascii_uppercase().starts_with(l)))
 }
 
-/// The letters and digits of a text, as the table's templates have them.
-#[doc(hidden)]
-pub fn letters(s: &str) -> String {
-    text::letters(s)
+/// A file of terms in a can without a build script, by the racks that take a can with it: the model's `TermsFile`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TermsFile {
+    /// Every rack does.
+    Always,
+    /// Those that know the list of cans beside the catalog.
+    WithTheList,
+    /// Those that take files of terms by any of these names.
+    Later,
+}
+
+impl TermsFile {
+    /// That of a file at a path for which [`terms`] has a name.
+    pub fn of(path: &str) -> TermsFile {
+        match path {
+            "LICENSE" | "NOTICE" => TermsFile::Always,
+            _ if !path.contains('/') && is_licence(path) => TermsFile::WithTheList,
+            _ => TermsFile::Later,
+        }
+    }
+}
+
+/// Whether the record of a release under `licence` names the kind of cans whose files of terms a rack from before that kind may not take: the
+/// model's `namesTerms`.
+pub fn names_terms(licence: &Expr, files: &[TermsFile]) -> bool {
+    files.iter().any(|f| match f {
+        TermsFile::Always => false,
+        TermsFile::WithTheList => licence.is_first(),
+        TermsFile::Later => true,
+    })
 }
 
 /// What the table says of a licence's identifier: the model's `Standing`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Standing {
-    /// It is an open-source licence, with the keys of the texts that a can under it holds.
-    Taken { texts: Vec<String>, asks: bool },
+    /// It is an open-source licence, which may ask something of whoever passes on a program.
+    Taken { asks: bool },
     /// SPDX has withdrawn it: it does not say which of these is meant, or, when there are none, has another name now.
     Unclear { choices: Vec<String> },
     /// None of the lists that the table is made of has it as open source.
@@ -69,25 +102,6 @@ impl std::fmt::Display for Refusal {
 }
 
 impl std::error::Error for Refusal {}
-
-/// A can's licence file, with the keys of the texts it is made of, one after another, or none when it is not made of
-/// licence texts alone: the model's `File`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct File {
-    pub name: String,
-    pub holds: Vec<String>,
-}
-
-/// What is wrong with a can's licence files: the model's `Fault`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Fault {
-    /// The can's licence is one of the first by itself, so its text stands in LICENSE alone.
-    NotInLicense(String),
-    /// A file is something else than texts of the licences that rack.toml declares.
-    OtherText(String),
-    /// No file has these texts.
-    Missing(Vec<String>),
-}
 
 /// What a licence asks of whoever passes on a program made with a can under it: the licences that ask something, and
 /// those that this rack does not know. Both are empty when it asks nothing. The model's `Asks`.
@@ -133,9 +147,7 @@ pub struct Table {
     /// And of Fedora's.
     pub fedora: String,
     pub licences: BTreeMap<String, Standing>,
-    /// The key of each exception's text.
-    pub exceptions: BTreeMap<String, String>,
-    templates: BTreeMap<String, Vec<Part>>,
+    pub exceptions: BTreeSet<String>,
 }
 
 /// What is said of a can whose licence asks something, and of one whose licence this rack does not know, with `{can}`,
@@ -161,18 +173,17 @@ impl Table {
     /// Reads the table as `examples/spdx.rs` writes it.
     #[doc(hidden)]
     pub fn read(data: &str) -> Table {
-        let mut t = Table { version: String::new(), fedora: String::new(), licences: BTreeMap::new(), exceptions: BTreeMap::new(), templates: BTreeMap::new() };
+        let mut t = Table { version: String::new(), fedora: String::new(), licences: BTreeMap::new(), exceptions: BTreeSet::new() };
         let split = |s: &str| s.split(',').map(str::to_string).collect::<Vec<_>>();
         for line in data.lines() {
             let words: Vec<&str> = line.split(' ').collect();
             match words[..] {
                 ["V", version, fedora] => (t.version, t.fedora) = (version.into(), fedora.into()),
                 ["W", id] => drop(t.licences.insert(id.into(), Standing::Unclear { choices: vec![] })),
-                ["L", id, asks, texts] => drop(t.licences.insert(id.into(), Standing::Taken { texts: split(texts), asks: asks == "asks" })),
+                ["L", id, asks] => drop(t.licences.insert(id.into(), Standing::Taken { asks: asks == "asks" })),
                 ["U", id, choices] => drop(t.licences.insert(id.into(), Standing::Unclear { choices: split(choices) })),
                 ["N", id] => drop(t.licences.insert(id.into(), Standing::NotOpen)),
-                ["X", id, key] => drop(t.exceptions.insert(id.into(), key.into())),
-                ["T", key, template] => drop(t.templates.insert(key.into(), text::read(template))),
+                ["X", id] => drop(t.exceptions.insert(id.into())),
                 _ => panic!("rack's table of licences has a line it cannot read: {line:.60}"),
             }
         }
@@ -184,7 +195,7 @@ impl Table {
             None => Some(Refusal::UnknownLicence(x.licence.clone())),
             Some(Standing::Unclear { choices }) => Some(Refusal::UnclearLicence(x.licence.clone(), choices.clone())),
             Some(Standing::NotOpen) => Some(Refusal::NotOpen(x.licence.clone())),
-            Some(Standing::Taken { .. }) => x.exception.as_ref().filter(|e| !self.exceptions.contains_key(*e)).map(|e| Refusal::UnknownException(e.clone())),
+            Some(Standing::Taken { .. }) => x.exception.as_ref().filter(|e| !self.exceptions.contains(*e)).map(|e| Refusal::UnknownException(e.clone())),
         }
     }
 
@@ -196,36 +207,12 @@ impl Table {
         }
     }
 
-    /// The keys of the texts that a can under an expression holds: that of every licence it names, also of one that is
-    /// offered as a choice, since the choice is its user's.
-    pub fn texts(&self, e: &Expr) -> Vec<String> {
-        match e {
-            Expr::Term(x) => {
-                let mut texts = match self.licences.get(&x.licence) {
-                    Some(Standing::Taken { texts, .. }) => texts.clone(),
-                    _ => vec![],
-                };
-                texts.extend(x.exception.as_ref().and_then(|e| self.exceptions.get(e)).cloned());
-                texts
-            }
-            Expr::Both(a, b) | Expr::Either(a, b) => [self.texts(a), self.texts(b)].concat(),
-        }
-    }
-
-    /// The choices that an expression gives and whose texts are all there: when another text is missing, each of these may
-    /// be declared alone.
-    pub fn offers(&self, there: &[String], e: &Expr) -> Vec<Expr> {
-        let Expr::Either(a, b) = e else { return vec![] };
-        let of = |x: &Expr| if self.texts(x).iter().all(|t| there.contains(t)) { vec![x.clone()] } else { self.offers(there, x) };
-        [of(a), of(b)].concat()
-    }
-
     /// What an expression asks. Its choice is free, so it asks nothing if one of its choices does.
     pub fn asks(&self, e: &Expr) -> Asks {
         match e {
             Expr::Term(x) => match self.licences.get(&x.licence) {
-                Some(Standing::Taken { asks: true, .. }) => Asks { asking: vec![x.licence.clone()], unknown: vec![] },
-                Some(Standing::Taken { asks: false, .. }) => Asks::default(),
+                Some(Standing::Taken { asks: true }) => Asks { asking: vec![x.licence.clone()], unknown: vec![] },
+                Some(Standing::Taken { asks: false }) => Asks::default(),
                 _ => Asks { asking: vec![], unknown: vec![x.licence.clone()] },
             },
             Expr::Both(a, b) => self.asks(a).and(self.asks(b)),
@@ -235,47 +222,6 @@ impl Table {
             }
         }
     }
-
-    /// The keys of the known texts that a file is made of, one after another: of those `needed` if it is made of them
-    /// alone, since some licences have one text. Otherwise the line of the file, from 1, from which on it is no known text.
-    pub fn made_of(&self, needed: &[String], data: &[u8]) -> Result<Vec<String>, usize> {
-        let file = String::from_utf8_lossy(data);
-        let letters = Letters::of(&file);
-        if letters.is_empty() {
-            return Err(1);
-        }
-        let of = |keep: &dyn Fn(&str) -> bool| {
-            let texts: Vec<(&str, &[Part])> = self.templates.iter().filter(|(key, _)| keep(key)).map(|(key, parts)| (key.as_str(), &parts[..])).collect();
-            letters.made_of(&texts).map(|keys| keys.into_iter().map(str::to_string).collect::<Vec<_>>())
-        };
-        of(&|key| needed.iter().any(|n| n == key)).or_else(|_| of(&|_| true)).map_err(|far| {
-            let at = letters.origin(far.min(letters.len() - 1)).unwrap_or(0);
-            file[..at].matches('\n').count() + 1
-        })
-    }
-}
-
-/// Whether a file is made of the texts needed and of nothing else.
-pub fn fits(needed: &[String], f: &File) -> bool {
-    !f.holds.is_empty() && f.holds.iter().all(|t| needed.contains(t))
-}
-
-/// The texts needed that no file has.
-pub fn lacking(needed: &[String], files: &[File]) -> Vec<String> {
-    needed.iter().filter(|t| !files.iter().any(|f| f.holds.contains(t))).cloned().collect()
-}
-
-/// What is wrong with the licence files of a can under `e`, if anything is.
-pub fn fault(t: &Table, e: &Expr, files: &[File]) -> Option<Fault> {
-    if let Some(f) = files.iter().find(|f| e.is_first() && f.name != LICENSE_FILE) {
-        return Some(Fault::NotInLicense(f.name.clone()));
-    }
-    let needed = t.texts(e);
-    if let Some(f) = files.iter().find(|f| !fits(&needed, f)) {
-        return Some(Fault::OtherText(f.name.clone()));
-    }
-    let missing = lacking(&needed, files);
-    (!missing.is_empty()).then_some(Fault::Missing(missing))
 }
 
 #[cfg(test)]

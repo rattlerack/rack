@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use lungo::{List, Nat};
 use rack_model::{cans as formal, catalog, dependencies, platforms, project};
-use rack_schema::{Archive, CanRecord, Expr, Need, Status as RecordStatus, Time};
+use rack_schema::{Archive, CanKind, CanRecord, Expr, Need, Status as RecordStatus, Time};
 use rack_trust::{CanFact, CansCandidate, CansListing, CansReason, FileFact, ProofFact, Reason, Snapshot, Status, ToolchainFact, decide_cans, split};
 
 mod go_rand;
@@ -55,8 +55,32 @@ fn model_release(r: &CanRecord) -> formal::Release {
         crate_: dependencies::Crate { name: r.name.clone(), version: model_of(&r.version), dependencies, build_dependencies: List(vec![]), test_dependencies: List(vec![]) },
         licence: model_expr(&Expr::parse(&r.license).unwrap()),
         needs: model_of(rack_schema::rack_for(r)),
-        readable: r.kinds.is_empty() && r.dependencies.values().chain([&r.version]).all(plain),
+        // A record says of its can's files of terms no more than that one of them needs a later rack.
+        terms: List(if r.kinds.contains(&CanKind::Terms) { vec![formal::TermsFile::Later] } else { vec![] }),
+        readable: r.kinds.iter().all(|k| *k == CanKind::Terms) && r.dependencies.values().chain([&r.version]).all(plain),
     }
+}
+
+#[test]
+fn files_of_terms_are_told_as_the_model_says() {
+    use rack_licenses::{TermsFile, names_terms, terms};
+    let paths = ["LICENSE", "NOTICE", "LICENSE-MIT", "license", "COPYING", "NOTICE.md", "THIRD_PARTY.md", "licenses/MIT"];
+    let model = |f: &TermsFile| match f {
+        TermsFile::Always => formal::TermsFile::Always,
+        TermsFile::WithTheList => formal::TermsFile::WithTheList,
+        TermsFile::Later => formal::TermsFile::Later,
+    };
+    let mut told = 0;
+    for set in 0..1usize << paths.len() {
+        let files: Vec<TermsFile> = paths.iter().enumerate().filter(|(i, _)| set & (1 << i) != 0).map(|(_, p)| TermsFile::of(terms(p).map(|_| *p).unwrap())).collect();
+        for licence in ["MIT", "GPL-3.0-only", "MIT OR Apache-2.0"] {
+            let e = Expr::parse(licence).unwrap();
+            let got = names_terms(&e, &files);
+            assert_eq!(got, formal::names_terms(model_expr(&e), files.iter().map(model).collect()), "{licence}, {files:?}");
+            told += usize::from(got);
+        }
+    }
+    assert!(told > 100 && told < 3 << paths.len(), "{told}");
 }
 
 #[test]
@@ -70,7 +94,7 @@ fn split_agrees_with_model() {
             let deps = (0..r.int_n(3)).map(|_| if all.is_empty() || r.int_n(12) == 0 { (r.pick(&NAMES).to_string(), "9.0.0".to_string()) } else { let d = &all[r.int_n(all.len())]; (d.name.clone(), d.version.clone()) }).collect();
             let (name, version) = (r.pick(&NAMES), format!("1.{}.0{}", all.len(), r.pick(&["", "", "", "", "-rc.1", "+a", "-20231215120000"])));
             let mut one = record(name, &version, license, deps);
-            one.kinds.extend(rack_schema::CanKind::ALL.into_iter().filter(|_| r.int_n(12) == 0));
+            one.kinds.extend(CanKind::ALL.into_iter().filter(|_| r.int_n(12) == 0));
             all.push(one);
         }
         let got = split(&all);

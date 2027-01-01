@@ -16,14 +16,9 @@ fn listed(lines: &[String]) -> String {
     }
 }
 
-/// Which of the names given to `--leave-out` are of licence files, by their paths, and which of what an author's BUILD.bazel says.
-pub(crate) fn left_out(names: &[String]) -> (Vec<String>, Vec<String>) {
-    names.iter().cloned().partition(|name| name.contains('/') || rack_publish::is_licence_file(name))
-}
-
 /// The refusal of names that the author's BUILD.bazel does not say.
 fn unsaid(names: &[String]) -> Vec<String> {
-    names.iter().map(|name| format!("{name} is named as left out, and the author's {BUILD_FILE} does not say it, nor is it a licence file: do not name it")).collect()
+    names.iter().map(|name| format!("{name} is named as left out, and the author's {BUILD_FILE} does not say it: do not name it")).collect()
 }
 
 /// Refuses names that the author's BUILD.bazel does not say.
@@ -36,8 +31,8 @@ pub(crate) fn check_named(found: &[NotTaken], names: &[String]) -> Result<()> {
 }
 
 /// Tells what a recipe's can does not take over of what the crate's author says, and gives it back. It is refused where that has to be
-/// settled first: by a line of the recipe, or by naming it among `names` as left out. `given` is all that `--leave-out` has.
-pub(crate) fn settle(progress: &Progress, found: Vec<NotTaken>, names: &[String], given: &[String]) -> Result<Vec<NotTaken>> {
+/// settled first: by a line of the recipe, or by naming it among `names` as left out.
+pub(crate) fn settle(progress: &Progress, found: Vec<NotTaken>, names: &[String]) -> Result<Vec<NotTaken>> {
     let tell = |found: &[NotTaken]| {
         for n in found.iter().take(MAX_LINES) {
             let left = if n.fate == Fate::Named { ". It is left out, as you say" } else { "" };
@@ -68,7 +63,7 @@ pub(crate) fn settle(progress: &Progress, found: Vec<NotTaken>, names: &[String]
     if can_go.is_empty() {
         return Err(e);
     }
-    let mut all: Vec<&str> = given.iter().map(String::as_str).filter(|name| !why.unknown.iter().any(|u| u == name)).chain(can_go).collect();
+    let mut all: Vec<&str> = names.iter().map(String::as_str).filter(|name| !why.unknown.iter().any(|u| u == name)).chain(can_go).collect();
     let mut met = std::collections::HashSet::new();
     all.retain(|name| met.insert(*name));
     Err(e.hint(format!("once you know that the can is right without them: `--leave-out {}`", all.join(","))))

@@ -11,6 +11,11 @@ fn registry() -> PathBuf {
     PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../registry"))
 }
 
+/// A seed's files. Each is published from a repository of its own, so what covers rack's is not its own.
+fn seed(name: &str) -> Tree {
+    read_dir(&registry().join("seeds").join(name), &|rel| !in_can(rel)).unwrap()
+}
+
 /// What generation reads of toolchain 0.1.0.
 fn toolchain_010() -> ToolchainManifest {
     ToolchainManifest {
@@ -37,7 +42,7 @@ fn toolchain_010() -> ToolchainManifest {
 fn test_seeds_are_publishable_cans() {
     let want = [("buzztail", deps(&[])), ("hexbite", deps(&[])), ("tincan", deps(&[("buzztail", "1.0.0"), ("hexbite", "1.0.0")]))];
     for (name, deps) in want {
-        let tree = read_project(&registry().join("seeds").join(name), &[]).unwrap();
+        let tree = seed(name);
         let can = check_can(&tree, &toolchain_010()).unwrap_or_else(|e| panic!("{name}: {e}"));
         let m = &can.manifest;
         assert!(m.name == name && m.version == "1.0.0" && m.kind == "lib" && m.dependencies == deps, "{name}: rack.toml is {m:?}");
@@ -57,7 +62,7 @@ fn test_seeds_pack_to_the_recorded_archives() {
         ("hexbite", "b28a2d6e75dd94b7fffc7cbecec4628a690f6d3e81069ec1b26addbcb5232310", 8547),
         ("tincan", "686c769c5c96646a29ab68552a5c641ced23bf6095e5f97ed520fd54d67d40d5", 10336),
     ] {
-        let archive = pack(name, "1.0.0", &read_project(&registry().join("seeds").join(name), &[]).unwrap()).unwrap();
+        let archive = pack(name, "1.0.0", &seed(name)).unwrap();
         assert_eq!((rack_project::sha256(&archive).as_str(), archive.len()), (digest, size), "{name}");
     }
 }

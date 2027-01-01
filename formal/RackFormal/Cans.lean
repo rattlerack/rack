@@ -25,14 +25,34 @@ open Rack.Platforms (Proof isFile)
 
 /-! ## The place of a release -/
 
-/-- A release, by what decides its place: what it asks for, its licence, and whether a rack from before the list
+/-- A file of terms in a can, such as a licence or a notice, by the racks that take a can with it. One in a can with a build
+script is taken by every rack that knows such cans. -/
+inductive TermsFile where
+  /-- LICENSE or NOTICE: every rack takes it. -/
+  | always
+  /-- Another licence file, such as LICENSE-MIT or COPYING: a rack that knows the list takes it. -/
+  | withTheList
+  /-- One by another name, such as THIRD_PARTY.md, or in a folder of them: only a rack that takes all such files does. -/
+  | later
+  deriving DecidableEq, Repr
+
+/-- Whether the record of a release names the kind `terms`, which says that a can has files of terms that a rack from before that
+kind may not take. Without it, a can under one of the first licences by itself may be for a rack from before the list. -/
+def namesTerms (licence : Licences.Expr) (files : List TermsFile) : Bool :=
+  files.any (fun f => match f with
+    | .always => false
+    | .withTheList => Licences.isFirst licence
+    | .later => true)
+
+/-- A release, by what decides its place: what it asks for, its licence, its files of terms, and whether a rack from before the list
 reads every version in its record, its own and those that it asks for. Such a rack takes three numbers of nine
 digits at the most, and refuses a whole catalog in which one is a pre-release, has build metadata or is longer.
-Nor does it read a record that names a kind of can that came later, such as one of several programs.
+Nor does it read a record that names another kind of can that came later, such as one of several programs.
 `needs` is the oldest rack that can use what the release itself has. None of these ever changes. -/
 structure Release where
   crate : Crate
   licence : Licences.Expr
+  terms : List TermsFile
   readable : Bool
   needs : Version
   deriving DecidableEq, Repr
@@ -44,10 +64,10 @@ structure Places where
   deriving DecidableEq, Repr
 
 /-- Whether the catalog lists a release, after those already in it: its licence is one of the first by
-itself, such a rack reads its versions, and the catalog has each release that it asks for where the registry gives it. What its tests alone
+itself, such a rack takes its files of terms and reads its versions, and the catalog has each release that it asks for where the registry gives it. What its tests alone
 need is not asked for there. -/
 def early (catalog : List Release) (r : Release) : Bool :=
-  Licences.isFirst r.licence && r.readable &&
+  Licences.isFirst r.licence && !namesTerms r.licence r.terms && r.readable &&
   (Dependencies.asks .registry r.crate).all (fun d => (Dependencies.release (catalog.map (·.crate)) d).isSome)
 
 /-- The release of the list that a request names, with the rack that it needs. -/

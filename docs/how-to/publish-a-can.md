@@ -38,14 +38,13 @@ A library or a program can be published when:
 
 - its name is free: not [already taken](../reference/cli.md#names-already-taken) by Rattle, the toolchain or rack, and
   nobody else owns it; and a program is not named like a standard command, such as `ls` or `test`;
-- it is under [an open-source licence](#choose-its-licence), and has the text of it;
+- it is under [an open-source licence](#choose-its-licence);
 - its Bazel files are the ones rack generates: no hand-written rule, hook,
   unproved module or axiom;
 - it calls no crate of Rust. It may [call C](../reference/cli.md#foreign-code) and bring a [build script](write-a-build-script.md): whoever uses the crate then needs
   [a rack that knows them](../reference/registry.md#a-can-that-an-older-rack-does-not-take);
 - rack can read its items for [its reference](#read-its-reference): `rack doc` shows that it can, or names the file, the line and why;
-- its can holds only [the files a can may have](#know-what-the-can-holds), every
-  one regular, not executable, not hidden and text. With a build script the can has the crate's other files too;
+- its can holds only [the files a can may have](#know-what-the-can-holds), and its sources are regular files of text. With a build script the can has the crate's other files too;
 - every dependency's minimum version is published and checked with the toolchain
   the crate selects, those of its tests among them.
 
@@ -99,32 +98,27 @@ built, and the program says at its start what it lacks. Name it in `README.md` t
 A crate whose root has the line `#![targets("x86_64-linux")]` is [for Linux alone](limit-a-crate-to-a-system.md), and does not build on a Mac. If its code needs nothing of
 Linux, add `"aarch64-macos"` to that line. The registry checks its proofs on Linux before it publishes it.
 
-Add `NOTICE` if the licence requires one, or if the can holds something made from another's work, such as tables made from Unicode's
-files. It goes beside `rack.toml`: one at the root of a repository that holds the can in a subfolder is not in
-the can, and rack reminds you of it.
-
 ## Choose its licence
 
 A crate can be under any [open-source licence](../reference/registry.md#licences), the GPL, the LGPL and the MPL among them. Give its
-[SPDX identifier](https://spdx.org/licenses/) in `rack.toml`, and put its full text beside it in `LICENSE`:
+[SPDX identifier](https://spdx.org/licenses/) in `rack.toml`, and put its text beside it, for example in `LICENSE`:
 
 ```toml
 license = "GPL-3.0-or-later"
 ```
 
 - For a GNU licence, say whether later versions hold too: `GPL-3.0-only` or `GPL-3.0-or-later`. The text is the same, so only you can say it.
-- When you offer a choice, name each licence, as in `license = "MIT OR Apache-2.0"`, and add the text of each. They can stand one after another
-  in `LICENSE`, or in files of their own, such as `LICENSE-MIT` and `LICENSE-APACHE`.
-- Under the LGPL 3, add the text of the GPL 3 too, which it builds on, for example as `COPYING.LESSER` and `COPYING`.
+- When you offer a choice, name each licence, as in `license = "MIT OR Apache-2.0"`.
 
-The files hold the licences' texts with your copyright lines, and nothing else. rack refuses a licence file with a sentence that is not the
-licence's, since whoever adds the crate goes by the licence's name.
+Your licences, notices and lists of authors go into the can as they are, by the names that they have, such as `LICENSE-MIT`, `NOTICE`, `THIRD_PARTY.md` or a folder `licenses`. Those at the root of
+your repository go into a can in a folder below too, where that folder has none of the same name. You need not move, rename or change any. rack does not check what they say: you answer for them,
+and whoever adds the crate sees the licence that `rack.toml` declares. [The reference](../reference/registry.md#licence-files) has the names.
 
 Two things are worth knowing before you choose:
 
 - Whoever adds the crate sees its licence, and `rack add` says when it asks something of those who pass on a program made with it, as the GPL does.
-- Under Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC or Zlib alone, with its text in `LICENSE`, the crate can be used with every rack. Under
-  any other licence, or when it needs a crate that is, it takes [a rack newer than 0.409](../reference/registry.md#a-can-that-an-older-rack-does-not-list).
+- Under Apache-2.0, MIT, BSD-2-Clause, BSD-3-Clause, ISC or Zlib alone, with no such files but `LICENSE` and `NOTICE`, the crate can be used with every rack. Otherwise, or when it
+  needs a crate of which that is not so, it takes [a newer rack](../reference/registry.md#a-can-that-an-older-rack-does-not-list).
 
 ## Write its README
 
@@ -164,11 +158,13 @@ is the can's:
 | In the can | |
 |---|---|
 | `rack.toml`, `MODULE.bazel`, `BUILD.bazel` | always |
-| `LICENSE`, or files such as `LICENSE-MIT` and `COPYING` | the text of [each licence that it names](#choose-its-licence) |
-| `README.md`, `NOTICE` | if they are there |
+| licences, notices and lists of authors, such as `LICENSE`, `NOTICE`, `THIRD_PARTY.md` and the folder `licenses` | as they are; [also from the root of the repository](#choose-its-licence) |
+| `README.md` | if it is there |
 | `src/` | Rattle source: only `.rt` and `.rs` files |
 | `specs/`, `proofs/`, `lemmas/` | AnTT: only `.antt` files |
-| `build.rt`, and every other file that git has or would add | if there is a [build script](write-a-build-script.md#in-a-can), which may read any of them; the folders above may then have any file too. Hidden files, `rack.lock` and folders with a `rack.toml` of their own stay out |
+| `build.rt`, and every other file that git has or would add | if there is a [build script](write-a-build-script.md#in-a-can), which may read any of them; the folders above may then have any file too. `rack.lock` and folders with a `rack.toml` of their own stay out |
+
+Hidden files stay out, and so does what lies in the folders above and is no source, such as `specs/README.md`: `rack can list` names each, with the reason.
 
 Without a build script, nothing else beside `rack.toml` is in it: not `rack.lock`, and not folders such as `conformance/`, `examples/`
 or `tools/`. There is no setting that adds or removes a file. `rack build` and `rack test` read no other file
@@ -194,10 +190,11 @@ not in the can:
   .gitignore
   conformance/
   rack.lock
+  src/.gitkeep is hidden
 ```
 
-It fails, naming the file, when one that the can needs is missing, or when one in the can's folders is of a
-kind that a can may not hold.
+It fails, naming the file, when one that the can needs is missing, when a source is a link, or when the source takes another file in, by `include_str!` and the like: that needs a
+[build script](write-a-build-script.md#in-a-can), for now.
 
 In a git repository, commit the can's files before you prepare it. rack packs them only if each is byte for
 byte what the commit has, so that the commit gives the same can on every machine; `rack can list` names those
@@ -396,9 +393,7 @@ If the crate is listed already, go to [Submit its next version](#submit-its-next
    rack can prepare --recipe ~/cans/recipes/snakebyte/1.0.0.toml --out ~/prepared
    ```
 
-   The licence files and `NOTICE` are taken from the root of the repository when the crate's folder has none, and `rack can list` says so of each.
-   rack finds the licence files by what they hold, whatever their names. One that is no licence's text refuses the can: read it, and
-   [leave it out by name](../reference/registry.md#licence-files) only if the can is right without it.
+   The author's licences and notices go into the can as they are, those at the root of the repository too, and `rack can list` says so of each. Nothing has to change in the author's repository for them.
    The author's own Bazel files are left out, and nothing is written in the clone. The `--out` folder must be new or empty.
    What the author says in `BUILD.bazel` and your recipe does not may refuse the can: each line of the message names what to do about one such thing. Most need a line in the recipe, such as
    `const-eval = true`. For one that rack has no line for, such as `processor`, read in the author's sources what the crate does without it. If the can is right so, add

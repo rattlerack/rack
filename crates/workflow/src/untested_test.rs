@@ -222,7 +222,7 @@ fn a_library_without_tests_is_tested_verified_prepared_and_checked() {
     assert_eq!(ran, ["build //:wire"]);
 
     let out = f.temp("prepared");
-    let (_, ran) = with(&f, "", |e| can_prepare(e, &dir, &[], &out).unwrap());
+    let (_, ran) = with(&f, "", |e| can_prepare(e, &dir, &out).unwrap());
     assert!(out.exists());
     assert_eq!(ran, ["build //:wire"], "a library without tests is built once");
 
@@ -239,7 +239,7 @@ fn a_library_whose_allowances_are_not_declared_is_prepared_with_a_warning() {
     let dir = library(&f, PLAIN);
     let prepare = |out: &str| {
         let out = f.temp(out);
-        with(&f, "", |e| can_prepare(e, &dir, &[], &out).unwrap());
+        with(&f, "", |e| can_prepare(e, &dir, &out).unwrap());
         assert!(out.exists());
         f.said()
     };
@@ -272,7 +272,7 @@ fn tests_that_only_the_compiler_finds_are_refused() {
     want_code("rack test", with(&f, theorem, |e| test(e, &dir, &Pick::Here, false, None, false)).0, Code::TestFailed, says);
     want_code("rack verify", with(&f, theorem, |e| verify(e, &dir, &Pick::Here, false, None).map(|r| r.verified)).0, Code::TestFailed, says);
     let out = f.temp("prepared");
-    want_code("rack can prepare", with(&f, theorem, |e| can_prepare(e, &dir, &[], &out).map(|_| ())).0, Code::TestFailed, says);
+    want_code("rack can prepare", with(&f, theorem, |e| can_prepare(e, &dir, &out).map(|_| ())).0, Code::TestFailed, says);
     assert!(!out.exists());
     want_code("the registry's check", with(&f, theorem, |e| registry(e, &dir, &f.temp("cas")).map(|_| ())).0, Code::TestFailed, says);
 }
@@ -300,7 +300,7 @@ fn a_library_over_c_without_tests_is_linked_before_it_is_published() {
     let f = Fixture::new();
     for (source, want) in [(PLAIN.to_string(), "build //:wire"), (format!("{PLAIN}{FFI}"), "build //:wire //.rack/linked:wire_linked_test"), (format!("{PLAIN}{FFI}{TESTED}"), "build //:wire")] {
         let dir = library(&f, &source);
-        let (_, ran) = with(&f, "", |e| can_prepare(e, &dir, &[], &f.temp("prepared")).unwrap());
+        let (_, ran) = with(&f, "", |e| can_prepare(e, &dir, &f.temp("prepared")).unwrap());
         assert_eq!(ran[0], want, "{source}");
         let (_, ran) = with(&f, "", |e| registry(e, &dir, &f.temp("cas")).unwrap());
         assert_eq!(ran[0], want, "{source}");

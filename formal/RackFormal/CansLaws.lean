@@ -3,8 +3,8 @@ Copyright 2026 RattleRack contributors
 SPDX-License-Identifier: Apache-2.0
 
 What is guaranteed of the list of cans beside the catalog, proved, and registered with lungo as claims
-about `split`, `decide` and `whole`: a rack that reads the catalog alone finds all that is asked for by what
-the catalog lists, under licences and with licence files that it takes, and resolves it as a rack that reads
+about `namesTerms`, `split`, `decide` and `whole`: a rack that reads the catalog alone finds all that is asked for by what
+the catalog lists, under licences and with files of terms that it takes, and resolves it as a rack that reads
 both; each release has one place, for good; and a list that a client takes is its catalog's, names nothing
 that the catalog does, and takes nothing back.
 -/
@@ -12,7 +12,6 @@ import Lungo
 import RackFormal.Cans
 import RackFormal.CatalogLaws
 import RackFormal.DependenciesLaws
-import RackFormal.LicencesLaws
 import RackFormal.ProjectLaws
 
 namespace Rack.Cans
@@ -48,12 +47,12 @@ theorem has_append {a b : List Release} {q : Request} (h : Has a q) : Has (a ++ 
   | some c => simp
 
 theorem early_iff {cs : List Release} {r : Release} :
-    early cs r = true ↔ (Licences.isFirst r.licence = true ∧ r.readable = true) ∧ ∀ d ∈ Dependencies.always r.crate, Has cs d := by
-  simp [early, asks, Dependencies.withTests, Has, crates]
+    early cs r = true ↔ (Licences.isFirst r.licence = true ∧ namesTerms r.licence r.terms = false ∧ r.readable = true) ∧ ∀ d ∈ Dependencies.always r.crate, Has cs d := by
+  simp [early, asks, Dependencies.withTests, Has, crates, and_assoc]
 
 /-- What holds of the catalog's part, however far the releases are placed. -/
 def Sound (p : Places) : Prop :=
-  ∀ r ∈ p.catalog, (Licences.isFirst r.licence = true ∧ r.readable = true) ∧ ∀ d ∈ Dependencies.always r.crate, Has p.catalog d
+  ∀ r ∈ p.catalog, (Licences.isFirst r.licence = true ∧ namesTerms r.licence r.terms = false ∧ r.readable = true) ∧ ∀ d ∈ Dependencies.always r.crate, Has p.catalog d
 
 theorem place_sound {p : Places} {r : Release} (h : Sound p) : Sound (place p r) := by
   unfold place
@@ -115,13 +114,17 @@ every client would refuse, and what is new comes after what was there. -/
 def StaysInPlace (f : Splitter) : Prop :=
   ∀ rs more, ∃ x y, (f (rs ++ more)).catalog = (f rs).catalog ++ x ∧ (f (rs ++ more)).beside = (f rs).beside ++ y
 
+/-- A release whose record does not name the kind `terms` has no file that a rack which knows the list would refuse, and
+under one of the first licences by itself none that a rack from before the list would. -/
+@[lungo_spec "lungo.property"]
+def TermsAreTold (f : Licences.Expr → List TermsFile → Bool) : Prop :=
+  ∀ e files, f e files = false ↔ ∀ x ∈ files, x ≠ .later ∧ (x = .withTheList → Licences.isFirst e = false)
+
 /-- The files of every can that the catalog lists are ones that a rack from before the list takes: its
-licence is one that such a rack knows, and a can whose licence files have no fault then has LICENSE and no
-other. -/
+licence is one that such a rack knows, and it has LICENSE and NOTICE alone of the files of terms. -/
 @[lungo_spec "lungo.property"]
 def OldRacksTakeTheFiles (f : Splitter) : Prop :=
-  ∀ rs, ∀ r ∈ (f rs).catalog, Licences.isFirst r.licence = true ∧
-    ∀ t files, Licences.fault t r.licence files = none → ∀ x ∈ files, x.name = Licences.licenseFile
+  ∀ rs, ∀ r ∈ (f rs).catalog, Licences.isFirst r.licence = true ∧ ∀ x ∈ r.terms, x = .always
 
 /-- A rack from before the list reads every version that the catalog names: one that it could not would make it
 refuse the whole catalog. -/
@@ -143,11 +146,11 @@ def OldAndNewAgree (f : Splitter) : Prop :=
     ∀ q, (q ∈ reads (crates (f rs).catalog) own ↔ q ∈ reads (crates rs) own) ∧
       (q ∈ reads (crates rs) own → release (crates (f rs).catalog) q = release (crates rs) q)
 
-/-- No release is kept from older racks without need: one whose versions they read, under a licence that they know, whose dependencies
+/-- No release is kept from older racks without need: one whose versions they read, under a licence that they know and with files of terms that they take, whose dependencies
 the catalog has, is in the catalog. -/
 @[lungo_spec "lungo.property"]
 def NoneIsKeptBack (f : Splitter) : Prop :=
-  ∀ rs r, Licences.isFirst r.licence = true → r.readable = true → (∀ d ∈ Dependencies.always r.crate, Has (f rs).catalog d) →
+  ∀ rs r, Licences.isFirst r.licence = true → (∀ x ∈ r.terms, x = .always) → r.readable = true → (∀ d ∈ Dependencies.always r.crate, Has (f rs).catalog d) →
     r ∈ (f (rs ++ [r])).catalog
 
 /-- A release that comes into the list needs a rack no older than what it itself has needs, nor than any release of the
@@ -200,15 +203,32 @@ theorem split_stays_in_place : StaysInPlace split := by
   rw [List.foldl_append]
   exact foldl_grows more _
 
+@[lungo_claim "lungo.law" subject namesTerms spec TermsAreTold]
+theorem namesTerms_terms_are_told : TermsAreTold namesTerms := by
+  intro e files
+  simp only [namesTerms, List.any_eq_false]
+  constructor
+  · intro h x hx
+    have := h x hx
+    cases x <;> simp_all
+  · intro h x hx
+    have := h x hx
+    cases x <;> simp_all
+
 @[lungo_claim "lungo.law" subject split spec OldRacksTakeTheFiles]
 theorem split_old_racks_take_the_files : OldRacksTakeTheFiles split := by
   intro rs r hr
-  have hf := (split_sound rs r hr).1.1
-  exact ⟨hf, fun t files h => ((Licences.fault_faultless_when_whole t r.licence files).mp h).1 hf⟩
+  obtain ⟨hf, ht, _⟩ := (split_sound rs r hr).1
+  refine ⟨hf, fun x hx => ?_⟩
+  have := (namesTerms_terms_are_told r.licence r.terms).mp ht x hx
+  cases x with
+  | always => rfl
+  | withTheList => simp [hf] at this
+  | later => simp at this
 
 @[lungo_claim "lungo.law" subject split spec OldRacksReadTheVersions]
 theorem split_old_racks_read_the_versions : OldRacksReadTheVersions split :=
-  fun rs r hr => (split_sound rs r hr).1.2
+  fun rs r hr => (split_sound rs r hr).1.2.2
 
 theorem reached_has {cs : List Release} {own : List Crate}
     (hs : ∀ r ∈ cs, ∀ d ∈ Dependencies.always r.crate, Has cs d) (ha : ∀ q ∈ Asked own, Has cs q) {q : Request}
@@ -280,8 +300,10 @@ theorem split_old_and_new_agree : OldAndNewAgree split := by
 
 @[lungo_claim "lungo.law" subject split spec NoneIsKeptBack]
 theorem split_none_is_kept_back : NoneIsKeptBack split := by
-  intro rs r hf hp hd
-  have he : early (split rs).catalog r = true := early_iff.mpr ⟨⟨hf, hp⟩, hd⟩
+  intro rs r hf ht hp hd
+  have ht : namesTerms r.licence r.terms = false :=
+    (namesTerms_terms_are_told r.licence r.terms).mpr fun x hx => by simp [ht x hx]
+  have he : early (split rs).catalog r = true := early_iff.mpr ⟨⟨hf, ht, hp⟩, hd⟩
   have : split (rs ++ [r]) = place (split rs) r := by simp [split, List.foldl_append]
   rw [this]
   simp [place, he]

@@ -2,14 +2,12 @@
 Copyright 2026 RattleRack contributors
 SPDX-License-Identifier: Apache-2.0
 
-What a recipe's can is guaranteed to hold, proved, and registered with lungo as
-claims about `take`: the packaging is never the author's, a build script of the
-recipe's is the can's only one, a repository's root
-gives only licence files and a NOTICE that the library's folder lacks, all that is the
-library's own is there, each file once, and a recipe is refused exactly where
-the author packages the library himself, both have a build script, no licence
-file is found or a text is lacking; the licence files it takes are as any can's have to be, and no file that
-may hold a condition of the author's is left out unless it is named.
+What a can is guaranteed to hold, proved, and registered with lungo as claims. Of `given`: a can has every
+file of terms that the library's folder has, and every one at the repository's root whose name the folder
+lacks, and no other. Of `take`: the packaging is never the author's, a build script of the
+recipe's is the can's only one, a repository's root gives only files of terms that the library's folder lacks,
+all that is the library's own is there, each file once, and a recipe is refused exactly where
+the author packages the library himself or both have a build script.
 
 And what is guaranteed of `next`: it brings only the greatest release that is
 tagged, or the greatest pre-release where the newest listed is one and no release is new, newer than all that are listed, at the one commit of its tag;
@@ -18,7 +16,6 @@ its newest version, no pull request has the version and nobody said stop; and
 where it brings none, the reason it gives is so.
 -/
 import Lungo
-import RackFormal.LicencesLaws
 import RackFormal.ProjectLaws
 import RackFormal.Recipe
 
@@ -26,34 +23,81 @@ namespace Rack.Recipe
 
 open Rack.Project (Version)
 
-/-! ## Lemmas -/
+/-! ## The laws -/
 
-theorem pick_some {folder top : List Name} {n : Name} {o : Origin} (h : pick folder top n = some o) :
-    (o = .folder ∧ n ∈ folder) ∨ (o = .top ∧ n ∉ folder ∧ n ∈ top) := by
-  unfold pick at h
-  split at h
-  next hf => injection h with h; exact Or.inl ⟨h.symm, by simpa using hf⟩
-  next hf =>
-    split at h
-    next ht => injection h with h; exact Or.inr ⟨h.symm, by simpa using hf, by simpa using ht⟩
-    · cases h
+/-- The type of the decision. -/
+abbrev Taker := Bool → List Name → List Name → Verdict
 
-theorem pick_none {folder top : List Name} {n : Name} : pick folder top n = none ↔ n ∉ folder ∧ n ∉ top := by
-  unfold pick
-  split
-  next hf => simp at hf; simp [hf]
-  next hf => split <;> simp_all
+/-- A can has the files of terms that the library's folder has, and those at the repository's root whose names the
+folder lacks, and no other. -/
+@[lungo_spec "lungo.property"]
+def TermsAreGiven (g : List Name → List Name → List (Name × Origin)) : Prop :=
+  ∀ folder top n o, (n, o) ∈ g folder top ↔
+    isTerms n = true ∧ ((o = .folder ∧ n ∈ folder) ∨ (o = .top ∧ n ∈ top ∧ n ∉ folder))
+
+/-- A can has its rack.toml from the recipe and both Bazel files from rack, and
+none of the three from its author's repository. A build script that the recipe
+has is the can's, and no other is; without one, a script is the author's. -/
+@[lungo_spec "lungo.state"]
+def PackagingIsTheRegistrys (d : Taker) : Prop :=
+  ∀ script folder top fs, d script folder top = .taken fs → ∀ o,
+    ((.manifest, o) ∈ fs ↔ o = .recipe) ∧ ((.module, o) ∈ fs ↔ o = .generated) ∧ ((.build, o) ∈ fs ↔ o = .generated) ∧
+      ((.script, o) ∈ fs ↔ if script then o = .recipe else .script ∈ folder ∧ o = .folder)
+
+/-- The repository's root gives files of terms and nothing else, and only
+what it has and the library's folder has not. -/
+@[lungo_spec "lungo.state"]
+def RootGivesOnlyWhatIsLacking (d : Taker) : Prop :=
+  ∀ script folder top fs, d script folder top = .taken fs →
+    ∀ n, (n, .top) ∈ fs → isTerms n = true ∧ n ∉ folder ∧ n ∈ top
+
+/-- The can has all that is the library's own, and every file of terms that the folder has, or the root where the
+folder lacks it; what is said to be from the folder is there. -/
+@[lungo_spec "lungo.state"]
+def NothingIsLost (d : Taker) : Prop :=
+  ∀ script folder top fs, d script folder top = .taken fs →
+    (∀ n ∈ folder, own n = true ∨ isTerms n = true → (n, .folder) ∈ fs) ∧
+    (∀ n ∈ top, isTerms n = true → n ∉ folder → (n, .top) ∈ fs) ∧
+    (∀ n, (n, .folder) ∈ fs → n ∈ folder)
+
+/-- No file is taken from two places. -/
+@[lungo_spec "lungo.state"]
+def EachFromOnePlace (d : Taker) : Prop :=
+  ∀ script folder top fs, d script folder top = .taken fs → ∀ n a b, (n, a) ∈ fs → (n, b) ∈ fs → a = b
+
+/-- A recipe is refused for the author's own packaging exactly when the folder
+has his rack.toml, for a second build script exactly when both have one, and for nothing else: no file of terms, and
+no want of one, refuses a can. -/
+@[lungo_spec "lungo.state"]
+def RefusedOnlyWithCause (d : Taker) : Prop :=
+  ∀ script folder top,
+    (d script folder top = .refused .packagedByAuthor ↔ .manifest ∈ folder) ∧
+    (d script folder top = .refused .scriptByAuthor ↔ .manifest ∉ folder ∧ script = true ∧ .script ∈ folder) ∧
+    ((∃ fs, d script folder top = .taken fs) ↔ .manifest ∉ folder ∧ ¬(script = true ∧ .script ∈ folder))
+
+/-! ## Proofs -/
+
+@[lungo_claim "lungo.law" subject given spec TermsAreGiven]
+theorem given_terms_are_given : TermsAreGiven given := by
+  intro folder top n o
+  simp only [given, List.mem_append, List.mem_map, List.mem_filter, Prod.mk.injEq, Bool.and_eq_true, Bool.not_eq_true',
+    List.contains_eq_mem, decide_eq_false_iff_not]
+  constructor
+  · rintro (⟨a, ⟨ha, ht⟩, rfl, rfl⟩ | ⟨a, ⟨ha, ht, hf⟩, rfl, rfl⟩)
+    · exact ⟨ht, .inl ⟨rfl, ha⟩⟩
+    · exact ⟨ht, .inr ⟨rfl, ha, hf⟩⟩
+  · rintro ⟨ht, ⟨rfl, ha⟩ | ⟨rfl, ha, hf⟩⟩
+    · exact .inl ⟨n, ⟨ha, ht⟩, rfl, rfl⟩
+    · exact .inr ⟨n, ⟨ha, ht, hf⟩, rfl, rfl⟩
 
 /-- What a can that is taken is made of. -/
-theorem take_taken {script : Bool} {t : Licences.Table} {e : Licences.Expr} {lv : List (Origin × String)} {folder top : List Name} {ft tt : List Licences.File}
-    {fs : List (Name × Origin)} {ts : List Terms} (h : take script t e lv folder top ft tt = .taken fs ts) :
+theorem take_taken {script : Bool} {folder top : List Name} {fs : List (Name × Origin)} (h : take script folder top = .taken fs) :
     Name.manifest ∉ folder ∧
     (script = true → Name.script ∉ folder) ∧
-    unsaid lv ft tt = none ∧
-    ts = terms (Licences.isFirst e) (Licences.texts t e) (found ft tt) ∧
-    Licences.lacking (Licences.texts t e) (named ts) = [] ∧
       ∀ n o, (n, o) ∈ fs ↔ (n = .manifest ∧ o = .recipe) ∨ (n = .module ∧ o = .generated) ∨ (n = .build ∧ o = .generated) ∨
-        (script = true ∧ n = .script ∧ o = .recipe) ∨ (n = .notice ∧ pick folder top .notice = some o) ∨ (own n = true ∧ n ∈ folder ∧ o = .folder) := by
+        (script = true ∧ n = .script ∧ o = .recipe) ∨
+        (isTerms n = true ∧ ((o = .folder ∧ n ∈ folder) ∨ (o = .top ∧ n ∈ top ∧ n ∉ folder))) ∨
+        (own n = true ∧ n ∈ folder ∧ o = .folder) := by
   unfold take at h
   split at h
   · cases h
@@ -61,389 +105,64 @@ theorem take_taken {script : Bool} {t : Licences.Table} {e : Licences.Expr} {lv 
   split at h
   · cases h
   next hs =>
-  split at h
-  · cases h
-  split at h
-  · cases h
-  next hu =>
-  simp only at h
-  split at h
-  next hl =>
-    injection h with h ht
-    subst h
-    subst ht
-    refine ⟨by simpa using hm, by simpa using hs, hu, rfl, List.isEmpty_iff.mp hl, fun n o => ?_⟩
-    simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false, List.mem_map, List.mem_filter, Option.mem_toList,
-      List.mem_ite_nil_right, Prod.mk.injEq]
-    constructor
-    · rintro ((h | h | h) | ⟨h, a, b⟩ | ⟨a, ha, rfl, rfl⟩ | ⟨a, ⟨ha, ho⟩, rfl, rfl⟩)
-      · exact Or.inl h
-      · exact Or.inr (Or.inl h)
-      · exact Or.inr (Or.inr (Or.inl h))
-      · exact Or.inr (Or.inr (Or.inr (Or.inl ⟨h, a, b⟩)))
-      · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨rfl, ha⟩))))
-      · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨ho, ha, rfl⟩))))
-    · rintro (h | h | h | ⟨h, a, b⟩ | ⟨rfl, h⟩ | ⟨ho, hn, rfl⟩)
-      · exact Or.inl (Or.inl h)
-      · exact Or.inl (Or.inr (Or.inl h))
-      · exact Or.inl (Or.inr (Or.inr h))
-      · exact Or.inr (Or.inl ⟨h, a, b⟩)
-      · exact Or.inr (Or.inr (Or.inl ⟨o, h, rfl, rfl⟩))
-      · exact Or.inr (Or.inr (Or.inr ⟨n, ⟨hn, ho⟩, rfl, rfl⟩))
-  · cases h
-
-/-- Each licence file that the can takes is one that is there and is made of the texts needed; it has its
-own name, or is the only one and has the name LICENSE. -/
-theorem mem_terms {alone : Bool} {needed : List String} {there : List Terms} {x : Terms}
-    (h : x ∈ terms alone needed there) :
-    ∃ y ∈ there, x.file = y.file ∧ x.origin = y.origin ∧ Licences.fits needed y.file = true ∧
-      (alone = true → x.name = Licences.licenseFile ∧ terms alone needed there = [x]) ∧ (alone = false → x = y) := by
-  unfold terms at h ⊢
-  cases alone with
-  | false =>
-    simp only [Bool.false_eq_true, ite_false, List.mem_filter] at h
-    exact ⟨x, h.1, rfl, rfl, h.2, by simp, by simp⟩
-  | true =>
-    simp only [ite_true] at h ⊢
-    split at h
-    next y hy =>
-      have hx : x = y := by simpa using h
-      subst hx
-      have hm := List.mem_filter.mp (List.mem_of_find?_eq_some hy)
-      have hn : x.name = Licences.licenseFile := by simpa using List.find?_some hy
-      exact ⟨x, hm.1, rfl, rfl, hm.2, fun _ => ⟨hn, by simp⟩, by simp⟩
-    next hy =>
-      cases hf : there.filter (fun x => Licences.fits needed x.file) with
-      | nil => simp [hf] at h
-      | cons y rest =>
-        have hm : y ∈ there.filter (fun x => Licences.fits needed x.file) := by simp [hf]
-        have hm := List.mem_filter.mp hm
-        simp only [hf, List.take_succ_cons, List.take_zero, List.map_cons, List.map_nil, List.mem_singleton] at h ⊢
-        subst h
-        exact ⟨y, hm.1, rfl, rfl, hm.2, fun _ => ⟨rfl, rfl⟩, by simp⟩
-
-theorem mem_found {ft tt : List Licences.File} {x : Terms} :
-    x ∈ found ft tt ↔ x.name = x.file.name ∧
-      ((x.origin = .folder ∧ x.file ∈ ft) ∨ (x.origin = .top ∧ x.file ∈ tt ∧ ∀ g ∈ ft, g.name ≠ x.file.name)) := by
-  obtain ⟨n, f, o⟩ := x
-  simp only [found, List.mem_append, List.mem_map, List.mem_filter, Terms.mk.injEq, Bool.not_eq_true', List.any_eq_false,
-    beq_iff_eq]
+  injection h with h
+  subst h
+  refine ⟨by simpa using hm, by simpa using hs, fun n o => ?_⟩
+  simp only [List.mem_append, given_terms_are_given folder top n o, List.mem_cons, List.not_mem_nil, or_false, List.mem_map,
+    List.mem_filter, List.mem_ite_nil_right, Prod.mk.injEq]
   constructor
-  · rintro (⟨a, ha, rfl, rfl, rfl⟩ | ⟨a, ⟨ha, hb⟩, rfl, rfl, rfl⟩)
-    · exact ⟨rfl, .inl ⟨rfl, ha⟩⟩
-    · exact ⟨rfl, .inr ⟨rfl, ha, hb⟩⟩
-  · rintro ⟨rfl, ⟨rfl, ha⟩ | ⟨rfl, ha, hb⟩⟩
-    · exact .inl ⟨f, ha, rfl, rfl, rfl⟩
-    · exact .inr ⟨f, ⟨ha, hb⟩, rfl, rfl, rfl⟩
-
-/-! ## The laws -/
-
-/-- The type of the decision. -/
-abbrev Taker := Bool → Licences.Table → Licences.Expr → List (Origin × String) → List Name → List Name → List Licences.File → List Licences.File → Verdict
-
-/-- A can has its rack.toml from the recipe and both Bazel files from rack, and
-none of the three from its author's repository. A build script that the recipe
-has is the can's, and no other is; without one, a script is the author's. -/
-@[lungo_spec "lungo.state"]
-def PackagingIsTheRegistrys (d : Taker) : Prop :=
-  ∀ script t e lv folder top ft tt fs ts, d script t e lv folder top ft tt = .taken fs ts → ∀ o,
-    ((.manifest, o) ∈ fs ↔ o = .recipe) ∧ ((.module, o) ∈ fs ↔ o = .generated) ∧ ((.build, o) ∈ fs ↔ o = .generated) ∧
-      ((.script, o) ∈ fs ↔ if script then o = .recipe else .script ∈ folder ∧ o = .folder)
-
-/-- The repository's root gives licence files and a NOTICE and nothing else, and only
-what it has and the library's folder has not. -/
-@[lungo_spec "lungo.state"]
-def RootGivesOnlyWhatIsLacking (d : Taker) : Prop :=
-  ∀ script t e lv folder top ft tt fs ts, d script t e lv folder top ft tt = .taken fs ts →
-    (∀ n, (n, .top) ∈ fs → n = .notice ∧ n ∉ folder ∧ n ∈ top) ∧
-    (∀ x ∈ ts, x.origin = .top → x.file ∈ tt ∧ ∀ g ∈ ft, g.name ≠ x.file.name)
-
-/-- The can has all that is the library's own, and the NOTICE that the folder or
-the root has; what is said to be from the folder is there. -/
-@[lungo_spec "lungo.state"]
-def NothingIsLost (d : Taker) : Prop :=
-  ∀ script t e lv folder top ft tt fs ts, d script t e lv folder top ft tt = .taken fs ts →
-    (∀ n ∈ folder, own n = true ∨ n = .notice → (n, .folder) ∈ fs) ∧
-    (.notice ∈ top → .notice ∉ folder → (.notice, .top) ∈ fs) ∧
-    (∀ n, (n, .folder) ∈ fs → n ∈ folder) ∧
-    (∀ x ∈ ts, x.origin = .folder → x.file ∈ ft)
-
-/-- The licence files of a recipe's can are the author's, and are as any can's have to be: they have the text
-of every licence that the recipe declares and no other, and one of the first licences by itself stands in
-LICENSE alone. -/
-@[lungo_spec "lungo.state"]
-def LicencesStand (d : Taker) : Prop :=
-  ∀ script t e lv folder top ft tt fs ts, d script t e lv folder top ft tt = .taken fs ts →
-    Licences.fault t e (named ts) = none ∧ ∀ x ∈ ts, x.file ∈ ft ∨ x.file ∈ tt
-
-/-- No file is taken from two places. -/
-@[lungo_spec "lungo.state"]
-def EachFromOnePlace (d : Taker) : Prop :=
-  ∀ script t e lv folder top ft tt fs ts, d script t e lv folder top ft tt = .taken fs ts →
-    (∀ n a b, (n, a) ∈ fs → (n, b) ∈ fs → a = b) ∧
-    (∀ x ∈ ts, ∀ y ∈ ts, x.name = y.name → x.origin = y.origin)
-
-/-- A recipe is refused for the author's own packaging exactly when the folder
-has his rack.toml, for a second build script exactly when both have one, and for
-want of a licence file exactly when neither place has one; the texts that a refusal names are those that the recipe's licence needs and
-that no file taken has. -/
-@[lungo_spec "lungo.state"]
-def RefusedOnlyWithCause (d : Taker) : Prop :=
-  ∀ script t e lv folder top ft tt,
-    (d script t e lv folder top ft tt = .refused .packagedByAuthor ↔ .manifest ∈ folder) ∧
-    (d script t e lv folder top ft tt = .refused .scriptByAuthor ↔ .manifest ∉ folder ∧ script = true ∧ .script ∈ folder) ∧
-      (d script t e lv folder top ft tt = .refused .noLicense ↔ .manifest ∉ folder ∧ ¬(script = true ∧ .script ∈ folder) ∧ ft = [] ∧ tt = []) ∧
-    (∀ xs, d script t e lv folder top ft tt = .refused (.lacking xs) →
-      xs ≠ [] ∧ ∀ x ∈ xs, x ∈ Licences.texts t e ∧
-        (Licences.isFirst e = false → ∀ f ∈ found ft tt, Licences.fits (Licences.texts t e) f.file = true → x ∉ f.file.holds))
-
-/-- That every licence file that is not made of known texts alone is named as left out. -/
-def AllSaid (leave : List (Origin × String)) (folder top : List Licences.File) : Prop :=
-  (∀ f ∈ folder, f.holds = [] → (.folder, f.name) ∈ leave) ∧ (∀ f ∈ top, f.holds = [] → (.top, f.name) ∈ leave)
-
-/-- No can is made whose repository holds, in the crate's folder or at its root, a licence file that is neither
-known nor named as left out: a condition that an author wrote there is not dropped unseen. -/
-@[lungo_spec "lungo.state"]
-def NoTermsAreDroppedUnseen (d : Taker) : Prop :=
-  ∀ script t e lv folder top ft tt fs ts, d script t e lv folder top ft tt = .taken fs ts → AllSaid lv ft tt
-
-/-- A refusal for such a file names one that is there and that nobody named, and one for a name that is left out
-names one that no such file has. -/
-@[lungo_spec "lungo.state"]
-def UnsaidIsSo (d : Taker) : Prop :=
-  ∀ script t e lv folder top ft tt,
-    (∀ o n, d script t e lv folder top ft tt = .refused (.unknownTerms o n) → (o, n) ∉ lv ∧ ∃ f, f.name = n ∧ f.holds = [] ∧ (f ∈ ft ∨ f ∈ tt)) ∧
-    (∀ o n, d script t e lv folder top ft tt = .refused (.nothingToLeave o n) → (o, n) ∈ lv ∧
-      (o = .folder → ∀ f ∈ ft, f.name = n → f.holds ≠ []) ∧ (o = .top → ∀ f ∈ tt, f.name = n → f.holds ≠ []))
-
-/-- The same of a crate that its author packages: its licence files are his, are as any can's have to be, and
-none beside them is dropped unseen. -/
-@[lungo_spec "lungo.property"]
-def PackedStand (p : Licences.Table → Licences.Expr → List (Origin × String) → List Licences.File → Except Refusal (List Licences.File)) : Prop :=
-  ∀ t e lv there fs, p t e lv there = .ok fs →
-    (∀ f ∈ fs, f ∈ there) ∧ Licences.fault t e fs = none ∧ AllSaid lv there []
-
-theorem unsaid_none {lv : List (Origin × String)} {ft tt : List Licences.File} (h : unsaid lv ft tt = none) : AllSaid lv ft tt := by
-  unfold unsaid at h
-  split at h
-  · cases h
-  next hf =>
-    split at h
-    · cases h
-    next ht =>
-      constructor
-      · intro f hm he
-        have := List.find?_eq_none.mp hf f hm
-        simpa [unknown, he] using this
-      · intro f hm he
-        have := List.find?_eq_none.mp ht f hm
-        simpa [unknown, he] using this
-
-theorem unsaid_some {lv : List (Origin × String)} {ft tt : List Licences.File} {r : Refusal} (h : unsaid lv ft tt = some r) :
-    (∃ o n, r = .unknownTerms o n ∧ (o, n) ∉ lv ∧ ∃ f, f.name = n ∧ f.holds = [] ∧ (f ∈ ft ∨ f ∈ tt)) ∨
-    (∃ o n, r = .nothingToLeave o n ∧ (o, n) ∈ lv ∧
-      (o = .folder → ∀ f ∈ ft, f.name = n → f.holds ≠ []) ∧ (o = .top → ∀ f ∈ tt, f.name = n → f.holds ≠ [])) := by
-  unfold unsaid at h
-  split at h
-  next f hf =>
-    injection h with h
-    have hp := List.find?_some hf
-    simp only [unknown, Bool.and_eq_true, List.isEmpty_iff, Bool.not_eq_true', List.contains_eq_mem, decide_eq_false_iff_not] at hp
-    exact .inl ⟨_, _, h.symm, hp.2, f, rfl, hp.1, .inl (List.mem_of_find?_eq_some hf)⟩
-  next =>
-    split at h
-    next f hf =>
-      injection h with h
-      have hp := List.find?_some hf
-      simp only [unknown, Bool.and_eq_true, List.isEmpty_iff, Bool.not_eq_true', List.contains_eq_mem, decide_eq_false_iff_not] at hp
-      exact .inl ⟨_, _, h.symm, hp.2, f, rfl, hp.1, .inr (List.mem_of_find?_eq_some hf)⟩
-    next =>
-      split at h
-      next l hl =>
-        injection h with h
-        obtain ⟨o, n⟩ := l
-        have hp := List.find?_some hl
-        simp only [unknown, Bool.not_eq_true', Bool.or_eq_false_iff, List.any_eq_false, Bool.and_eq_true, List.isEmpty_iff,
-          beq_iff_eq, Prod.mk.injEq, not_and] at hp
-        refine .inr ⟨o, n, h.symm, List.mem_of_find?_eq_some hl, ?_, ?_⟩
-        · exact fun ho f hf hn he => hp.1 f hf he ho hn.symm
-        · exact fun ho f hf hn he => hp.2 f hf he ho hn.symm
-      · cases h
-
-@[lungo_claim "lungo.law" subject take spec NoTermsAreDroppedUnseen]
-theorem take_no_terms_are_dropped_unseen : NoTermsAreDroppedUnseen take := by
-  intro script t e lv folder top ft tt fs ts h
-  exact unsaid_none (take_taken h).2.2.1
-
-@[lungo_claim "lungo.law" subject take spec UnsaidIsSo]
-theorem take_unsaid_is_so : UnsaidIsSo take := by
-  intro script t e lv folder top ft tt
-  unfold take
-  split
-  · simp
-  split
-  · simp
-  split
-  · simp
-  split
-  next r hr =>
-    rcases unsaid_some hr with ⟨o, n, rfl, h⟩ | ⟨o, n, rfl, h⟩
-    · refine ⟨fun o' n' he => ?_, fun o' n' he => ?_⟩
-      · injection he with he; injection he with h1 h2; subst h1; subst h2; exact h
-      · injection he with he; cases he
-    · refine ⟨fun o' n' he => ?_, fun o' n' he => ?_⟩
-      · injection he with he; cases he
-      · injection he with he; injection he with h1 h2; subst h1; subst h2; exact h
-  next =>
-    simp only
-    split <;> simp
-
-@[lungo_claim "lungo.law" subject packed spec PackedStand]
-theorem packed_stand : PackedStand packed := by
-  intro t e lv there fs h
-  unfold packed at h
-  split at h
-  · cases h
-  split at h
-  · cases h
-  next hu =>
-  simp only at h
-  split at h
-  next hl =>
-    injection h with h
-    refine ⟨fun f hf => ?_, (Licences.fault_faultless_when_whole t e fs).mpr ⟨fun hi f hf => ?_, fun f hf => ?_, fun y hy => ?_⟩, unsaid_none hu⟩
-    · rw [← h] at hf; exact (List.mem_filter.mp hf).1
-    · rw [← h] at hf
-      have hp := (List.mem_filter.mp hf).2
-      simp only [hi, Bool.not_true, Bool.false_or, Bool.and_eq_true, beq_iff_eq] at hp
-      exact hp.2
-    · rw [← h] at hf
-      exact Licences.fits_iff.mp (Bool.and_eq_true _ _ ▸ (List.mem_filter.mp hf).2).1
-    · rw [h] at hl
-      apply Classical.byContradiction
-      intro hc
-      have : y ∈ Licences.lacking (Licences.texts t e) fs := Licences.mem_lacking.mpr ⟨hy, fun x hx hh => hc ⟨x, hx, hh⟩⟩
-      rw [List.isEmpty_iff.mp hl] at this
-      cases this
-  · cases h
+  · rintro ((h | h | h) | ⟨h, a, b⟩ | h | ⟨a, ⟨ha, ho⟩, rfl, rfl⟩)
+    · exact .inl h
+    · exact .inr (.inl h)
+    · exact .inr (.inr (.inl h))
+    · exact .inr (.inr (.inr (.inl ⟨h, a, b⟩)))
+    · exact .inr (.inr (.inr (.inr (.inl h))))
+    · exact .inr (.inr (.inr (.inr (.inr ⟨ho, ha, rfl⟩))))
+  · rintro (h | h | h | ⟨h, a, b⟩ | h | ⟨ho, hn, rfl⟩)
+    · exact .inl (.inl h)
+    · exact .inl (.inr (.inl h))
+    · exact .inl (.inr (.inr h))
+    · exact .inr (.inl ⟨h, a, b⟩)
+    · exact .inr (.inr (.inl h))
+    · exact .inr (.inr (.inr ⟨n, ⟨hn, ho⟩, rfl, rfl⟩))
 
 @[lungo_claim "lungo.law" subject take spec PackagingIsTheRegistrys]
 theorem take_packaging_is_the_registrys : PackagingIsTheRegistrys take := by
-  intro script t e lv folder top ft tt fs ts h o
-  obtain ⟨_, hs, _, _, _, hm⟩ := take_taken h
-  cases script <;> simp_all [own]
+  intro script folder top fs h o
+  obtain ⟨_, hs, hm⟩ := take_taken h
+  cases script <;> simp_all [own, isTerms]
 
 @[lungo_claim "lungo.law" subject take spec RootGivesOnlyWhatIsLacking]
 theorem take_root_gives_only_what_is_lacking : RootGivesOnlyWhatIsLacking take := by
-  intro script t e lv folder top ft tt fs ts h
-  obtain ⟨_, hs, _, ht, _, hm⟩ := take_taken h
-  refine ⟨fun n hn => ?_, fun x hx ho => ?_⟩
-  · rcases (hm n .top).mp hn with ⟨_, e⟩ | ⟨_, e⟩ | ⟨_, e⟩ | ⟨_, _, e⟩ | ⟨rfl, hp⟩ | ⟨_, _, e⟩
-    · cases e
-    · cases e
-    · cases e
-    · cases e
-    · rcases pick_some hp with ⟨e, _⟩ | ⟨_, a, b⟩
-      · cases e
-      · exact ⟨rfl, a, b⟩
-    · cases e
-  · subst ht
-    obtain ⟨y, hy, hf, hoy, _⟩ := mem_terms hx
-    rcases (mem_found.mp hy).2 with ⟨a, _⟩ | ⟨_, a, b⟩
-    · rw [← hoy, ho] at a; cases a
-    · rw [hf]; exact ⟨a, b⟩
+  intro script folder top fs h n hn
+  obtain ⟨_, _, hm⟩ := take_taken h
+  have := (hm n .top).mp hn
+  simp_all
 
 @[lungo_claim "lungo.law" subject take spec NothingIsLost]
 theorem take_nothing_is_lost : NothingIsLost take := by
-  intro script t e lv folder top ft tt fs ts h
-  obtain ⟨_, hs, _, ht, _, hm⟩ := take_taken h
-  refine ⟨fun n hn hk => ?_, fun ht hf => ?_, fun n hn => ?_, fun x hx ho => ?_⟩
-  · rcases hk with hk | rfl
-    · simp [hm, hk, hn]
-    · simp [hm, pick, hn]
-  · simp [hm, pick, hf, ht]
-  · rcases (hm n .folder).mp hn with ⟨_, e⟩ | ⟨_, e⟩ | ⟨_, e⟩ | ⟨_, _, e⟩ | ⟨rfl, hp⟩ | ⟨_, hf, _⟩
-    · cases e
-    · cases e
-    · cases e
-    · cases e
-    · rcases pick_some hp with ⟨_, a⟩ | ⟨e, _⟩
-      · exact a
-      · cases e
-    · exact hf
-  · subst ht
-    obtain ⟨y, hy, hf, hoy, _⟩ := mem_terms hx
-    rcases (mem_found.mp hy).2 with ⟨_, a⟩ | ⟨a, _⟩
-    · rw [hf]; exact a
-    · rw [← hoy, ho] at a; cases a
-
-@[lungo_claim "lungo.law" subject take spec LicencesStand]
-theorem take_licences_stand : LicencesStand take := by
-  intro script t e lv folder top ft tt fs ts h
-  obtain ⟨_, _, _, ht, hl, _⟩ := take_taken h
-  subst ht
-  constructor
-  · unfold Licences.fault
-    rw [List.find?_eq_none.mpr, List.find?_eq_none.mpr]
-    · simp [hl]
-    · intro f hf
-      obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hf
-      obtain ⟨y, _, hy, _, hfit, _⟩ := mem_terms hx
-      have : Licences.fits (Licences.texts t e) ⟨x.name, x.file.holds⟩ = true := by rw [hy]; exact hfit
-      simp [this]
-    · intro f hf
-      obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hf
-      obtain ⟨y, _, _, _, _, ha, _⟩ := mem_terms hx
-      cases hi : Licences.isFirst e
-      · simp
-      · simp [(ha hi).1]
-  · intro x hx
-    obtain ⟨y, hy, hf, _⟩ := mem_terms hx
-    rw [hf]
-    rcases (mem_found.mp hy).2 with ⟨_, a⟩ | ⟨_, a, _⟩
-    · exact .inl a
-    · exact .inr a
+  intro script folder top fs h
+  obtain ⟨_, _, hm⟩ := take_taken h
+  refine ⟨fun n hn hk => ?_, fun n hn ht hf => ?_, fun n hn => ?_⟩
+  · rcases hk with hk | hk <;> simp [hm, hk, hn]
+  · simp [hm, ht, hn, hf]
+  · have := (hm n .folder).mp hn
+    simp at this
+    rcases this with h | h
+    · exact h.2
+    · exact h.2
 
 @[lungo_claim "lungo.law" subject take spec EachFromOnePlace]
 theorem take_each_from_one_place : EachFromOnePlace take := by
-  intro script t e lv folder top ft tt fs ts h
-  obtain ⟨_, hs, _, ht, _, hm⟩ := take_taken h
-  constructor
-  · intro n a b ha hb
-    have ha := (hm n a).mp ha
-    have hb := (hm n b).mp hb
-    cases script <;> cases n <;> simp_all [own]
-  · intro x hx y hy hn
-    subst ht
-    obtain ⟨x', hx', _, _, _, hxa, hxn⟩ := mem_terms hx
-    obtain ⟨y', hy', _, _, _, hya, hyn⟩ := mem_terms hy
-    cases hi : Licences.isFirst e with
-    | true =>
-      have := (hxa hi).2
-      rw [(hya hi).2] at this
-      injection this with this
-      rw [this]
-    | false =>
-      have hx := mem_found.mp (hxn hi ▸ hx')
-      have hy := mem_found.mp (hyn hi ▸ hy')
-      rw [hx.1, hy.1] at hn
-      rcases hx.2 with ⟨a, b⟩ | ⟨a, _, b⟩ <;> rcases hy.2 with ⟨c, d⟩ | ⟨c, _, d⟩
-      · rw [a, c]
-      · exact absurd hn (d _ b)
-      · exact absurd hn.symm (b _ d)
-      · rw [a, c]
-
-theorem found_nil {ft tt : List Licences.File} : found ft tt = [] ↔ ft = [] ∧ tt = [] := by
-  constructor
-  · intro h
-    simp only [found, List.append_eq_nil_iff, List.map_eq_nil_iff] at h
-    obtain ⟨rfl, h⟩ := h
-    exact ⟨rfl, List.eq_nil_iff_forall_not_mem.mpr (by simpa using h)⟩
-  · rintro ⟨rfl, rfl⟩; rfl
+  intro script folder top fs h n a b ha hb
+  obtain ⟨_, hs, hm⟩ := take_taken h
+  have ha := (hm n a).mp ha
+  have hb := (hm n b).mp hb
+  cases script <;> cases n <;> simp_all [own, isTerms] <;> grind
 
 @[lungo_claim "lungo.law" subject take spec RefusedOnlyWithCause]
 theorem take_refused_only_with_cause : RefusedOnlyWithCause take := by
-  intro script t e lv folder top ft tt
+  intro script folder top
   unfold take
   split
   next hm => simp at hm; simp [hm]
@@ -452,35 +171,8 @@ theorem take_refused_only_with_cause : RefusedOnlyWithCause take := by
     split
     next hs => simp at hs; simp [hm, hs]
     next hs =>
-    have hs : ¬(script = true ∧ Name.script ∈ folder) := by simpa using hs
-    split
-    next hl =>
-      have := found_nil.mp (List.isEmpty_iff.mp hl)
-      exact ⟨by simp [hm], by simpa [hm] using hs, by simpa [hm, this] using hs, by simp⟩
-    next hl =>
-      have hne : ¬(ft = [] ∧ tt = []) := fun h => hl (List.isEmpty_iff.mpr (found_nil.mpr h))
-      split
-      next r hr =>
-        have hrs : r ≠ .packagedByAuthor ∧ r ≠ .scriptByAuthor ∧ r ≠ .noLicense ∧ ∀ xs, r ≠ .lacking xs := by
-          rcases unsaid_some hr with ⟨o, n, rfl, _⟩ | ⟨o, n, rfl, _⟩ <;> simp
-        refine ⟨by simp [hm, hrs.1], ⟨fun h => ?_, fun h => absurd h.2 hs⟩, ⟨fun h => ?_, fun h => absurd h.2.2 hne⟩, fun xs h => ?_⟩
-        · injection h with h; exact absurd h hrs.2.1
-        · injection h with h; exact absurd h hrs.2.2.1
-        · injection h with h; exact absurd h (hrs.2.2.2 xs)
-      simp only
-      split
-      · exact ⟨by simp [hm], ⟨by simp, fun h => absurd h.2 hs⟩, ⟨by simp, fun h => absurd h.2.2 hne⟩, by simp⟩
-      next hk =>
-        refine ⟨by simp [hm], ⟨by simp, fun h => absurd h.2 hs⟩, ⟨by simp, fun h => absurd h.2.2 hne⟩, ?_⟩
-        intro xs hx
-        injection hx with hx
-        injection hx with hx
-        subst hx
-        refine ⟨fun h => hk (List.isEmpty_iff.mpr h), fun x hx => ?_⟩
-        simp only [Licences.lacking, List.mem_filter, Bool.not_eq_true', List.any_eq_false] at hx
-        refine ⟨hx.1, fun hi f hf hfit hh => ?_⟩
-        refine hx.2 ⟨f.name, f.file.holds⟩ (List.mem_map.mpr ⟨f, ?_, rfl⟩) (by simpa using hh)
-        simp [terms, hi, hf, hfit]
+      have hs : ¬(script = true ∧ Name.script ∈ folder) := by simpa using hs
+      exact ⟨by simp [hm], ⟨by simp, fun h => absurd h.2 hs⟩, ⟨fun _ => ⟨hm, hs⟩, fun _ => ⟨_, rfl⟩⟩⟩
 
 /-! ## The next version -/
 
