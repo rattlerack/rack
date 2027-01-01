@@ -6,6 +6,11 @@ use std::rc::Rc;
 
 use rack_source::{Known, Library, Named, Stand, What, World};
 
+mod cpu;
+
+/// How much of the processor's time a question may take, in a build without optimizations.
+const SOON: std::time::Duration = std::time::Duration::from_secs(10);
+
 const CORE: &str = "pub mod prelude; pub mod option; pub mod mem; mod macros;";
 const CORE_PRELUDE: &str = "pub use crate::option::Option::{self, None, Some}; pub use crate::mem::{drop, size_of}; pub use crate::assert;";
 const STD: &str = "pub mod prelude; pub mod vec; mod macros; pub use core::mem;";
@@ -304,10 +309,10 @@ fn a_question_ends_soon() {
     let web = many(40, &|n| format!("pub mod m{n} {{ {} }}\n", many(40, &|o| format!("pub use super::m{o}::*; "))));
     let macros = many(300, &|n| format!("macro_rules! r{n} {{ () => {{ r{}!(); r{}!(); r{}!(); }}; }}\n", (n + 1) % 300, (n + 7) % 300, (n + 31) % 300));
     for code in [format!("{chain}fn t() {{ m0::^x() }}"), format!("{web}use m0::*;\nfn t() {{ ^x() }}"), format!("{macros}r0!();\nfn t() {{ ^x() }}")] {
-        let start = std::time::Instant::now();
-        assert_eq!(leads(&code), "nothing");
-        stand_in(&[("src/lib.rt", &code.replace("^x()", "^"))]);
-        assert!(start.elapsed() < std::time::Duration::from_secs(10), "it took {:?}", start.elapsed());
+        cpu::within(SOON, "it", || {
+            assert_eq!(leads(&code), "nothing");
+            stand_in(&[("src/lib.rt", &code.replace("^x()", "^"))]);
+        });
     }
 }
 
@@ -604,7 +609,5 @@ fn a_list_of_many_names_ends_soon() {
         ("struct T; impl T { ", "fn mN#() {} ", "} fn t() { T::^x() }"),
     ]);
     let code = format!("{}{} fn t({}) {{ ^ }}", many(&|n| format!("fn f{n}() {{}} ")), many(&|n| format!("struct S{n}; ")), many(&|n| format!("f{n}: S{n}, ")));
-    let start = std::time::Instant::now();
-    stand_in(&[("src/lib.rt", &code)]);
-    assert!(start.elapsed() < std::time::Duration::from_secs(10), "it took {:?}", start.elapsed());
+    cpu::within(SOON, "it", || drop(stand_in(&[("src/lib.rt", &code)])));
 }

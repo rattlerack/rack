@@ -2,6 +2,8 @@
 
 use rack_source::starlark::{Argument, Call, File, Given, MAX_BYTES, MAX_NESTING, Value, read, unquoted};
 
+mod cpu;
+
 fn file(text: &str) -> File {
     read(text.as_bytes()).unwrap_or_else(|why| panic!("{why}\n{text}"))
 }
@@ -165,34 +167,34 @@ fn a_hostile_file_is_read_in_a_moment() {
     let nested = |open: &str, close: &str, inner: &str| format!("f(x = {}{inner}{})", open.repeat(half / open.len().max(close.len())), close.repeat(half / open.len().max(close.len())));
     let doubling = format!("A = [\"aaaaaaaaaaaaaaaa\"]\n{}f(x = Z59)\n", (0..60).map(|n| format!("Z{n} = {0} + {0}\n", if n == 0 { "A".into() } else { format!("Z{}", n - 1) })).collect::<String>());
     let deepening = format!("Z0 = []\n{}f(x = Z29999)\n", (1..30000).map(|n| format!("Z{n} = [Z{}]\n", n - 1)).collect::<String>());
-    let started = std::time::Instant::now();
-    for (what, text) in [
-        ("brackets", nested("[", "]", "1")),
-        ("tuples", nested("(", ")", "1")),
-        ("dictionaries", nested("{1:", "}", "1")),
-        ("calls", nested("f(", ")", "1")),
-        ("globs", nested("glob([", "])", "1")),
-        ("globs in lists", nested("[glob(", ")]", "1")),
-        ("doubled constants", doubling),
-        ("constants in constants", deepening),
-        ("a sum", format!("f(x = {}1)", fill("1+"))),
-        ("a sum of lists", format!("f(x = {}[])", fill("[1]+"))),
-        ("a sum of unread", format!("f(x = {}[])", fill("X+"))),
-        ("members", format!("f(x = a{})", fill(".a"))),
-        ("statements", fill("f()\n")),
-        ("commas", format!("f(x = [{}])", fill(","))),
-        ("minuses", format!("f(x = {}1)", fill("-"))),
-        ("escapes", format!("f(x = \"{}\")", fill("\\\\"))),
-        ("quotes", fill("''")),
-        ("a name", format!("f(x = {})", fill("a"))),
-        ("a use of a long constant", format!("A = \"{}\"\nf(x = [{}])", fill("a").split_at(half).0, "A,".repeat(half / 4))),
-    ] {
-        assert!(text.len() <= MAX_BYTES, "{what}: {}", text.len());
-        let f = file(&text);
-        assert!(!f.calls.is_empty() || what == "quotes", "{what}");
-        assert!(f.calls.iter().flat_map(|c| &c.arguments).map(|a| a.value.to_string().len()).sum::<usize>() < 16 * MAX_BYTES, "{what}");
-    }
-    assert!(started.elapsed().as_secs() < 60, "{:?}", started.elapsed());
+    cpu::within(std::time::Duration::from_secs(60), "they", || {
+        for (what, text) in [
+            ("brackets", nested("[", "]", "1")),
+            ("tuples", nested("(", ")", "1")),
+            ("dictionaries", nested("{1:", "}", "1")),
+            ("calls", nested("f(", ")", "1")),
+            ("globs", nested("glob([", "])", "1")),
+            ("globs in lists", nested("[glob(", ")]", "1")),
+            ("doubled constants", doubling),
+            ("constants in constants", deepening),
+            ("a sum", format!("f(x = {}1)", fill("1+"))),
+            ("a sum of lists", format!("f(x = {}[])", fill("[1]+"))),
+            ("a sum of unread", format!("f(x = {}[])", fill("X+"))),
+            ("members", format!("f(x = a{})", fill(".a"))),
+            ("statements", fill("f()\n")),
+            ("commas", format!("f(x = [{}])", fill(","))),
+            ("minuses", format!("f(x = {}1)", fill("-"))),
+            ("escapes", format!("f(x = \"{}\")", fill("\\\\"))),
+            ("quotes", fill("''")),
+            ("a name", format!("f(x = {})", fill("a"))),
+            ("a use of a long constant", format!("A = \"{}\"\nf(x = [{}])", fill("a").split_at(half).0, "A,".repeat(half / 4))),
+        ] {
+            assert!(text.len() <= MAX_BYTES, "{what}: {}", text.len());
+            let f = file(&text);
+            assert!(!f.calls.is_empty() || what == "quotes", "{what}");
+            assert!(f.calls.iter().flat_map(|c| &c.arguments).map(|a| a.value.to_string().len()).sum::<usize>() < 16 * MAX_BYTES, "{what}");
+        }
+    });
     // Constants in constants lie no deeper than a list may.
     let through = |n: usize| value_after(&(1..n).fold("Z0 = []".to_string(), |all, n| format!("{all}\nZ{n} = [Z{}]", n - 1)), &format!("Z{}", n - 1));
     assert_eq!((through(MAX_NESTING).unread(), through(MAX_NESTING + 2).unread().is_some()), (None, true));

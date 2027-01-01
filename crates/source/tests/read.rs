@@ -5,6 +5,8 @@ use std::path::Path;
 
 use rack_source::{Generics, Item, Kind, Lexed, Module, Seen, Source, Target, Unread, keep_apart, lex, lex_antt, read_crate, read_functions, spec_names};
 
+mod cpu;
+
 fn files(of: &[(&str, &str)]) -> BTreeMap<String, String> {
     of.iter().map(|(p, t)| (p.to_string(), t.to_string())).collect()
 }
@@ -215,18 +217,15 @@ fn what_cannot_be_read_is_an_error_with_its_place() {
     assert_eq!(refused(&[("src/lib.rs", "#[path = \"lib.rs\"] mod a;")]).2, "the module a is in its own file, src/lib.rs");
 }
 
-/// How long a crate that is made to be slow may take, in a build without optimizations on a busy computer. Read without care each takes
-/// minutes, or for ever.
-const SOON: std::time::Duration = std::time::Duration::from_secs(20);
+/// How much of the processor's time a crate that is made to be slow may take, in a build without optimizations on a slow computer. Read without
+/// care each takes minutes, or for ever.
+const SOON: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// What becomes of a crate of one file, in time: why it is refused, or the names that its root shows.
 fn soon(what: &str, code: String) -> Result<Vec<String>, String> {
     assert!(code.len() <= 4 << 20, "{what}: a can's file has at most 4 MiB, and this has {}", code.len());
-    let start = std::time::Instant::now();
     let files = files(&[("src/lib.rt", &code)]);
-    let read = read_crate(Source { name: "x", files: &files, program: false, tests: false }).map(|c| names(&c.view(false)[0])).map_err(|e| e.why);
-    assert!(start.elapsed() < SOON, "{what} took {:?}", start.elapsed());
-    read
+    cpu::within(SOON, what, || read_crate(Source { name: "x", files: &files, program: false, tests: false }).map(|c| names(&c.view(false)[0])).map_err(|e| e.why))
 }
 
 fn many(n: usize, each: impl Fn(usize) -> String) -> String {
@@ -237,6 +236,8 @@ fn many(n: usize, each: impl Fn(usize) -> String) -> String {
 fn modules_that_all_bring_in_each_other_are_read_soon() {
     // No module has the name that is asked for, so every way through them would be walked.
     let all = |n: usize| many(n, |m| format!("pub mod m{m} {{ {} impl Nowhere {{ pub fn f() {{}} }} }}\n", many(n, |o| if o == m { String::new() } else { format!("pub use super::m{o}::*; ") })));
+    // Walked so, 10 take a minute and a half, and the test fails; 24 never end.
+    assert_eq!(soon("10 modules", all(10) + "pub use m0::*; pub struct Here;"), Ok(vec!["Here".into()]));
     assert_eq!(soon("24 modules", all(24) + "pub use m0::*; pub struct Here;"), Ok(vec!["Here".into()]));
     assert_eq!(soon("24 modules, one with the name", all(24) + "pub mod last { pub struct Nowhere; } pub use m0::*; pub use last::*;").map(|n| n.len()), Ok(1));
     let e = soon("200 modules", all(200).replace("impl Nowhere", "impl m1::Nowhere"));
@@ -286,11 +287,11 @@ fn a_large_file_is_read_in_the_time_that_its_size_needs() {
 #[test]
 fn quotes_that_nothing_closes_are_read_soon() {
     for (what, code) in [("strings", "\"\\".repeat(1 << 20)), ("characters", "'\\".repeat(1 << 20)), ("raw strings", "r#\"".repeat(1 << 20)), ("comments", "/*".repeat(1 << 20)), ("proofs", "ghost x = { «{- \"\\\n".repeat(1 << 17))] {
-        let start = std::time::Instant::now();
-        assert_eq!(joined(lex(&code)), code);
-        assert_eq!(joined(lex_antt(&code)), code);
-        rack_source::shows_tests(code.as_bytes());
-        assert!(start.elapsed() < SOON, "{what} took {:?}", start.elapsed());
+        cpu::within(SOON, what, || {
+            assert_eq!(joined(lex(&code)), code);
+            assert_eq!(joined(lex_antt(&code)), code);
+            rack_source::shows_tests(code.as_bytes());
+        });
     }
 }
 

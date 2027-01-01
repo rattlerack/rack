@@ -4,6 +4,8 @@ use std::collections::BTreeMap;
 
 use rack_source::{Allowance, Held, HeldFunction, Source, read_allowances, read_held};
 
+mod cpu;
+
 fn held(of: &[(&str, &str)]) -> Held {
     let files: BTreeMap<String, String> = of.iter().map(|(p, t)| (p.to_string(), t.to_string())).collect();
     read_held(Source { name: "x", files: &files, program: false, tests: false }).unwrap()
@@ -114,12 +116,12 @@ fn a_bound_of_the_crates_own_by_that_name_is_a_contract() {
 // The files may be anybody's.
 #[test]
 fn specs_and_clauses_that_are_made_to_be_slow_are_read_soon() {
-    let start = std::time::Instant::now();
     let many = |word: &str| word.repeat(200_000);
-    for specs in [many("from "), many("from a use b "), format!("{}{}", ENDING.1, many("endless, "))] {
-        says("ensures ends { result.left < specs.endless }", &[("specs/Lib.antt", &specs)]);
-    }
-    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+    cpu::within(std::time::Duration::from_secs(20), "they", || {
+        for specs in [many("from "), many("from a use b "), format!("{}{}", ENDING.1, many("endless, "))] {
+            says("ensures ends { result.left < specs.endless }", &[("specs/Lib.antt", &specs)]);
+        }
+    });
 }
 
 #[test]
