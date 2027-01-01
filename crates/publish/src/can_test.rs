@@ -344,6 +344,38 @@ fn test_a_build_script_brings_the_files_that_it_may_read() {
     assert_eq!(states(&read_project(&dir).unwrap().tree), [("c/new.c".to_string(), FileState::NotCommitted)]);
 }
 
+// What a can has for its build script alone and cannot hold by its name is left out and named, from the folder and from the commit alike. The compiler
+// reads the sources, so one of such a name refuses the can as ever.
+#[test]
+fn test_a_file_that_a_build_script_may_read_and_no_can_holds_is_left_out_and_named() {
+    let home = Home::new("extent-names");
+    let toolchain = new_toolchain("0.1.0");
+    let plain = lib_tree(&toolchain.manifest, "hexbite", "1.0.0", &[]);
+    let dir = committed_can(&home, "", &plain);
+    write_file(&dir.join("build.rt"), b"fn main() {}\n");
+    std::fs::remove_file(dir.join("run")).unwrap();
+    let odd = ["src/a b.bin", "tests/data+/x.json", "tests/n_number_+1.json", "tests/n_trailing_#.json"];
+    for path in odd.iter().chain(&["tests/plain.json"]) {
+        write_file(&dir.join(path), path.as_bytes());
+    }
+    let p = read_project(&dir).unwrap();
+    let extra: Vec<_> = p.tree.files.iter().map(|f| f.path.as_str()).filter(|path| plain.get(path).is_none()).collect();
+    assert_eq!(extra, ["CONTRIBUTING.md", "build.rt", "conformance/cases.bin", "conformance/run.sh", "tests/plain.json"]);
+    let told = |all: &[NotHeld]| all.iter().map(NotHeld::told).collect::<Vec<_>>();
+    assert_eq!(told(&p.not_held), odd.map(|path| format!("{path} has a name that no can holds, so a build script that reads it does not find it: each part of a path is ASCII letters, digits, '.', '_' and '-'")));
+    check_files(&p.tree).unwrap();
+    // The commit has the same can, and the same is said of it.
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-qm", "data"]);
+    assert!(matches!(compare_with_commit(&dir, &p.tree).unwrap(), Compared::Commit { differences, .. } if differences.is_empty()));
+    let authored = Git::new(&dir).authored("HEAD", ".", false).unwrap();
+    assert_eq!(told(&authored.not_held), told(&p.not_held));
+
+    write_file(&dir.join("src/a+b.rt"), b"// source\n");
+    let e = check_files(&read_project(&dir).unwrap().tree).unwrap_err();
+    assert!(rule_of(&e) == RULE_FILES && e.text("file") == Some("src/a+b.rt"), "{e}");
+}
+
 // Files of terms are the can's with a build script and without one, whatever licence rack.toml declares. Those of a library in a folder below are
 // files like any other there.
 #[test]

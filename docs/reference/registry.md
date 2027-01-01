@@ -156,11 +156,13 @@ folder in it:
   `src/main.rs` for a program, which may have [more in `src/bin/`](cli.md#several-programs-in-one-package), or all of them there;
 - every `.antt` file under `specs/`, `proofs/` and `lemmas/`, and under those of a program in `src/bin/NAME/`;
 - with a [build script](cli.md#build-scripts), `build.rt` and every other file that git has or would add, of any kind and in the folders above too: but for
-  `rack.lock`, and a `BUILD` or `BUILD.bazel` among the sources, which is refused. In no repository, every such file there is.
+  `rack.lock`, a file with a name that no can holds, and a `BUILD` or `BUILD.bazel` among the sources, which is refused. In no repository, every such file there is.
 
 Nothing else is packed, and no setting changes that. A subfolder with a `rack.toml` of its own is another project,
 and not in this one's can. No hidden file is ever in a can, and the archive marks no file as executable. What lies among these files and is not packed, each command names with the reason: a hidden
-file, and without a build script what is no source in the folders above, such as `specs/README.md`. Where the source takes files in, by `include!`, `include_str!` or `include_bytes!`, a file that is
+file, without a build script what is no source in the folders above, such as `specs/README.md`, and with one each file that only the script could read and whose path has other characters than ASCII letters,
+digits, `.`, `_`, `-` and `/`, such as `tests/n_+1.json`. A build script that reads such a file does not find it: give the file another name then. A source file with such a name is refused (`files`).
+Where the source takes files in, by `include!`, `include_str!` or `include_bytes!`, a file that is
 no source is refused (`files`) instead, since it may be one of them: a build script, which may do nothing, brings it into the can. A root file or folder whose name differs only in case from
 one of these is refused (`files`), since some filesystems would take it for that one.
 
