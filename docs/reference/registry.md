@@ -156,12 +156,12 @@ folder in it:
   `src/main.rs` for a program, which may have [more in `src/bin/`](cli.md#several-programs-in-one-package), or all of them there;
 - every `.antt` file under `specs/`, `proofs/` and `lemmas/`, and under those of a program in `src/bin/NAME/`;
 - with a [build script](cli.md#build-scripts), `build.rt` and every other file that git has or would add, of any kind and in the folders above too: but for
-  `rack.lock`, a file with a name that no can holds, and a `BUILD` or `BUILD.bazel` among the sources, which is refused. In no repository, every such file there is.
+  `rack.lock`, a file with [a name that no can holds](#names-of-files), and a `BUILD` or `BUILD.bazel` among the sources, which is refused. In no repository, every such file there is.
 
 Nothing else is packed, and no setting changes that. A subfolder with a `rack.toml` of its own is another project,
 and not in this one's can. No hidden file is ever in a can, and the archive marks no file as executable. What lies among these files and is not packed, each command names with the reason: a hidden
-file, without a build script what is no source in the folders above, such as `specs/README.md`, and with one each file that only the script could read and whose path has other characters than ASCII letters,
-digits, `.`, `_`, `-` and `/`, such as `tests/n_+1.json`. A build script that reads such a file does not find it: give the file another name then. A source file with such a name is refused (`files`).
+file, without a build script what is no source in the folders above, such as `specs/README.md`, and with one each file that only the script could read and whose path [no can holds](#names-of-files),
+such as `tests/n_+1.json`. A build script that reads such a file does not find it: give the file another name then. A source file with such a name is refused (`files`).
 Where the source takes files in, by `include!`, `include_str!` or `include_bytes!`, a file that is
 no source is refused (`files`) instead, since it may be one of them: a build script, which may do nothing, brings it into the can. A root file or folder whose name differs only in case from
 one of these is refused (`files`), since some filesystems would take it for that one.
@@ -171,6 +171,11 @@ file. It reads git's objects, so neither git's index nor its settings hide a dif
 file that differs, is not committed, or is committed but missing is refused (`uncommitted`), and so is a
 repository with no commit. A repository when git is not installed fails with `UNSUPPORTED_HOST` (exit 3). A
 project in no repository is packed as it is, and rack says so.
+
+### Names of files
+
+Each part of a path in a can, a folder's name too, is 1 to 128 ASCII letters, digits, `.`, `_` and `-`, and begins with a letter, a digit or `_`. No can holds a file with another name, such as `n_+1.json` or `-x.json`.
+A path has at most 240 bytes.
 
 ### What a can's functions may do
 
@@ -437,7 +442,7 @@ A named file that is not there, is a link or a folder, or is one that no can hol
 
 rack shows these files and the licence that `rack.toml` declares, and compares neither with the other. What the files say is the author's to answer for, and no can is refused for what they say. A can without
 a licence file is taken too, and `rack can list` and `rack can prepare` say that it has none. What a can cannot hold is left out and named with the reason: a link, a file of more than 4 MiB, a `BUILD`
-file, a name with other characters than ASCII letters, digits, `.`, `_` and `-`, and a name that differs only in case from another's.
+file, a [name that no can holds](#names-of-files), and a name that differs only in case from another's.
 
 ### What a licence asks
 

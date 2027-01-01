@@ -123,8 +123,11 @@ pub(crate) fn miscased(top: &str) -> Option<&'static str> {
     ROOT_FILES.into_iter().chain(SOURCE_FOLDERS).find(|n| *n != top && n.eq_ignore_ascii_case(top))
 }
 
-/// One segment of a can path: ASCII letters, digits, '.', '_' and '-', not starting with
-/// '.', at most 128 bytes, so that no file is hidden and no name is spelled two ways.
+/// What [`plain_segment`] holds a path to, in words.
+const PLAIN: &str = "each part of a path is 1 to 128 ASCII letters, digits, '.', '_' and '-', and begins with a letter, a digit or '_'";
+
+/// One segment of a can path: ASCII letters, digits, '.', '_' and '-', starting with a letter, a digit or
+/// '_', at most 128 bytes, so that no file is hidden and no name is spelled two ways.
 fn plain_segment(s: &str) -> bool {
     let b = s.as_bytes();
     !b.is_empty()
@@ -139,14 +142,14 @@ pub(crate) fn unnameable(p: &str) -> Option<String> {
     let segments: Vec<&str> = p.split('/').collect();
     let is_read = in_can(p) && (segments.len() == 1 || terms(p).is_some() || check_source(p, &segments).is_ok());
     (!is_read && !segments.iter().all(|s| plain_segment(s)))
-        .then(|| "has a name that no can holds, so a build script that reads it does not find it: each part of a path is ASCII letters, digits, '.', '_' and '-'".into())
+        .then(|| "has a name that no can holds, so a build script that reads it does not find it: ".to_string() + PLAIN)
 }
 
 /// Why a can cannot hold a file of terms of this size at a path, if it cannot: it is then left out and named, and refuses no can.
 pub(crate) fn unfit(path: &str, size: u64) -> Option<String> {
     let parts: Vec<&str> = path.split('/').collect();
     if !parts.iter().all(|s| plain_segment(s)) {
-        Some("has a name that no can holds: each part of a path is ASCII letters, digits, '.', '_' and '-'".into())
+        Some(format!("has a name that no can holds: {PLAIN}"))
     } else if begins_package(parts[parts.len() - 1]) {
         Some("is a file of Bazel's".into())
     } else if path.len() > MAX_PATH_BYTES {
@@ -245,7 +248,7 @@ pub fn check_path(p: &str, script: bool) -> Result<()> {
         return Err(policy_error(
             RULE_FILES,
             p,
-            format!("{} is not a plain can path: each part must be ASCII letters, digits, '.', '_' or '-', not starting with '.'", go_quote(p)),
+            format!("{} is not a plain can path: {PLAIN}", go_quote(p)),
         ));
     }
     if script || terms(p).is_some() {

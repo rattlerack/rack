@@ -354,7 +354,8 @@ fn test_a_file_that_a_build_script_may_read_and_no_can_holds_is_left_out_and_nam
     let dir = committed_can(&home, "", &plain);
     write_file(&dir.join("build.rt"), b"fn main() {}\n");
     std::fs::remove_file(dir.join("run")).unwrap();
-    let odd = ["src/a b.bin", "tests/data+/x.json", "tests/n_number_+1.json", "tests/n_trailing_#.json"];
+    let long = format!("tests/{}", "l".repeat(129));
+    let odd = ["src/a b.bin", "tests/-x.json", "tests/data+/x.json", long.as_str(), "tests/n_number_+1.json", "tests/n_trailing_#.json"];
     for path in odd.iter().chain(&["tests/plain.json"]) {
         write_file(&dir.join(path), path.as_bytes());
     }
@@ -362,7 +363,7 @@ fn test_a_file_that_a_build_script_may_read_and_no_can_holds_is_left_out_and_nam
     let extra: Vec<_> = p.tree.files.iter().map(|f| f.path.as_str()).filter(|path| plain.get(path).is_none()).collect();
     assert_eq!(extra, ["CONTRIBUTING.md", "build.rt", "conformance/cases.bin", "conformance/run.sh", "tests/plain.json"]);
     let told = |all: &[NotHeld]| all.iter().map(NotHeld::told).collect::<Vec<_>>();
-    assert_eq!(told(&p.not_held), odd.map(|path| format!("{path} has a name that no can holds, so a build script that reads it does not find it: each part of a path is ASCII letters, digits, '.', '_' and '-'")));
+    assert_eq!(told(&p.not_held), odd.map(|path| format!("{path} has a name that no can holds, so a build script that reads it does not find it: each part of a path is 1 to 128 ASCII letters, digits, '.', '_' and '-', and begins with a letter, a digit or '_'")));
     check_files(&p.tree).unwrap();
     // The commit has the same can, and the same is said of it.
     git(&dir, &["add", "-A"]);
@@ -793,7 +794,7 @@ fn test_what_a_can_cannot_hold_is_left_out_and_named() {
     assert_eq!(p.from_root, ["LICENSE"]);
     let mut said = told(&p.not_held);
     said.sort();
-    let name = "has a name that no can holds: each part of a path is ASCII letters, digits, '.', '_' and '-'";
+    let name = "has a name that no can holds: each part of a path is 1 to 128 ASCII letters, digits, '.', '_' and '-', and begins with a letter, a digit or '_'";
     assert_eq!(said, [
         "AUTHORS has 4194305 bytes, more than 4194304".to_string(),
         "Copying differs only in case from COPYING".into(),
