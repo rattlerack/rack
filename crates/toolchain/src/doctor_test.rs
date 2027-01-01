@@ -359,7 +359,7 @@ fn a_build_without_limits_has_what_the_machine_gives() {
 
 // The disk check asks for what a toolchain and a checked build need (section 1.3: 15 GiB free), not
 // more: an install takes 4.4 GiB with its cached archive, replacing a toolchain holds two at
-// once, and a build of the smallest crate writes 4.3 GiB while it runs.
+// once, and a build of the smallest crate writes 0.9 GiB while it runs, or 4.3 with an older toolchain.
 #[test]
 fn doctor_disk_is_what_an_install_needs() {
     for (free, pass) in [(15u64 << 30, true), ((15 << 30) - 1, false), (4 << 30, false), (200 << 30, true)] {

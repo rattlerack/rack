@@ -37,7 +37,8 @@ pub const HOST_MEMORY_GIB: u64 = 12;
 pub const MIN_MEMORY_BYTES: u64 = 11 << 30;
 /// The disk section 1.3 asks for, counting what rack already holds: free space and its installed
 /// toolchains and cache together. A toolchain takes 4.4 GiB installed with its archive in the cache, what quick checks prepare of
-/// it 1.1 GiB, and a build from nothing of the smallest crate writes 4.3 GiB while it runs (toolchain 0.27.376). The rest is for larger ones, and
+/// it 1.1 GiB, and a build from nothing of the smallest crate writes 0.9 GiB while it runs (toolchain 0.33.440; 4.3 GiB with 0.27.376, which keeps
+/// each proof's cache to the end). The rest is for larger ones, and
 /// what they leave. Replacing a toolchain holds two at once, for which it has room too.
 pub const HOST_FREE_GIB: u64 = 15;
 /// [`HOST_FREE_GIB`] in bytes: free and held by rack together.

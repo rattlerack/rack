@@ -319,7 +319,7 @@ it needs rack 0.337 or newer, and [an older rack refuses a published can that ha
 ### A full disk
 
 While it runs, a build writes what it makes of every crate, and the files of its tests, on the disk that the message names. For the smallest crate, proved from nothing, that
-is about 4.5 GB, and for a large one 10 GB or more. All of it goes when the build ends. `scratchLeft` in the message is the fewest bytes that were free.
+is about 1 GB with Rattle toolchain 0.33.440 and 4.5 GB with 0.27.376, and a larger crate writes more. All of it goes when the build ends. `scratchLeft` in the message is the fewest bytes that were free.
 
 - Free some room on that disk, and run the command again. [`rack cache prune`](../reference/cli.md#what-rack-keeps-and-clears) removes what rack no longer needs.
 - On Linux, set `XDG_CACHE_HOME` to a folder on a larger disk: all of rack's cache is then there.
