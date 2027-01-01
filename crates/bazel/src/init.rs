@@ -3,7 +3,7 @@
 //! declared files, and exits with the command's status.
 
 use std::collections::BTreeMap;
-use std::ffi::{CStr, CString};
+use std::ffi::{CStr, CString, OsString};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::os::fd::FromRawFd;
@@ -407,26 +407,36 @@ fn of_entry(name: &str, path: &Path, done: &str) -> impl FnOnce(io::Error) -> io
     }
 }
 
-/// The entries of the folder `dir`, which the export calls `name`, a `/` at its end or not.
-fn entries(dir: &Path, name: &str) -> io::Result<Vec<fs::DirEntry>> {
-    fs::read_dir(dir).and_then(Iterator::collect).map_err(of_entry(name.trim_end_matches('/'), dir, "read"))
+/// An entry of a folder: its name, its path and what it is itself, a link not followed.
+type Entry = (OsString, PathBuf, fs::FileType);
+
+/// The entries of the folder `dir`, which the export calls `name`, a `/` at its end or not. The folder is closed again: a
+/// [`fs::DirEntry`] would keep it open, and folders in each other, or a loop of links, more of them than a process may have.
+fn entries(dir: &Path, name: &str) -> io::Result<Vec<Entry>> {
+    let name = name.trim_end_matches('/');
+    let found: Vec<_> = fs::read_dir(dir).and_then(Iterator::collect).map_err(of_entry(name, dir, "read"))?;
+    found.into_iter().map(|e| {
+        let (file, path) = (e.file_name(), e.path());
+        let kind = e.file_type().map_err(of_entry(&format!("{name}/{}", file.to_string_lossy()), &path, "read"))?;
+        Ok((file, path, kind))
+    }).collect()
 }
 
 /// Exports each folder below `dir`, at `rel` in it, whose path ends with one of the suffixes.
 fn gather_folders<W: Write>(at: &Inside, tw: &mut tar::Builder<W>, dir: &Path, rel: &str, g: &Gather, count: &mut usize) -> io::Result<()> {
     let mut entries = entries(dir, &format!("{GATHERED}/{rel}"))?;
-    entries.sort_by_key(|e| e.file_name());
-    for e in entries {
-        // Of the entry itself: a link to a folder is none.
-        if !e.file_type().map_err(of_entry(&Path::new(GATHERED).join(rel).join(e.file_name()).to_string_lossy(), &e.path(), "read"))?.is_dir() {
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    for (name, path, kind) in entries {
+        // A link to a folder is none.
+        if !kind.is_dir() {
             continue;
         }
-        let name = e.file_name().into_string().map_err(|n| io::Error::other(format!("{} is not a name rack exports", n.to_string_lossy())))?;
+        let name = name.into_string().map_err(|n| io::Error::other(format!("{} is not a name rack exports", n.to_string_lossy())))?;
         let rel = if rel.is_empty() { name } else { format!("{rel}/{name}") };
         if g.suffixes.iter().any(|suffix| rel.ends_with(suffix.as_str())) {
-            gather_files(at, tw, &e.path(), &rel, g.most, count)?;
+            gather_files(at, tw, &path, &rel, g.most, count)?;
         } else {
-            gather_folders(at, tw, &e.path(), &rel, g, count)?;
+            gather_folders(at, tw, &path, &rel, g, count)?;
         }
     }
     Ok(())
@@ -434,15 +444,14 @@ fn gather_folders<W: Write>(at: &Inside, tw: &mut tar::Builder<W>, dir: &Path, r
 
 /// Exports all that a gathered folder holds, `dir` at `rel`.
 fn gather_files<W: Write>(at: &Inside, tw: &mut tar::Builder<W>, dir: &Path, rel: &str, most: usize, count: &mut usize) -> io::Result<()> {
-    for file in entries(dir, &format!("{GATHERED}/{rel}"))? {
+    for (name, path, kind) in entries(dir, &format!("{GATHERED}/{rel}"))? {
         *count += 1;
         if *count > most {
             return Err(io::Error::other(format!("there are more than {most} files to gather")));
         }
-        let name = file.file_name().into_string().map_err(|n| io::Error::other(format!("{} is not a name rack exports", n.to_string_lossy())))?;
+        let name = name.into_string().map_err(|n| io::Error::other(format!("{} is not a name rack exports", n.to_string_lossy())))?;
         let rel = format!("{rel}/{name}");
-        let (path, to) = (file.path(), format!("{GATHERED}/{rel}"));
-        let kind = file.file_type().map_err(of_entry(&to, &path, "read"))?;
+        let to = format!("{GATHERED}/{rel}");
         if kind.is_dir() {
             gather_files(at, tw, &path, &rel, most, count)?;
         } else if kind.is_file() {
@@ -460,15 +469,15 @@ fn gather_files<W: Write>(at: &Inside, tw: &mut tar::Builder<W>, dir: &Path, rel
 #[allow(clippy::too_many_arguments)]
 fn export_folder<W: Write>(at: &Inside, tw: &mut tar::Builder<W>, to: &str, dir: &Path, rel: &str, links: &mut BTreeMap<String, String>, count: &mut usize) -> io::Result<()> {
     let mut entries = entries(dir, &format!("{to}/{rel}"))?;
-    entries.sort_by_key(|e| e.file_name());
-    for e in entries {
+    entries.sort_by(|a, b| a.0.cmp(&b.0));
+    for (name, path, _) in entries {
         *count += 1;
         if *count > MAX_EXPORTED {
             return Err(io::Error::other(format!("{to} holds more than {MAX_EXPORTED} files")));
         }
-        let name = e.file_name().into_string().map_err(|n| io::Error::other(format!("{} is not a name rack exports", n.to_string_lossy())))?;
+        let name = name.into_string().map_err(|n| io::Error::other(format!("{} is not a name rack exports", n.to_string_lossy())))?;
         let rel = if rel.is_empty() { name } else { format!("{rel}/{name}") };
-        let (path, name) = (e.path(), format!("{to}/{rel}"));
+        let name = format!("{to}/{rel}");
         let resolved = fs::canonicalize(&path).map_err(of_entry(&name, &path, "resolved"))?;
         if let Some(known) = at.known(&resolved) {
             links.insert(rel, known.to_string_lossy().into_owned());
