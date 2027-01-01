@@ -133,6 +133,15 @@ fn plain_segment(s: &str) -> bool {
         && b[1..].iter().all(|&c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
 }
 
+/// Why a can with a build script goes without a file that it has for the script's sake alone, if it does: no can holds a file of this name. One that
+/// the compiler or Bazel reads is not left out, and [`check_path`] refuses it.
+pub(crate) fn unnameable(p: &str) -> Option<String> {
+    let segments: Vec<&str> = p.split('/').collect();
+    let is_read = in_can(p) && (segments.len() == 1 || terms(p).is_some() || check_source(p, &segments).is_ok());
+    (!is_read && !segments.iter().all(|s| plain_segment(s)))
+        .then(|| "has a name that no can holds, so a build script that reads it does not find it: each part of a path is ASCII letters, digits, '.', '_' and '-'".into())
+}
+
 /// Why a can cannot hold a file of terms of this size at a path, if it cannot: it is then left out and named, and refuses no can.
 pub(crate) fn unfit(path: &str, size: u64) -> Option<String> {
     let parts: Vec<&str> = path.split('/').collect();

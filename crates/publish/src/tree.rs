@@ -12,7 +12,7 @@ use std::process::Command;
 use rack_failure::{Code, Error, Result};
 use rack_schema::{EntryVersion, ROOT_FOLDER};
 
-use crate::policy::{MAX_FILE_BYTES, MAX_FILES, MAX_TREE_BYTES, RULE_FILES, RULE_LIMITS, RULE_SOURCE, Extent, is_stray, leave_strays, miscased, named_in, place_named, place_of_named, policy_error, unfit};
+use crate::policy::{MAX_FILE_BYTES, MAX_FILES, MAX_TREE_BYTES, RULE_FILES, RULE_LIMITS, RULE_SOURCE, Extent, is_stray, leave_strays, miscased, named_in, place_named, place_of_named, policy_error, unfit, unnameable};
 use crate::recipe::{Name, Origin, given};
 
 /// One file of a can's source tree, by its path relative to the can's root.
@@ -240,6 +240,14 @@ impl Sieve {
         Ok(())
     }
 
+    /// Leaves out a file that the can has for its build script alone and cannot hold by its name. Whether it did.
+    pub fn unnameable(&mut self, path: &str) -> bool {
+        let why = unnameable(path);
+        let left = why.is_some();
+        why.into_iter().for_each(|why| self.leave(path, why));
+        left
+    }
+
     /// Leaves out what is hidden in a folder that the can has.
     pub fn hidden(&mut self, path: &str) {
         if self.not_held.last().is_none_or(|n| n.path != path) {
@@ -403,7 +411,7 @@ impl Git {
         for e in here {
             if let Some(hidden) = extent.hidden(&e.path) {
                 sieve.hidden(hidden);
-            } else if extent.has(&e.path) && (rack_licenses::terms(&e.path).is_none() || sieve.holds(&e.path, self.size_of(&e)?)) {
+            } else if extent.has(&e.path) && !(extent.has_script() && sieve.unnameable(&e.path)) && (rack_licenses::terms(&e.path).is_none() || sieve.holds(&e.path, self.size_of(&e)?)) {
                 kept.push(e);
             }
         }

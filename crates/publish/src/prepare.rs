@@ -106,8 +106,8 @@ fn given_by_root(root: &Path, here: &Tree) -> Result<(Vec<File>, Vec<NotHeld>)> 
     Ok((top.files.into_iter().filter(|f| is_given(&f.path)).collect(), not_held))
 }
 
-/// Reads those files below a folder that `wanted` names, but for what is hidden, for files of terms that a can cannot hold, and without a build `script` for
-/// what is no source in the can's folders. These are given beside them.
+/// Reads those files below a folder that `wanted` names, but for what is hidden, for files of terms that a can cannot hold, without a build `script` for
+/// what is no source in the can's folders, and with one for what only it may read and no can holds by its name. These are given beside them.
 fn read_held(dir: &Path, at_root: bool, script: bool, wanted: &dyn Fn(&str) -> bool) -> Result<(Tree, Vec<NotHeld>)> {
     let (sieve, strays) = (std::cell::RefCell::new(Sieve::new(at_root)), std::cell::RefCell::new(Vec::new()));
     let skip = |rel: &str| {
@@ -122,8 +122,12 @@ fn read_held(dir: &Path, at_root: bool, script: bool, wanted: &dyn Fn(&str) -> b
         if !wanted(rel) {
             return true;
         }
-        if !script && is_stray(rel) && !fs::symlink_metadata(dir.join(rel)).is_ok_and(|meta| meta.is_dir()) {
+        let is_folder = || fs::symlink_metadata(dir.join(rel)).is_ok_and(|meta| meta.is_dir());
+        if !script && is_stray(rel) && !is_folder() {
             strays.borrow_mut().push(rel.to_string());
+            return true;
+        }
+        if script && !is_folder() && sieve.borrow_mut().unnameable(rel) {
             return true;
         }
         let Some(meta) = terms(rel).and_then(|_| fs::symlink_metadata(dir.join(rel)).ok()).filter(|meta| !meta.is_dir()) else { return false };
