@@ -25,7 +25,7 @@ test('a Mac is given the commands of the install page', () => {
 test('the README gives the commands of the install page for each system, before its warnings', () => {
 	const readme = textOf('README.md'), install = readme.indexOf('\n## Install\n'), warnings = readme.indexOf('\n> **');
 	assert.ok(install > 0 && install < warnings, 'the warnings come after the section Install');
-	const [, mac, linux] = /^On a Mac ([\s\S]*?)^On Ubuntu ([\s\S]*?)^`rack setup` installs /m.exec(readme.slice(install, warnings));
+	const [, mac, linux] = /^### On a Mac\n([\s\S]*?)^### On Ubuntu and Debian\n([\s\S]*?)^### /m.exec(readme.slice(install, warnings));
 	assert.deepEqual(blocksOf(mac), onAMac());
 	assert.deepEqual(commandsOf(blocksOf(linux)), APT);
 	// What is pasted after an install, in one block with it, answers what Homebrew or apt asks.

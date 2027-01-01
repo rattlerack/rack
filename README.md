@@ -1,10 +1,12 @@
 # rack
 
-rack is a community-made package manager and build tool for [Rattle](https://rattlerack.com/docs/explanation/what-is-rattle), Anthropic's
-research language for programs with checked proofs. With it come a prebuilt, pinned Rattle toolchain, a registry of Rattle crates, and Bazel
+rack is a community-made package manager and build tool for [Rattle](https://rattlerack.com/docs/explanation/what-is-rattle) on Mac and Linux,
+Anthropic's research language for programs with checked proofs. With it come a prebuilt, pinned Rattle toolchain, a registry of Rattle crates, and Bazel
 builds that check your proofs.
 
 ## Install
+
+### On a Mac
 
 On a Mac with Apple silicon and macOS 27 or later, with [Homebrew](https://brew.sh), which may ask whether to trust
 `rattlerack/tap/rack`: press `y`.
@@ -16,6 +18,8 @@ brew install rattlerack/tap/rack
 ```sh
 rack setup
 ```
+
+### On Ubuntu and Debian
 
 On Ubuntu 24.04, Debian 12 or Debian 13, on x86-64. If you are root, leave `sudo` out.
 
@@ -36,6 +40,8 @@ systemctl --user start dbus.socket
 rack setup
 ```
 
+### Your first program
+
 `rack setup` installs the Rattle toolchain, prebuilt. Open a new shell after it, then make, build and run a first program:
 
 ```sh
@@ -46,7 +52,8 @@ rack build
 rack run
 ```
 
-`rack build` checks the program's proofs before there is an executable.
+`rack build` checks the program's proofs before there is an executable. The first build takes about a minute on Linux, and five to
+eight minutes on a Mac.
 
 **[Install Rattle on Linux and macOS](https://rattlerack.com/install)** · [Tutorial](https://rattlerack.com/docs/tutorials/first-program) ·
 [Rattle crates](https://rattlerack.com/cans) · [Documentation](https://rattlerack.com/docs)
