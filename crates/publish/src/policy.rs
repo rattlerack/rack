@@ -289,8 +289,8 @@ fn check_case(t: &Tree) -> Result<()> {
     Ok(())
 }
 
-/// Whether the compiler, Bazel or the registry reads a file, and not a build script alone.
-fn is_read_as_text(p: &str) -> bool {
+/// Whether the compiler, Bazel or the registry reads a file of a can, and not a build script alone: that file is text.
+pub fn is_read_as_text(p: &str) -> bool {
     terms(p).is_none() && (ROOT_FILES.contains(&p) || p == SCRIPT_FILE || [".rt", ".rs", ".antt"].iter().any(|ending| p.ends_with(ending)))
 }
 

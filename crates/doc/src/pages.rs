@@ -16,6 +16,9 @@ pub struct Subject {
     pub version: String,
     /// Its files, by path from its folder.
     pub files: BTreeMap<String, String>,
+    /// How many bytes each of its files has that is no text, by path too.
+    pub others: BTreeMap<String, usize>,
+    /// It is a program. One that is published has no reference: it may be several programs, and no other crate can use what they declare.
     pub program: bool,
     /// Show its private items too.
     pub private: bool,
@@ -23,6 +26,17 @@ pub struct Subject {
     pub dependencies: BTreeMap<String, String>,
     /// Where its files are published: `https://github.com/OWNER/REPO`, the commit, and its folder there or `.`.
     pub published: Option<(String, String, String)>,
+}
+
+impl Subject {
+    fn has_reference(&self) -> bool {
+        !self.program || self.published.is_none()
+    }
+
+    /// The path of each of its files, in order, and how many bytes it has.
+    fn sizes(&self) -> BTreeMap<&str, usize> {
+        self.files.iter().map(|(file, text)| (file.as_str(), text.len())).chain(self.others.iter().map(|(file, size)| (file.as_str(), *size))).collect()
+    }
 }
 
 /// A crate whose source cannot be read.
@@ -35,7 +49,8 @@ pub struct Unshown {
 
 struct Shown {
     subject: Subject,
-    source: Crate,
+    /// What its source declares, where it has a reference.
+    source: Option<Crate>,
     modules: Vec<Module>,
     /// The id on the reference page of each item that it shows.
     ids: BTreeMap<Declaration, String>,
@@ -83,8 +98,9 @@ impl Shelf {
     pub fn new(place: Place, subjects: Vec<Subject>) -> Result<Shelf, Unshown> {
         let mut shown = BTreeMap::new();
         for subject in subjects {
-            let source = read_crate(Source { name: &subject.name, files: &subject.files, program: subject.program, tests: false }).map_err(|unread| Unshown { name: subject.name.clone(), version: subject.version.clone(), unread })?;
-            let modules = source.view(subject.private);
+            let read = || read_crate(Source { name: &subject.name, files: &subject.files, program: subject.program, tests: false }).map_err(|unread| Unshown { name: subject.name.clone(), version: subject.version.clone(), unread });
+            let source = subject.has_reference().then(read).transpose()?;
+            let modules = source.as_ref().map_or_else(Vec::new, |s| s.view(subject.private));
             let mut ids = BTreeMap::new();
             for m in &modules {
                 for i in &m.items {
@@ -99,7 +115,7 @@ impl Shelf {
 
     /// Every page of a crate, and the file each is in.
     pub fn pages(&self) -> impl Iterator<Item = (&Subject, Page<'_>)> {
-        self.shown.values().flat_map(|s| [Page::Reference, Page::Files].into_iter().chain(s.subject.files.keys().map(|f| Page::File(f))).map(move |p| (&s.subject, p)))
+        self.shown.values().flat_map(|s| [Page::Reference, Page::Files].into_iter().chain(s.subject.sizes().into_keys().map(Page::File)).map(move |p| (&s.subject, p)))
     }
 
     fn get(&self, name: &str, version: &str) -> Option<&Shown> {
@@ -120,7 +136,7 @@ impl Shelf {
     /// The item that a path of another crate leads to: its crate, and its id there.
     fn elsewhere(&self, from: &Shown, path: &[String], depth: usize) -> Option<(&Shown, &str)> {
         let to = self.get(&path[0], from.subject.dependencies.get(&path[0])?)?;
-        match to.source.target(0, &path[1..], &Generics::default())? {
+        match to.source.as_ref()?.target(0, &path[1..], &Generics::default())? {
             Target::Own(d) => Some((to, to.ids.get(&d)?)),
             Target::Other(next) if depth > 0 => self.elsewhere(to, &next, depth - 1),
             Target::Other(_) => None,
@@ -151,7 +167,7 @@ impl Leads for Declared<'_> {
     }
 
     fn item(&self, path: &[String]) -> Option<String> {
-        match self.at.of.source.target(self.home, path, self.generics)? {
+        match self.at.of.source.as_ref()?.target(self.home, path, self.generics)? {
             Target::Own(d) if Some(d) == self.own => None,
             Target::Own(d) => self.at.of.ids.get(&d).map(|id| self.at.to(&self.at.of.subject, Page::Reference, id)),
             Target::Other(path) => self.at.shelf.elsewhere(self.at.of, &path, 8).map(|(to, id)| self.at.to(&to.subject, Page::Reference, id)),
@@ -205,6 +221,10 @@ impl At<'_> {
     fn reference(&self) -> Html {
         let modules = &self.of.modules;
         let mut out = Html::new();
+        if self.of.source.is_none() {
+            out.markup("<p>This crate is a program. It has no reference, since no other crate can use what it declares.</p>\n");
+            return out;
+        }
         out.markup("<div class=\"columns docs\">\n<nav class=\"side\" aria-label=\"Contents\"><details open><summary>Contents</summary><ul>");
         for m in modules {
             let path = m.path.join("::");
@@ -343,18 +363,26 @@ impl At<'_> {
     fn files(&self) -> Html {
         let mut out = Html::new();
         out.markup("<ul class=\"files\">");
-        for (file, text) in &self.of.subject.files {
-            out.markup("<li><a href=\"").text(&self.to(&self.of.subject, Page::File(file), "")).markup("\">").text(file).markup("</a> <span class=\"small\">").text(&size(text.len())).markup("</span></li>");
+        for (file, bytes) in self.of.subject.sizes() {
+            out.markup("<li><a href=\"").text(&self.to(&self.of.subject, Page::File(file), "")).markup("\">").text(file).markup("</a> <span class=\"small\">").text(&size(bytes)).markup("</span></li>");
         }
         out.markup("</ul>\n");
         out
     }
 
     fn file(&self, file: &str) -> Html {
-        let text = &self.of.subject.files[file];
-        let language = Language::named(file.rsplit_once('.').map_or("", |(_, e)| e));
         let mut out = Html::new();
-        out.markup("<h2 class=\"path\"><a href=\"").text(&self.to(&self.of.subject, Page::Files, "")).markup("\">Files</a> / ").text(file).markup("</h2>\n<pre class=\"source\"><code>");
+        out.markup("<h2 class=\"path\"><a href=\"").text(&self.to(&self.of.subject, Page::Files, "")).markup("\">Files</a> / ").text(file).markup("</h2>\n");
+        let Some(text) = self.of.subject.files.get(file) else {
+            out.markup("<p>This file is not text, so it is not shown here. It has ").text(&size(self.of.subject.others[file])).markup(".");
+            if let Some(to) = self.authored("", file) {
+                out.markup(" <a href=\"").text(&to).markup("\" rel=\"nofollow ugc\">See it in the crate’s repository</a>.");
+            }
+            out.markup("</p>\n");
+            return out;
+        };
+        let language = Language::named(file.rsplit_once('.').map_or("", |(_, e)| e));
+        out.markup("<pre class=\"source\"><code>");
         for (n, line) in lines(text.strip_suffix('\n').unwrap_or(text), language, &Nowhere).iter().enumerate() {
             out.markup("<span class=\"line\" id=\"L").number(n + 1).markup("\"><a href=\"#L").number(n + 1).markup("\" data-line=\"").number(n + 1).markup("\" aria-label=\"Line ").number(n + 1).markup("\" tabindex=\"-1\"></a>");
             out.html(line).markup("\n</span>");
@@ -403,7 +431,7 @@ fn conditions(out: &mut Html, conditions: &[String]) {
 
 const READING: &str = "<section id=\"reading\"><h2>How to read it</h2>
 <p>This is what the source ";
-const READING_ON: &str = ", with its own documentation. A function’s contract is part of it: a caller proves each <code>requires</code>, and <code>ensures</code> holds when the function returns. A name after <code>specs.</code> leads to its definition in the can’s specifications.</p>
+const READING_ON: &str = ", with its own documentation. A function’s contract is part of it: a caller proves each <code>requires</code>, and <code>ensures</code> holds when the function returns. A name after <code>specs.</code> leads to its definition in the crate’s specifications.</p>
 <p><strong>Total</strong> means proved to end, and never to panic, for every input its contract allows. It does not cover running out of memory.</p>
 </section>
 ";

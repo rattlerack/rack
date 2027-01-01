@@ -145,6 +145,54 @@ fn a_registrys_pages_are_of_every_release_whatever_their_order() {
     assert_eq!(std::fs::read_dir(&scratch).unwrap().count(), 0);
 }
 
+/// The pages of one release whose archive has these files more, or the error.
+fn drawn(f: &Fixture, library: rack_registrytest::Library, more: &[(&str, &[u8])]) -> rack_failure::Result<BTreeMap<String, String>> {
+    let (archives, out, scratch) = (f.temp("archives"), f.temp("out"), f.temp("scratch"));
+    for dir in [&archives, &scratch] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let mut files = library.files().unwrap();
+    files.extend(more.iter().map(|(path, data)| (path.to_string(), rack_registrytest::Entry::file(data.to_vec()))));
+    let archive = rack_registrytest::pack(&format!("{}-{}", library.name, library.version), &files);
+    let record = library.record(&archive, f.manager.catalog(&f.cancel, false)?.parsed.cans[0].published_at);
+    std::fs::write(archives.join(&record.archive.sha256), &archive).unwrap();
+    let mut payload = f.manager.catalog(&f.cancel, false)?.parsed.clone();
+    payload.cans = vec![record];
+    registry_reference(&payload, &archives, &out, &scratch)?;
+    Ok(tree(&out).into_iter().map(|(file, data)| (file, String::from_utf8(data).unwrap())).collect())
+}
+
+#[test]
+fn a_program_has_the_pages_of_its_files_and_no_reference() {
+    let library = rack_registrytest::Library::new("tool", "1.0.0", &[], String::new(), &["0.1.0"]).as_program();
+    let pages = drawn(&Fixture::new(), library, &[("src/bin/one/main.rt", b"fn main() {}\n"), ("src/bin/two/main.rt", b"fn main() {}\n")]).unwrap();
+    assert!(pages["tool/1.0.0/docs.html"].contains("This crate is a program. It has no reference"));
+    for file in ["src/bin/one/main.rt", "src/bin/two/main.rt", "rack.toml"] {
+        assert!(pages["tool/1.0.0/source.html"].contains(&format!("href=\"/cans/tool/1.0.0/source/{file}\"")) && pages[&format!("tool/1.0.0/source/{file}.html")].contains("class=\"source\""), "{file}");
+    }
+}
+
+#[test]
+fn a_licence_under_another_name_is_among_a_cans_files() {
+    let library = rack_registrytest::Library::new("lib", "1.0.0", &[], "pub fn f() {}".into(), &["0.1.0"]);
+    let pages = drawn(&Fixture::new(), library, &[("LICENSE-Unicode-3.0", b"Terms of it\n")]).unwrap();
+    assert!(pages["lib/1.0.0/source.html"].contains(">LICENSE-Unicode-3.0</a>") && pages["lib/1.0.0/source/LICENSE-Unicode-3.0.html"].contains("Terms of it"));
+}
+
+#[test]
+fn a_file_that_is_no_text_is_listed_and_not_drawn_unless_it_has_to_be_text() {
+    let library = || rack_registrytest::Library::new("lib", "1.0.0", &[], "pub fn f() {}".into(), &["0.1.0"]);
+    let pages = drawn(&Fixture::new(), library(), &[("build.rt", b"fn main() {}"), ("resources/a.ttf", &[0xff; 2048]), ("resources/b.bin", b"a\0b")]).unwrap();
+    for (file, size) in [("resources/a.ttf", "2.0 KiB"), ("resources/b.bin", "3 bytes")] {
+        assert!(pages["lib/1.0.0/source.html"].contains(&format!(">{file}</a> <span class=\"small\">{size}</span>")), "{file}");
+        let page = &pages[&format!("lib/1.0.0/source/{file}.html")];
+        assert!(page.contains(&format!("This file is not text, so it is not shown here. It has {size}.")) && !page.contains("class=\"source\""), "{page}");
+    }
+    assert!(pages["lib/1.0.0/source/build.rt.html"].contains("main"));
+    let e = drawn(&Fixture::new(), library(), &[("src/a.rt", &[0xff])]).unwrap_err();
+    assert_eq!(e.to_string(), "can lib@1.0.0 cannot be read: src/a.rt is not UTF-8 text");
+}
+
 #[test]
 fn a_release_whose_archive_cannot_be_read_ends_the_run_with_its_name() {
     let f = Fixture::new();

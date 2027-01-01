@@ -198,6 +198,40 @@ fn a_page_of_repeated_names_is_drawn_soon() {
     assert!(html.contains("id=\"struct.A.f-30000\"") && start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
 }
 
+/// A published can whose files are not all text or sources.
+fn program_can() -> Subject {
+    Subject {
+        program: true,
+        published: Some(("https://github.com/a/b".into(), "c".repeat(40), "cans/x".into())),
+        others: [("resources/a.ttf".to_string(), 2048)].into(),
+        ..subject("x", &[("src/bin/one/main.rt", "fn main() {}"), ("LICENSE-MIT", "MIT <b>"), ("build.rt", "fn main() {}")])
+    }
+}
+
+/// A program that is published may be several, and no crate uses what it declares: it has its files, and no reference.
+#[test]
+fn a_published_program_has_its_files_and_says_that_it_has_no_reference() {
+    let shelf = Shelf::new(Place::Site, vec![program_can()]).unwrap();
+    let html = |p| shelf.draw("x", "1.0.0", p).into_string();
+    assert_eq!(html(Page::Reference), "<p>This crate is a program. It has no reference, since no other crate can use what it declares.</p>\n");
+    assert!(html(Page::File("src/bin/one/main.rt")).contains("<span class=\"k\">fn</span> main() {}"));
+    let drawn: Vec<String> = shelf.pages().map(|(s, p)| p.file(&s.name, &s.version, Place::Site)).collect();
+    assert_eq!(drawn, ["docs.html", "source.html", "source/LICENSE-MIT.html", "source/build.rt.html", "source/resources/a.ttf.html", "source/src/bin/one/main.rt.html"].map(|f| format!("x/1.0.0/{f}")));
+    // One of a project's own is a single program, whose author may want to read it.
+    assert!(Shelf::new(Place::Files, vec![Subject { program: true, private: true, ..subject("own", &[("src/main.rt", "fn main() {}")]) }]).unwrap().draw("own", "1.0.0", Page::Reference).as_str().contains("id=\"fn.main\""));
+}
+
+#[test]
+fn a_file_that_is_no_text_is_listed_and_its_page_says_what_it_is() {
+    let shelf = Shelf::new(Place::Site, vec![program_can()]).unwrap();
+    let html = |p| shelf.draw("x", "1.0.0", p).into_string();
+    let list = seen(&html(Page::Files));
+    assert_eq!(list, "LICENSE-MIT 7 bytesbuild.rt 12 bytesresources/a.ttf 2.0 KiBsrc/bin/one/main.rt 12 bytes\n");
+    let page = html(Page::File("resources/a.ttf"));
+    assert!(page.ends_with(&format!("<p>This file is not text, so it is not shown here. It has 2.0 KiB. <a href=\"https://github.com/a/b/blob/{}/cans/x/resources/a.ttf\" rel=\"nofollow ugc\">See it in the crate’s repository</a>.</p>\n", "c".repeat(40))), "{page}");
+    assert!(!page.contains("class=\"source\""));
+}
+
 #[test]
 fn a_crate_that_cannot_be_read_is_named_with_the_place() {
     let e = Shelf::new(Place::Site, vec![subject("good", &[("src/lib.rt", "")]), subject("bad", &[("src/lib.rt", "\npub fn")])]).err().unwrap();

@@ -819,8 +819,10 @@ byte. The report must be of the published version and the platform's toolchain."
         what: "draw the reference and source pages of every release, for the registry's site",
         more: "Writes the inside of each page, NAME/VERSION/docs.html, source.html and source/FILE.html,
 as rack doc draws it, with the site's addresses, and reference.css, the stylesheet they
-are drawn for. The same payload and archives give the same bytes. A release whose archive
-is missing or cannot be read is an error that names it, and nothing is written.",
+are drawn for. Every file of an archive has its page; one that is not text is not shown
+there. The page of a program's reference says that it has none. The same payload and
+archives give the same bytes. A release whose archive is missing or cannot be read is an
+error that names it, and nothing is written.",
         result: "{releases, out}",
         ..PLAIN
     },

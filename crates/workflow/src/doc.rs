@@ -11,7 +11,7 @@ use rack_doc::{Local, Page, Place, Shelf, Subject, Unshown, local_pages};
 use rack_failure::{Code, Error, Failure, Result};
 use rack_project::{Label, MANIFEST_FILE, Member, SOURCE_FOLDERS, label, member_path};
 use rack_publish::Derived;
-use rack_schema::{CanRecord, Payload, ProofReport, ReadFrom};
+use rack_schema::{CanRecord, Manifest, Payload, ProofReport, ReadFrom};
 
 use crate::archive::{temp_dir, temp_path};
 use crate::consumer::{Env, count_of, record_of};
@@ -34,10 +34,15 @@ fn io_err(what: impl Into<String>) -> impl FnOnce(std::io::Error) -> Error {
     move |e| Error::wrap(Code::Io, e, what)
 }
 
-/// Reads a crate's files, each by its path from the crate's folder, whose own path `shown` leads to it in an error.
-fn texts(dir: &Path, shown: &str) -> Result<BTreeMap<String, String>> {
-    fn walk(at: &Path, path: &str, shown: &str, out: &mut BTreeMap<String, String>) -> Result<()> {
-        let named = member_path(shown, path);
+fn no_text(named: String) -> Error {
+    Error::new(Code::Io, format!("{named} is not UTF-8 text")).with("file", named)
+}
+
+/// Reads those of a crate's files that are at the paths `from`, each by its path from the crate's folder, whose own path `shown` leads to it in an error.
+/// What is not there is passed over.
+fn files<'a>(dir: &Path, shown: &str, from: impl IntoIterator<Item = &'a str>) -> Result<BTreeMap<String, Vec<u8>>> {
+    fn walk(at: &Path, path: &str, shown: &str, out: &mut BTreeMap<String, Vec<u8>>) -> Result<()> {
+        let named = if path.is_empty() { shown.to_string() } else { member_path(shown, path) };
         let meta = match fs::symlink_metadata(at) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             meta => meta.map_err(io_err(format!("cannot read {named}")))?,
@@ -46,23 +51,30 @@ fn texts(dir: &Path, shown: &str) -> Result<BTreeMap<String, String>> {
             for e in fs::read_dir(at).map_err(io_err(format!("cannot read {named}")))? {
                 let e = e.map_err(io_err(format!("cannot read {named}")))?;
                 let name = e.file_name().into_string().map_err(|name| Error::new(Code::Io, format!("{named} holds a file whose name is not UTF-8: {}", name.to_string_lossy())))?;
-                walk(&e.path(), &format!("{path}/{name}"), shown, out)?;
+                walk(&e.path(), &if path.is_empty() { name } else { format!("{path}/{name}") }, shown, out)?;
             }
             return Ok(());
         }
         if !meta.is_file() {
             return Err(Error::new(Code::Io, format!("{named} is not a regular file or folder: a project's sources are its own files")).with("file", named));
         }
-        let data = fs::read(at).map_err(io_err(format!("cannot read {named}")))?;
-        let text = String::from_utf8(data).map_err(|_| Error::new(Code::Io, format!("{named} is not UTF-8 text")).with("file", named))?;
-        out.insert(path.to_string(), text);
+        out.insert(path.to_string(), fs::read(at).map_err(io_err(format!("cannot read {named}")))?);
         Ok(())
     }
     let mut out = BTreeMap::new();
-    for path in TOP_FILES.iter().chain(&SOURCE_FOLDERS) {
+    for path in from {
         walk(&dir.join(path), path, shown, &mut out)?;
     }
     Ok(out)
+}
+
+/// The same of the files that every crate's pages show, each of which has to be text.
+fn texts(dir: &Path, shown: &str) -> Result<BTreeMap<String, String>> {
+    let text = |(path, data): (String, Vec<u8>)| match String::from_utf8(data) {
+        Ok(text) => Ok((path, text)),
+        Err(_) => Err(no_text(member_path(shown, &path))),
+    };
+    files(dir, shown, TOP_FILES.into_iter().chain(SOURCE_FOLDERS))?.into_iter().map(text).collect()
 }
 
 /// The same of a crate of the workspace at `top`: a program of `src/bin` has the README.md of its package.
@@ -87,27 +99,42 @@ pub(crate) fn member_texts(top: &Path, m: &Member) -> Result<BTreeMap<String, St
     Ok(out)
 }
 
-/// A published can's files, from its archive, unpacked in a folder of its own in `scratch`.
-fn can_texts(archive: impl std::io::Read, name: &str, version: &str, scratch: &Path) -> Result<BTreeMap<String, String>> {
+/// What `read` has of a published can, from its archive, unpacked in a folder of its own in `scratch`.
+fn of_can<T>(archive: impl std::io::Read, name: &str, version: &str, scratch: &Path, read: impl FnOnce(&Path) -> Result<T>) -> Result<T> {
     let key = rack_registry::key(name, version);
     let dest = temp_path(scratch, "doc-can-")?;
-    let read = rack_transport::extract_unsynced(archive, &dest, rack_transport::CAN_LIMITS, &format!("{name}-{version}")).and_then(|_| texts(&dest, "."));
+    let read = rack_transport::extract_unsynced(archive, &dest, rack_transport::CAN_LIMITS, &format!("{name}-{version}")).and_then(|_| read(&dest));
     let removed = rack_project::remove_tree(&dest).map_err(io_err("cannot remove an unpacked can"));
-    let texts = read.map_err(|e| Error::wrap(e.code, e, format!("can {key} cannot be read")).with("can", key))?;
+    let read = read.map_err(|e| Error::wrap(e.code, e, format!("can {key} cannot be read")).with("can", key))?;
     removed?;
-    Ok(texts)
+    Ok(read)
 }
 
-fn can_subject(r: &CanRecord, files: BTreeMap<String, String>, dependencies: BTreeMap<String, String>) -> Subject {
-    Subject {
-        name: r.name.clone(),
-        version: r.version.clone(),
-        files,
-        program: false,
-        private: false,
-        dependencies,
-        published: Some((r.source_repo.clone(), r.source_commit.clone(), r.source_path.clone())),
-    }
+/// A published can with every file of its archive, whatever it holds.
+fn can_subject(r: &CanRecord, archive: impl std::io::Read, scratch: &Path, dependencies: BTreeMap<String, String>) -> Result<Subject> {
+    of_can(archive, &r.name, &r.version, scratch, |dir| {
+        let (mut texts, mut others) = (BTreeMap::new(), BTreeMap::new());
+        for (path, data) in files(dir, ".", [""])? {
+            let size = data.len();
+            match String::from_utf8(data) {
+                Ok(text) if !text.contains('\0') => _ = texts.insert(path, text),
+                _ if rack_publish::is_read_as_text(&path) => return Err(no_text(path)),
+                _ => _ = others.insert(path, size),
+            }
+        }
+        let manifest = texts.get(MANIFEST_FILE).ok_or_else(|| Error::new(Code::Integrity, format!("it has no {MANIFEST_FILE}")))?;
+        let program = Manifest::parse(manifest.as_bytes()).map_err(|e| Error::wrap(Code::Integrity, e, format!("its {MANIFEST_FILE} is invalid")))?.kind == "bin";
+        Ok(Subject {
+            name: r.name.clone(),
+            version: r.version.clone(),
+            files: texts,
+            others,
+            program,
+            private: false,
+            dependencies,
+            published: Some((r.source_repo.clone(), r.source_commit.clone(), r.source_path.clone())),
+        })
+    })
 }
 
 /// A crate whose source rack cannot read: the project's own is the user's to mend.
@@ -172,7 +199,7 @@ fn write(e: &Env, pr: &Prepared, private: bool, out: Option<&Path>) -> Result<Do
             let m = &member.manifest;
             let uses = m.asks(ReadFrom::Folder);
             own.push(Local {
-                subject: Subject { name: name.clone(), version: m.version.clone(), files: member_texts(&pr.p.dir, member)?, program: m.kind == "bin", private, dependencies: locked(&uses), published: None },
+                subject: Subject { name: name.clone(), version: m.version.clone(), files: member_texts(&pr.p.dir, member)?, others: BTreeMap::new(), program: m.kind == "bin", private, dependencies: locked(&uses), published: None },
                 description: m.description.clone().unwrap_or_default(),
                 part: Part::Own,
             });
@@ -181,7 +208,7 @@ fn write(e: &Env, pr: &Prepared, private: bool, out: Option<&Path>) -> Result<Do
             let r = versions.get(name.as_str()).and_then(|v| record_of(snapshot, &name, v)).ok_or_else(|| Error::new(Code::Internal, format!("rack.lock has no can {name}, which the project uses")))?;
             e.progress.working_on(format!("{} {}", r.name, r.version));
             let archive = fs::File::open(held.dir.join("sha256").join(&r.archive.sha256)).map_err(io_err(format!("cannot open the archive of {}", r.name)))?;
-            cans.push(Local { subject: can_subject(r, can_texts(archive, &r.name, &r.version, &pr.p.state(""))?, locked(&r.dependencies)), description: r.description.clone(), part: if label(&pr.l.cans, &at_hand, &name) == Label::Test { Part::TestCan } else { Part::Can } });
+            cans.push(Local { subject: can_subject(r, archive, &pr.p.state(""), locked(&r.dependencies))?, description: r.description.clone(), part: if label(&pr.l.cans, &at_hand, &name) == Label::Test { Part::TestCan } else { Part::Can } });
             r.dependencies.keys().cloned().collect()
         };
         wanted.extend(uses.into_iter().filter(|d| seen.insert(d.clone())));
@@ -260,7 +287,7 @@ fn put(file: &Path, text: &str) -> Result<()> {
 
 /// Draws the reference and source of every release in a catalog's payload to `out`, a new folder, for the registry's
 /// site: NAME/VERSION/docs.html, source.html and source/FILE.html hold the inside of each page, and reference.css the stylesheet they are
-/// drawn for. `archives` holds each release's archive
+/// drawn for. Every file of an archive has its page; that of a program's reference says that it has none. `archives` holds each release's archive
 /// under its SHA-256. A release whose archive is missing, or cannot be read, is an error that names it, and then nothing is written. It returns how many releases it drew.
 pub fn registry_reference(payload: &Payload, archives: &Path, out: &Path, scratch: &Path) -> Result<usize> {
     let mut subjects = Vec::new();
@@ -271,7 +298,7 @@ pub fn registry_reference(payload: &Payload, archives: &Path, out: &Path, scratc
         if rack_project::sha256(&data) != r.archive.sha256 {
             return Err(Error::new(Code::Integrity, format!("{} is not the archive of {key} that the catalog names", at.display())).with("can", key));
         }
-        subjects.push(can_subject(r, can_texts(&data[..], &r.name, &r.version, scratch)?, r.dependencies.clone()));
+        subjects.push(can_subject(r, &data[..], scratch, r.dependencies.clone())?);
     }
     let shelf = Shelf::new(Place::Site, subjects).map_err(|u| unread(&u, None))?;
     rack_publish::prepare_out(out)?;
@@ -290,5 +317,5 @@ pub fn registry_proved(archive: &[u8], report: &ProofReport, scratch: &Path) -> 
         let key = rack_registry::key(&report.name, &report.version);
         return Err(Error::new(Code::Integrity, format!("the proof report is of {key}, whose archive has the SHA-256 {}, and this one has {digest}", report.archive_sha256)).with("can", key));
     }
-    rack_publish::derive(&can_texts(archive, &report.name, &report.version, scratch)?, report)
+    rack_publish::derive(&of_can(archive, &report.name, &report.version, scratch, |dir| texts(dir, "."))?, report)
 }
