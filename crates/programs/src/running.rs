@@ -63,6 +63,7 @@ fn executed(dir: &Path, name: &str) -> io::Result<bool> {
 /// Whether the Linux of this name refuses to have a file written that is being executed. All do but 6.11 to 6.11.10, 6.12 and 6.12.1: the
 /// kernel's commit 2a010c412853 ended it, and 3b832035387f brought it back. A distribution that brought it back in a kernel that it still
 /// calls by one of these numbers is not known by this.
+#[cfg(any(target_os = "linux", test))]
 pub(crate) fn linux_refuses(release: &str) -> bool {
     let mut numbers = release.trim().split(|c: char| !c.is_ascii_digit()).map(|n| n.parse::<u64>().ok());
     let mut next = || numbers.next().flatten();
