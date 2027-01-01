@@ -675,9 +675,10 @@ pub(crate) struct Events {
 /// The bound on the event file rack reads.
 const MAX_EVENTS_BYTES: u64 = 256 << 20;
 
-/// How long Bazel lets the tests of one crate take, which are one test to it and which it would end after 5 minutes: ten years, since it has no word for
-/// none. The limit that holds, where there is one, is rack's on the whole run ([`Limits::timeout`]): its clock stands still while rack is stopped.
-const NO_TIMEOUT: Duration = Duration::from_secs(10 * 365 * 24 * 60 * 60);
+/// How long Bazel lets the tests of one crate take, which are one test to it and which it would end after 5 minutes: three years, since it has no word for
+/// none. It sets a timer of this length before it starts them, and macOS refuses one of more than 100,000,000 seconds. The limit that holds, where there
+/// is one, is rack's on the whole run ([`Limits::timeout`]): its clock stands still while rack is stopped.
+const NO_TIMEOUT: Duration = Duration::from_secs(3 * 365 * 24 * 60 * 60);
 
 #[derive(Deserialize, Default)]
 struct RawAction {
@@ -1000,8 +1001,10 @@ mod tests {
             let w = Workspace { toolchain: "/x".into(), manifest: manifest.clone(), input: "/y".into(), cas: None, registries: vec![], jobs: 7, memory_mb: 1, limits, links: BTreeMap::new(), progress: Default::default(), results: None, shared: None, run_under: None, slow_tests: None, validations: true, proof_files: None, compiles_library: false };
             w.argv("", command, &["//:a".into()]).into_iter().filter(|a| a.starts_with("--test_")).collect::<Vec<_>>()
         };
-        assert_eq!(of(crate::spec::REGISTRY_LIMITS, "test"), ["--test_arg=60", "--test_timeout=315360000"]);
-        assert_eq!(of(crate::spec::NO_LIMITS, "test"), ["--test_arg=0", "--test_timeout=315360000"]);
+        assert_eq!(of(crate::spec::REGISTRY_LIMITS, "test"), ["--test_arg=60", "--test_timeout=94608000"]);
+        assert_eq!(of(crate::spec::NO_LIMITS, "test"), ["--test_arg=0", "--test_timeout=94608000"]);
+        // macOS takes no timer of more: none of the tests would start.
+        assert!(NO_TIMEOUT < Duration::from_secs(100_000_000), "a Mac has no timer of {NO_TIMEOUT:?}");
         assert!(of(crate::spec::NO_LIMITS, "build").is_empty());
     }
 
