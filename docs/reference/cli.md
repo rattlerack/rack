@@ -1174,7 +1174,7 @@ in its crate.
 #### Downloads of a confined script
 
 The can `fetch` finds a file that was downloaded before in the folder that `FETCH_DIR` names. `rack can prepare --downloads DIR` gives a script the files of DIR, each as
-`DIR/SHA256/NAME`, with the last part of its address for NAME: the layout in which `fetch` keeps them, in `~/.cache/rattle-fetch` after a build. `FETCH_OFFLINE` is `1`, so `fetch` names the address of a file that
+`DIR/SHA256/NAME`, with the last part of its address for NAME: the layout in which `fetch` keeps them where `FETCH_DIR` is set for a build, as in `FETCH_DIR=~/downloads rack build`. `FETCH_OFFLINE` is `1`, so `fetch` names the address of a file that
 is not there.
 
 #### One crate for each C library
