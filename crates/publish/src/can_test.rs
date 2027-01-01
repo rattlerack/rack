@@ -680,6 +680,63 @@ fn test_the_repositorys_files_of_terms_are_the_cans_too() {
     assert_eq!((p.tree.get("NOTICE"), p.tree.get("Notice"), &p.from_root[..]), (Some(&b"the library's"[..]), None, &["licenses/a/zlib.txt".to_string()][..]));
 }
 
+/// `t` with a rack.toml that names these files of terms.
+fn naming(t: &Tree, paths: &[&str]) -> Tree {
+    let mut m = Manifest::parse(t.get(rack_project::MANIFEST_FILE).unwrap()).unwrap();
+    m.license_files = paths.iter().map(|p| p.to_string()).collect();
+    t.set(rack_project::MANIFEST_FILE, m.text().as_bytes())
+}
+
+// Licences that lie in other folders are the can's where rack.toml names them, each under its path in the can's folder of licences, from the folder and from
+// the commit alike. What was asked for and cannot be had refuses the can, and so does a can without it.
+#[test]
+fn test_files_of_terms_that_rack_toml_names_are_the_cans() {
+    let home = Home::new("terms-named");
+    let toolchain = new_toolchain("0.1.0");
+    let good = lib_tree(&toolchain.manifest, "hexbite", "1.0.0", &[]);
+    let (paths, root) = (["data/UNICODE.txt", "third_party/zlib-LICENSE.md"], home.path().join("repo"));
+    let named = naming(&good, &paths);
+    let dir = committed_can(&home, "crates/wire", &named);
+    for path in paths {
+        write_file(&root.join(path), path.as_bytes());
+    }
+    let want = paths.iter().fold(named.clone(), |t, path| t.set(&format!("LICENSES/{path}"), path.as_bytes()));
+    let p = read_project(&dir).unwrap();
+    assert_eq!((&p.tree, p.not_held.len()), (&want, 0));
+    assert_eq!(terms_of(&dir).unwrap().files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["LICENSE", "LICENSES/data/UNICODE.txt", "LICENSES/third_party/zlib-LICENSE.md"]);
+    let states = |t: &Tree| match compare_with_commit(&dir, t).unwrap() {
+        Compared::Commit { differences, .. } => differences.into_iter().map(|d| (d.path, d.state)).collect::<Vec<_>>(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(states(&p.tree), paths.map(|path| (format!("LICENSES/{path}"), FileState::NotCommitted)));
+    git(&root, &["add", "-A"]);
+    git(&root, &["commit", "-qm", "terms"]);
+    assert_eq!(states(&p.tree), []);
+    write_file(&root.join(paths[0]), b"changed");
+    assert_eq!(states(&read_project(&dir).unwrap().tree), [(format!("LICENSES/{}", paths[0]), FileState::Changed)]);
+    check_can(&want, &toolchain.manifest).unwrap();
+    let e = check_can(&named, &toolchain.manifest).unwrap_err();
+    assert!(rule_of(&e) == RULE_FILES && e.to_string().contains("the can has no LICENSES/data/UNICODE.txt"), "{e}");
+
+    // A folder of licences keeps the name that the author gave it, and no file of it is written over.
+    write_file(&dir.join("licenses/MIT"), b"MIT");
+    assert!(read_project(&dir).unwrap().tree.get("licenses/data/UNICODE.txt").is_some());
+    write_file(&dir.join("licenses/data/unicode.txt"), b"another");
+    let e = read_project(&dir).unwrap_err();
+    assert!(e.to_string().contains("data/UNICODE.txt, which `license-files` of rack.toml names, would be licenses/data/UNICODE.txt in the can, which has another file there"), "{e}");
+    std::fs::remove_dir_all(dir.join("licenses")).unwrap();
+
+    std::os::unix::fs::symlink("data/UNICODE.txt", root.join("link")).unwrap();
+    std::os::unix::fs::symlink("data", root.join("elsewhere")).unwrap();
+    write_file(&root.join("a b"), b"x");
+    write_file(&root.join(".terms/a"), b"x");
+    for (path, why) in [("gone", "is not in the repository"), ("data", "is a folder"), ("link", "is a link"), ("elsewhere/UNICODE.txt", "is behind a link"), ("a b", "has a name that no can holds"), (".terms/a", "has a name that no can holds")] {
+        write_file(&dir.join("rack.toml"), naming(&good, &[path]).get(rack_project::MANIFEST_FILE).unwrap());
+        let e = read_project(&dir).unwrap_err();
+        assert!(rule_of(&e) == RULE_FILES && e.text("file") == Some(path) && e.to_string().contains(&format!("{path}, which `license-files` of rack.toml names, {why}")), "{path}: {e}");
+    }
+}
+
 // What a can cannot hold of them is left out and named with the reason, from the folder and from the commit alike, and refuses nothing. So is a hidden file in
 // the can's folders, of which none is ever in an archive.
 #[test]

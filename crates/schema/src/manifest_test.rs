@@ -119,6 +119,18 @@ fn features_edition_and_variables_are_read_and_written() {
     assert_eq!(edited(&text, add("tincan", "1.1.0")), text.replace("\"1.0.0\"", "\"1.1.0\""));
 }
 
+// The licence files of other folders are paths inside the repository, each named once.
+#[test]
+fn licence_files_of_other_folders_are_read_and_written() {
+    let text = demo("\n[dep", "license-files = [\"third_party/zlib-LICENSE\", \"data/UNICODE.txt\"]\n\n[dep");
+    let on = parse(&text).unwrap();
+    assert!(on.has_settings() && parse(&on.text()).unwrap() == on && canon(&on).contains(r#""license-files":["data/UNICODE.txt","third_party/zlib-LICENSE"]"#), "{}", canon(&on));
+    for (path, why) in [("/etc/passwd", "is not a file's path"), ("../x", "is not a file's path"), ("a/./b", "is not a file's path"), ("a/", "is not a file's path"), ("", "is not a file's path"), ("a\", \"a", "names \"a\" twice")] {
+        let got = parse(&demo("\n[dep", &format!("license-files = [\"{path}\"]\n[dep"))).unwrap_err().to_string();
+        assert!(got.starts_with("line 6: license-files: ") && got.contains(why), "{path}: {got}");
+    }
+}
+
 // A variable that the compiler, rack or Bazel gives a value is no rack.toml's to set, nor one that its rule or the compiler would read otherwise.
 #[test]
 fn a_variable_that_is_given_is_refused_by_name() {

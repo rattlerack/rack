@@ -22,6 +22,7 @@ const TEST_DEPENDENCIES: &str = "test-dependencies";
 const CONST_EVAL: &str = "const-eval";
 const LARGE: &str = "large";
 pub const LINKS: &str = "links";
+pub const LICENSE_FILES: &str = "license-files";
 pub const CRATE_FEATURES: &str = "crate-features";
 pub const CRATE_EDITION: &str = "crate-edition";
 pub const CRATE_ENV: &str = "crate-env";
@@ -46,7 +47,7 @@ const GIVEN_VARIABLES: [&str; 17] = [
 const GIVEN_PREFIXES: [&str; 8] = ["BAZEL_", "CARGO_CFG_", "CARGO_FEATURE_", "DEP_", "DYLD_", "LD_", "RACK_", "RATTLE_"];
 
 /// Every field a manifest may have.
-const FIELDS: [&str; 17] = ["schema", "name", "kind", "version", "toolchain", "description", "homepage", "license", CONST_EVAL, LARGE, LINKS, CRATE_FEATURES, CRATE_EDITION, CRATE_ENV, DEPENDENCIES, BUILD_DEPENDENCIES, TEST_DEPENDENCIES];
+const FIELDS: [&str; 18] = ["schema", "name", "kind", "version", "toolchain", "description", "homepage", "license", LICENSE_FILES, CONST_EVAL, LARGE, LINKS, CRATE_FEATURES, CRATE_EDITION, CRATE_ENV, DEPENDENCIES, BUILD_DEPENDENCIES, TEST_DEPENDENCIES];
 
 /// Where a build reads a crate from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,6 +77,9 @@ pub struct Manifest {
     pub description: Option<String>,
     pub homepage: Option<String>,
     pub license: Option<String>,
+    /// Licences, notices and the like that lie in other folders of the repository than those that a can has them from by their names, by their paths
+    /// from its root.
+    pub license_files: BTreeSet<String>,
     /// Whether computing the crate's constants takes another crate's code or the layout of its
     /// types, Rattle's own library among them.
     pub const_eval: bool,
@@ -110,6 +114,7 @@ impl Manifest {
             description: None,
             homepage: None,
             license: None,
+            license_files: BTreeSet::new(),
             const_eval: false,
             large: false,
             links: None,
@@ -143,9 +148,9 @@ impl Manifest {
         self.dependencies.keys().chain(self.test_dependencies.keys().filter(move |_| with_tests(place)))
     }
 
-    /// Whether it has a line of how the crate is compiled that a rack from before [`crate::SETTINGS_RACK`] does not know.
+    /// Whether it has a line of how the crate is compiled, or of its licence files, that a rack from before [`crate::SETTINGS_RACK`] does not know.
     pub fn has_settings(&self) -> bool {
-        !self.crate_features.is_empty() || self.crate_edition.is_some() || !self.crate_env.is_empty()
+        !self.license_files.is_empty() || !self.crate_features.is_empty() || self.crate_edition.is_some() || !self.crate_env.is_empty()
     }
 
     /// The tables of cans, in the order in which rack writes them.
@@ -205,7 +210,12 @@ impl Manifest {
     }
 
     fn check_settings(&self) -> Result<(), Error> {
-        for (field, n) in [(CRATE_FEATURES, self.crate_features.len()), (CRATE_ENV, self.crate_env.len())] {
+        // Whether a can holds such a file is told where it is read.
+        let is_path = |p: &str| !p.is_empty() && p.split('/').all(|s| !matches!(s, "" | "." | ".."));
+        if let Some(path) = self.license_files.iter().find(|p| !is_path(p)) {
+            return Err(field_error(LICENSE_FILES, format!("{path:?} is not a file's path from the repository's root, such as \"third_party/zlib-LICENSE\"")));
+        }
+        for (field, n) in [(LICENSE_FILES, self.license_files.len()), (CRATE_FEATURES, self.crate_features.len()), (CRATE_ENV, self.crate_env.len())] {
             if n > MAX_SETTINGS {
                 return Err(field_error(field, format!("has {n} entries, more than {MAX_SETTINGS}")));
             }
@@ -235,7 +245,7 @@ impl Manifest {
 
     /// What a lock rests on of the manifest, as a JSON value, whose RFC 8785 canonical form is what
     /// manifestSha256 hashes: every field the manifest has but its version, const-eval and large only when
-    /// they are on, links and each line of how the crate is compiled only when it has one, its build-dependencies and test-dependencies each only when it names one, and always its dependencies, which are an empty object when it names none. Nothing a
+    /// they are on, links, its licence files and each line of how the crate is compiled only when it has one, its build-dependencies and test-dependencies each only when it names one, and always its dependencies, which are an empty object when it names none. Nothing a
     /// lock pins depends on the project's own version, so a new one leaves the lock fresh.
     pub fn value(&self) -> Value {
         let mut members = vec![
@@ -259,8 +269,10 @@ impl Manifest {
         if let Some(links) = &self.links {
             members.push(m(LINKS, Value::str(links)));
         }
-        if !self.crate_features.is_empty() {
-            members.push(m(CRATE_FEATURES, Value::Array(self.crate_features.iter().map(Value::str).collect())));
+        for (name, all) in [(LICENSE_FILES, &self.license_files), (CRATE_FEATURES, &self.crate_features)] {
+            if !all.is_empty() {
+                members.push(m(name, Value::Array(all.iter().map(Value::str).collect())));
+            }
         }
         if let Some(edition) = &self.crate_edition {
             members.push(m(CRATE_EDITION, Value::str(edition)));
@@ -311,8 +323,10 @@ impl Manifest {
         if let Some(links) = &self.links {
             out.push_str(&format!("{LINKS} = {}\n", quoted(links)));
         }
-        if !self.crate_features.is_empty() {
-            out.push_str(&format!("{CRATE_FEATURES} = [{}]\n", self.crate_features.iter().map(|f| quoted(f)).collect::<Vec<_>>().join(", ")));
+        for (name, all) in [(LICENSE_FILES, &self.license_files), (CRATE_FEATURES, &self.crate_features)] {
+            if !all.is_empty() {
+                out.push_str(&format!("{name} = [{}]\n", all.iter().map(|t| quoted(t)).collect::<Vec<_>>().join(", ")));
+            }
         }
         if let Some(edition) = &self.crate_edition {
             out.push_str(&format!("{CRATE_EDITION} = {}\n", quoted(edition)));
@@ -465,17 +479,17 @@ impl<'a> File<'a> {
             None => Ok(false),
             Some(item) => item.as_bool().ok_or_else(|| self.error(name, format!("must be a boolean, not {}", item.type_name()))),
         };
-        let features = || {
-            let Some(item) = self.item(CRATE_FEATURES) else { return Ok(BTreeSet::new()) };
-            let wrong = |what: &str| self.error(CRATE_FEATURES, format!("must be an array of strings, not {what}"));
-            let mut features = BTreeSet::new();
+        let texts = |name: &str| {
+            let Some(item) = self.item(name) else { return Ok(BTreeSet::new()) };
+            let wrong = |what: &str| self.error(name, format!("must be an array of strings, not {what}"));
+            let mut texts = BTreeSet::new();
             for value in item.as_array().ok_or_else(|| wrong(item.type_name()))? {
-                let feature = value.as_str().ok_or_else(|| wrong(&format!("one with {}", value.type_name())))?;
-                if !features.insert(feature.to_string()) {
-                    return Err(self.error(CRATE_FEATURES, format!("names {feature:?} twice")));
+                let text = value.as_str().ok_or_else(|| wrong(&format!("one with {}", value.type_name())))?;
+                if !texts.insert(text.to_string()) {
+                    return Err(self.error(name, format!("names {text:?} twice")));
                 }
             }
-            Ok(features)
+            Ok(texts)
         };
         // A table of texts: the cans, or the variables.
         let cans = |table: &str| {
@@ -496,10 +510,11 @@ impl<'a> File<'a> {
             description: optional("description")?,
             homepage: optional("homepage")?,
             license: optional("license")?,
+            license_files: texts(LICENSE_FILES)?,
             const_eval: flag(CONST_EVAL)?,
             large: flag(LARGE)?,
             links: optional(LINKS)?,
-            crate_features: features()?,
+            crate_features: texts(CRATE_FEATURES)?,
             crate_edition: optional(CRATE_EDITION)?,
             crate_env: cans(CRATE_ENV)?,
             dependencies: cans(DEPENDENCIES)?,

@@ -19,6 +19,7 @@ fn model_name(n: &CanFile) -> formal::Name {
         CanFile::Module => formal::Name::Module,
         CanFile::Build => formal::Name::Build,
         CanFile::Terms(name) => formal::Name::Terms { name: name.clone() },
+        CanFile::Named(path) => formal::Name::Named { path: path.clone() },
         CanFile::Readme => formal::Name::Readme,
         CanFile::Script => formal::Name::Script,
         CanFile::Source(path) => formal::Name::Source { path: path.clone() },
@@ -31,6 +32,7 @@ fn model_origin(o: Origin) -> formal::Origin {
         Origin::Generated => formal::Origin::Generated,
         Origin::Folder => formal::Origin::Folder,
         Origin::Top => formal::Origin::Top,
+        Origin::Repository => formal::Origin::Repository,
     }
 }
 
@@ -46,16 +48,20 @@ fn recipe_take_agrees_with_model() {
     ];
     let some = |set: usize| names.iter().enumerate().filter(|(i, _)| set & (1 << i) != 0).map(|(_, n)| n.clone()).collect::<Vec<_>>();
     let model = |l: &[CanFile]| l.iter().map(model_name).collect::<lungo::List<_>>();
-    for folder in (0..1 << names.len()).map(some) {
-        for top in (0..1 << names.len()).map(some) {
-            assert_eq!(model_files(&given(&folder, &top)), formal::given(model(&folder), model(&top)), "folder {folder:?}, root {top:?}");
+    let none_to_two = [vec![], vec!["third_party/zlib".to_string()], vec!["data/UNICODE.txt".to_string(), "license".to_string()]];
+    for (i, folder) in (0..1 << names.len()).map(some).enumerate() {
+        for (j, top) in (0..1 << names.len()).map(some).enumerate() {
+            // Each pair with one of the lists, and each list with a third of the pairs.
+            let named = &none_to_two[(i + j) % none_to_two.len()];
+            let paths = || named.iter().cloned().collect::<lungo::List<_>>();
+            assert_eq!(model_files(&given(&folder, &top, named)), formal::given(model(&folder), model(&top), paths()), "folder {folder:?}, root {top:?}, named {named:?}");
             for script in [false, true] {
-                let got = match take(script, &folder, &top) {
+                let got = match take(script, &folder, &top, named) {
                     Ok(files) => formal::Verdict::Taken { files: model_files(&files) },
                     Err(RecipeRefusal::PackagedByAuthor) => formal::Verdict::Refused { why: formal::Refusal::PackagedByAuthor },
                     Err(RecipeRefusal::ScriptByAuthor) => formal::Verdict::Refused { why: formal::Refusal::ScriptByAuthor },
                 };
-                assert_eq!(got, formal::take(script, model(&folder), model(&top)), "script {script}, folder {folder:?}, root {top:?}");
+                assert_eq!(got, formal::take(script, model(&folder), model(&top), paths()), "script {script}, folder {folder:?}, root {top:?}, named {named:?}");
             }
         }
     }

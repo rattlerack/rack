@@ -39,7 +39,7 @@ pub use json::{Kind, MAX_DEPTH, MAX_SAFE_INTEGER, Member, Mode, SyntaxError, Val
 pub use ledger::*;
 pub use libraries::{LIBRARIES, Libraries, Library};
 pub use licence::{Expr, FIRST_LICENCES, MAX_LICENCE_BYTES, Term};
-pub use manifest::{LINKS, Manifest, ReadFrom, in_variable, with_tests};
+pub use manifest::{LICENSE_FILES, LINKS, Manifest, ReadFrom, in_variable, with_tests};
 pub use platforms::*;
 pub use seen::*;
 pub use version::{Version, compare_versions};

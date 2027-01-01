@@ -9,7 +9,8 @@ definitions; a defect is fixed here first.
 
 `given` says which files of terms a can has, whoever packages it: the author's
 licences, notices and the like, by the names that people give them. They are taken as they are. What they
-say is the author's to answer for: none is read, and none refuses a can.
+say is the author's to answer for: none is read, and none refuses a can. Those that lie in other folders of the
+repository, where no name tells them from its other files, are in the can where its rack.toml names them.
 
 `take` reads whether the recipe has a build script beside its rack.toml, which
 of a can's names the library's folder has at the author's
@@ -39,6 +40,9 @@ inductive Name where
   /-- A licence, a notice or another file of terms, or a folder of them, by its name in small letters: a
   file system may take two names that differ in case alone for one. -/
   | terms (name : String)
+  /-- A file of terms that the can's rack.toml names, by its path from the repository's root. It lies in the can's
+  folder of them, under that path. -/
+  | named (path : String)
   /-- README.md -/
   | readme
   /-- build.rt -/
@@ -58,6 +62,8 @@ inductive Origin where
   | folder
   /-- The root of the author's repository at that commit. -/
   | top
+  /-- Where the rack.toml says, in the author's repository at that commit. -/
+  | repository
   deriving DecidableEq, Repr
 
 /-- Why a recipe is refused. -/
@@ -86,20 +92,22 @@ def isTerms : Name → Bool
   | _ => false
 
 /-- The files of terms that a can has: those of the library's folder, and each of
-the repository's root whose name the folder lacks, since those at the root cover the whole repository. -/
-def given (folder top : List Name) : List (Name × Origin) :=
+the repository's root whose name the folder lacks, since those at the root cover the whole repository; and those
+that its rack.toml names, by their paths. -/
+def given (folder top : List Name) (named : List String) : List (Name × Origin) :=
   (folder.filter isTerms).map (fun n => (n, .folder)) ++
-  (top.filter (fun n => isTerms n && !folder.contains n)).map (fun n => (n, .top))
+  ((top.filter (fun n => isTerms n && !folder.contains n)).map (fun n => (n, .top)) ++
+  named.map (fun p => (.named p, .repository)))
 
 /-- What a can is made of by a recipe that may have a build `script`. `folder` and `top` are the names that the
-library's folder and the root of its repository have. -/
-def take (script : Bool) (folder top : List Name) : Verdict :=
+library's folder and the root of its repository have, and `named` the files of terms that the recipe names. -/
+def take (script : Bool) (folder top : List Name) (named : List String) : Verdict :=
   if folder.contains .manifest then .refused .packagedByAuthor
   else if script && folder.contains .script then .refused .scriptByAuthor
   else .taken (
     [(.manifest, .recipe), (.module, .generated), (.build, .generated)]
     ++ ((if script then [(.script, .recipe)] else [])
-    ++ (given folder top
+    ++ (given folder top named
     ++ (folder.filter own).map (fun n => (n, .folder)))))
 
 /-! ## The next version -/

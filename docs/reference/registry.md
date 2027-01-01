@@ -88,7 +88,7 @@ repository, at the commit to publish. rack reads the files from that commit, not
 | `build.rt` | the recipe's [build script](#a-recipe-with-a-build-script), if it has one; otherwise the crate's folder |
 | `MODULE.bazel`, `BUILD.bazel` | rack, which generates them from the recipe |
 | `src/`, `specs/`, `proofs/`, `lemmas/`, `README.md` | the crate's folder |
-| [licences and notices](#licence-files) | the crate's folder; each whose name it lacks, from the repository's root |
+| [licences and notices](#licence-files) | the crate's folder; each whose name it lacks, from the repository's root; and those that the recipe names, from where they lie |
 
 The author's own `MODULE.bazel` and `BUILD.bazel` are not in the can, and rack [says what of the second it does not take over](#what-the-authors-buildbazel-says). With a build script, the can also has every other file of the crate's folder that
 [a can with one](#files-of-a-can) has. A `rack.toml` in the crate's folder refuses the recipe (rule
@@ -367,7 +367,7 @@ Some cans are of a kind that a rack from before it does not know. They stand in 
 - a can without a build script that has [licences or notices](#licence-files) by names that an older rack does not take, such as `THIRD_PARTY.md` or a folder `licenses`. It needs rack 0.492 or newer.
   Every rack takes `LICENSE` and `NOTICE`. Under any other licence than those six alone, a file beside them whose name begins with `LICENSE`, `LICENCE`, `COPYING` or `UNLICENSE`, such as
   `LICENSE-MIT`, does not need that rack either;
-- a can whose `rack.toml` says [how it is compiled](cli.md#how-a-crate-is-compiled), by `crate-features`, `crate-edition` or `crate-env`. It needs rack 0.500 or newer.
+- a can whose `rack.toml` says [how it is compiled](cli.md#how-a-crate-is-compiled), by `crate-features`, `crate-edition` or `crate-env`, or names [`license-files`](#licence-files). It needs rack 0.500 or newer.
 
 rack 0.409 and older never read that list. They use every other can as before, and of a can whose newest version they cannot use they take the newest that they can. Of the others they say:
 
@@ -424,7 +424,16 @@ A can has its author's licences, notices and lists of authors as they are. They 
 
 Those beside `rack.toml` are taken, and each of the repository's root whose name is not there: a can in `crates/wire` has the repository's `NOTICE`, unless `crates/wire` has one.
 
-rack shows these files and the licence that `rack.toml` declares, and compares neither with the other. What the files say is the author's to answer for, and no can is refused for them. A can without
+A file in another folder is taken where `rack.toml`, the author's or a recipe's, names it, by its path from the repository's root:
+
+```toml
+license-files = ["third_party/zlib-LICENSE.md", "data/UNICODE.txt"]
+```
+
+The can has it in its folder of licences under that path, here `LICENSES/third_party/zlib-LICENSE.md` and `LICENSES/data/UNICODE.txt`, or in `licenses/` where the can has that folder already. At most 64 can be named.
+A named file that is not there, is a link or a folder, or is one that no can holds refuses the can (rule `files`), since it was asked for. Name all that the author asks to keep with copies.
+
+rack shows these files and the licence that `rack.toml` declares, and compares neither with the other. What the files say is the author's to answer for, and no can is refused for what they say. A can without
 a licence file is taken too, and `rack can list` and `rack can prepare` say that it has none. What a can cannot hold is left out and named with the reason: a link, a file of more than 4 MiB, a `BUILD`
 file, a name with other characters than ASCII letters, digits, `.`, `_` and `-`, and a name that differs only in case from another's.
 

@@ -228,7 +228,7 @@ pub enum CanKind {
     Libraries,
     /// It has programs in `src/bin/`.
     Programs,
-    /// Its rack.toml has a line of how it is compiled that a rack from before this kind does not know: [`crate::Manifest::has_settings`].
+    /// Its rack.toml has a line of how it is compiled, or of its licence files, that a rack from before this kind does not know: [`crate::Manifest::has_settings`].
     Settings,
     /// It has files of terms, such as licences and notices, by other names than a rack from before this kind may take.
     Terms,
