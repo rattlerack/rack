@@ -135,7 +135,7 @@ fn licence_files_of_other_folders_are_read_and_written() {
 #[test]
 fn a_variable_that_is_given_is_refused_by_name() {
     let of = |name: &str, value: &str| parse(&demo("\n[dep", &format!("\n[crate-env]\n{name} = {value}\n\n[dep")));
-    for name in ["PATH", "OUT_DIR", "RATTLE_TRUST", "RACK_INSTALL_DIR", "CARGO_FEATURE_STD", "CARGO_CFG_UNIX", "CARGO_MANIFEST_DIR", "BAZEL_X", "LD_PRELOAD", "DEP_Z_INCLUDE"] {
+    for name in ["PATH", "OUT_DIR", "RATTLE_TRUST", "ANTT_CACHE_DIR", "XDG_CACHE_HOME", "RACK_INSTALL_DIR", "CARGO_FEATURE_STD", "CARGO_CFG_UNIX", "CARGO_MANIFEST_DIR", "BAZEL_X", "LD_PRELOAD", "DEP_Z_INCLUDE"] {
         assert_eq!(of(name, "\"x\"").unwrap_err().to_string(), format!("line 8: crate-env.{name}: is a variable that the compiler, rack or Bazel sets itself, and rack.toml has no value for it"));
     }
     for (name, value, why) in [("\"A=B\"", "\"\"", "is not a variable's name"), ("1A", "\"\"", "is not a variable's name"), ("A", "'a\"b'", "on one line"), ("A", "'a\\b'", "on one line"), ("A", "\"a\\nb\"", "on one line"), ("A", "1", "must be a string, not integer")] {
