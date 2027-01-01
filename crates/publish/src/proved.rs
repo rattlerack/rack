@@ -72,8 +72,14 @@ pub struct Derived {
     pub not_proved: Vec<String>,
 }
 
-/// What a proof rests on, whatever the crate.
-pub const TRUSTED: &str = "The Rattle compiler, proof checker and standard library, and their model of the computer, are trusted. Nobody outside has audited them. A program can still stop when it runs out of memory or stack.";
+/// What a proof rests on, whatever the crate. Its link is Markdown's, as its code would be.
+pub const TRUSTED: &str = "The Rattle compiler, proof checker and standard library, and their model of the computer, are trusted: a mistake in one of them could let a false proof pass. [Rattle's security notes](https://github.com/anthropics/rattle#security-considerations) say more about this, and about the holes that are known. A program can still stop when it runs out of memory or stack.";
+
+/// How a sentence starts that claims something of what the functions do: the claim holds if what it rests on does.
+const ASSUMING: &str = "Under Rattle's assumptions,";
+/// What a function does that panics, for a reader who does not know the word.
+const PANICS: &str = "panics (stops the program with an error)";
+const ARRAYS: &str = "accesses an array out of bounds";
 
 fn at(p: &Place) -> String {
     format!("{}:{}", p.file, p.line)
@@ -110,24 +116,24 @@ fn open(one: bool, never_panics: bool) -> &'static str {
 fn endings(h: &Held, proved: &mut Vec<String>, not_proved: &mut Vec<String>) {
     let partial: Vec<&HeldFunction> = h.functions.iter().filter(|f| !f.total).collect();
     let inputs = if h.functions.iter().any(|f| f.public && f.requires) { "every input that its contract allows" } else { "every input" };
-    let (error, arrays) = ("stops the program with an error", "reads or writes outside an array.");
     let whole = partial.is_empty() && h.partial_types.is_empty();
     let no_error = partial.iter().all(|f| f.never_panics) && (h.partial_types.is_empty() || h.never_panics);
-    let but = format!("Every function but those named under Not proved gives a result for {inputs}. None of them runs forever");
-    proved.push(match (whole, partial.len() < h.functions.len(), no_error) {
-        (true, _, _) => format!("Every function gives a result for {inputs}. None runs forever, or {error}. None {arrays}"),
-        (_, true, false) => format!("{but}, or {error}. No function at all {arrays}"),
-        (_, true, true) => format!("{but}. No function at all {error}, or {arrays}"),
-        (_, false, false) => format!("No function {arrays}"),
-        (_, false, true) => format!("No function {error}, or {arrays}"),
-    });
+    let but = format!("every function but those named under Not proved gives a result for {inputs}. None of them runs forever");
+    let said = match (whole, partial.len() < h.functions.len(), no_error) {
+        (true, _, _) => format!("every function gives a result for {inputs}. None runs forever, {PANICS} or {ARRAYS}"),
+        (_, true, false) => format!("{but} or {PANICS}. No function at all {ARRAYS}"),
+        (_, true, true) => format!("{but}. No function at all {PANICS} or {ARRAYS}"),
+        (_, false, false) => format!("no function {ARRAYS}"),
+        (_, false, true) => format!("no function {PANICS} or {ARRAYS}"),
+    };
+    proved.push(format!("{ASSUMING} {said}."));
     if h.functions.iter().any(|f| f.total && f.public && f.takes_code) {
         proved.push("A function that runs code that its caller gives it, such as a closure, does so as long as that code does.".into());
     }
     let calm: Vec<&String> = partial.iter().filter(|f| f.never_panics && f.public).map(|f| &f.name).collect();
     if !no_error && !calm.is_empty() {
-        let stops = if calm.len() == 1 { "stops" } else { "stop" };
-        proved.push(format!("{} never {stops} the program with an error.", quoted(calm)));
+        let panics = if calm.len() == 1 { PANICS } else { "panic (stop the program with an error)" };
+        proved.push(format!("{ASSUMING} {} never {panics}.", quoted(calm)));
     }
     let every_shown = h.functions.iter().filter(|f| shows(f)).count();
     for never_panics in [true, false] {
