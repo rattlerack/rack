@@ -1,2 +1,2 @@
 error: unknown flag "--only"
-hint: usage: rack check [NAME] [--member MEMBER] [--bin NAME] [--all]
+hint: usage: rack check [NAME] [--member MEMBER] [--bin NAME] [--all] [--toolchain ID]

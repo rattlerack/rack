@@ -1,2 +1,2 @@
 error: --color is auto, always or never, not "red"
-hint: usage: rack build [--member MEMBER] [--bin NAME] [--all]
+hint: usage: rack build [--member MEMBER] [--bin NAME] [--all] [--toolchain ID]

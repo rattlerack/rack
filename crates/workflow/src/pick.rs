@@ -45,6 +45,30 @@ impl Open {
         }
     }
 
+    /// The same for a command with another toolchain than the project's ([`Project::with`]): each rack.toml as `rack toolchain use` and `rack lock`
+    /// would leave it, and nothing of that written in the project.
+    pub fn with(self, toolchain: &str) -> Result<Open> {
+        let Open { place, p, w } = self;
+        let p = p.with(toolchain)?;
+        let changed = (|| {
+            let mut members = w.members.clone();
+            for m in &mut members {
+                let says = rack_schema::Manifest::says_const_eval(&m.text).map_err(|e| Error::wrap(Code::InvalidManifest, e, format!("{} is invalid", rack_project::member_path(&m.folder, rack_project::MANIFEST_FILE))))?;
+                m.manifest.const_eval |= !says;
+                m.manifest.toolchain = toolchain.into();
+                m.text = rack_project::edit_manifest(&m.text, &m.manifest)?;
+            }
+            Workspace::new(w.listed, members)
+        })();
+        match changed {
+            Ok(w) => Ok(Open { place, p, w }),
+            Err(e) => {
+                p.close()?;
+                Err(e)
+            }
+        }
+    }
+
     /// The member whose folder the command was run in, which is the one whose manifest it edits.
     pub fn here(&self) -> Result<&Member> {
         here(&self.place, &self.w)

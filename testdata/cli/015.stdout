@@ -1,4 +1,4 @@
-Usage: rack verify [--member MEMBER] [--bin NAME] [--all] [--proof-files DIR]
+Usage: rack verify [--member MEMBER] [--bin NAME] [--all] [--proof-files DIR] [--toolchain ID]
 
 Check every proof again from scratch.
 
@@ -14,5 +14,7 @@ Linux alone. That takes more time, memory and disk; the command reference says h
   --bin NAME         only the program of this name, of a package that has several
   --all              every member of the workspace, each after those it depends on
   --proof-files DIR  keep every step's proof files in DIR, a new or empty folder
+  --toolchain ID     with this published toolchain, promoted or not; the project stays
+                     as it is
 
 Every command also takes the flags that `rack --help` lists.

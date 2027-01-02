@@ -1,2 +1,2 @@
 error: --progress is auto, live, plain or none, not "fast"
-hint: usage: rack build [--member MEMBER] [--bin NAME] [--all]
+hint: usage: rack build [--member MEMBER] [--bin NAME] [--all] [--toolchain ID]

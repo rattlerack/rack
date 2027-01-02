@@ -84,6 +84,8 @@ const CANS: Param = Param { field: "cans", shown: "NAME@MINIMUM", many: Many::Se
 const MEMBER: Flag = flag("member", "MEMBER", false, "only the workspace's member of this name");
 const BIN: Flag = flag("bin", "NAME", false, "only the program of this name, of a package that has several");
 const ALL: Flag = switch("all", "every member of the workspace, each after those it depends on");
+/// Of a command that runs with another toolchain than the project's, which stays as it is.
+const WITH: Flag = flag("toolchain", "ID", false, "with this published toolchain, promoted or not; the project stays as it is");
 const RECIPE: Flag = flag("recipe", "FILE", false, "the rack.toml that packages a crate whose author does not: a recipe of the index");
 const LEAVE_OUT: Flag = flag("leave-out", "NAME[,NAME]", false, "with --recipe, attributes of the author's BUILD.bazel that the can goes without");
 const SHARED: Flag = flag("shared", "DIR", false, "take the toolchain's own libraries compiled from DIR, where the first check puts them");
@@ -161,7 +163,7 @@ check fails. It installs nothing.",
         name: "check",
         confines: true,
         params: &[Param { field: "name", shown: "NAME", many: Many::Optional, what: "check only the functions whose names start with NAME, and what they use" }],
-        flags: &[MEMBER, BIN, ALL],
+        flags: &[MEMBER, BIN, ALL, WITH],
         offline: true,
         steps: &["inputs", "check"],
         what: "check the code quickly while you edit it",
@@ -174,7 +176,7 @@ nothing and runs no test, and its pass is not a build's.",
         name: "test",
         confines: true,
         params: &[Param { field: "name", shown: "NAME", many: Many::Optional, what: "run only the test of this name, or all whose names contain it" }],
-        flags: &[MEMBER, BIN, ALL, switch("again", "run the tests even where nothing has changed since they passed")],
+        flags: &[MEMBER, BIN, ALL, switch("again", "run the tests even where nothing has changed since they passed"), WITH],
         offline: true,
         steps: &["inputs", "proof results", "build and tests"],
         what: "run the tests from the lock",
@@ -195,7 +197,7 @@ no test has the name.",
     Command {
         name: "build",
         confines: true,
-        flags: &[MEMBER, BIN, ALL],
+        flags: &[MEMBER, BIN, ALL, WITH],
         offline: true,
         steps: &["inputs", "proof results", "build", "result"],
         what: "build from the lock",
@@ -217,7 +219,7 @@ rack says so. rack never locks again on its own: a stale lock fails with status 
     Command {
         name: "run",
         confines: true,
-        flags: &[MEMBER, BIN],
+        flags: &[MEMBER, BIN, WITH],
         offline: true,
         json: false,
         rest: true,
@@ -307,7 +309,7 @@ When a file is not as rack wrote it, rack writes nothing and names it.",
     Command {
         name: "verify",
         confines: true,
-        flags: &[MEMBER, BIN, ALL, flag("proof-files", "DIR", false, "keep every step's proof files in DIR, a new or empty folder")],
+        flags: &[MEMBER, BIN, ALL, flag("proof-files", "DIR", false, "keep every step's proof files in DIR, a new or empty folder"), WITH],
         offline: true,
         steps: &["inputs", "proofs", "trust report"],
         what: "check every proof again from scratch",

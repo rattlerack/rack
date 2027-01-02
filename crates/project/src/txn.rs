@@ -22,6 +22,8 @@ use crate::{Lock, TEMP_PREFIX, folders, skills, Wait, acquire_telling, clean_tem
 pub const STATE_DIR: &str = ".rack";
 pub(crate) const TXN_NAME: &str = "txn";
 pub(crate) const JOURNAL_NAME: &str = "journal.json";
+/// Where the files that rack writes of a project lie in the home of a command with another toolchain.
+const FILES_NAME: &str = "files";
 
 /// The files a project transaction may replace: the project's declaration, its lock and the
 /// generated files.
@@ -49,6 +51,8 @@ const PROJECT_FILE_LIMIT: u64 = 4 << 20;
 #[derive(Debug)]
 pub struct Project {
     pub dir: PathBuf,
+    /// Where the files are that rack writes of it: in its folder, or, where a command has another toolchain than the project's, in the home.
+    files: PathBuf,
     home: Home,
     lock: Lock,
 }
@@ -157,7 +161,7 @@ impl Project {
         ensure_private_dir(home.lock.parent().expect("a lock lies in a folder"))?;
         let lock = acquire_telling(&home.lock, wait)?;
         home.make()?;
-        let p = Project { dir, home, lock };
+        let p = Project { files: dir.clone(), dir, home, lock };
         p.recover()?;
         clean_temp(&p.home.dir)?;
         Ok(p)
@@ -165,11 +169,33 @@ impl Project {
 
     /// The project of a home that is being cleared, whose `lock` is held. What was cut off in it is not finished.
     pub(crate) fn of_home(home: Home, lock: Lock) -> Project {
-        Project { dir: home.project().to_path_buf(), home, lock }
+        Project { dir: home.project().to_path_buf(), files: home.project().to_path_buf(), home, lock }
     }
 
     pub(crate) fn into_lock(self) -> Lock {
         self.lock
+    }
+
+    /// The project for a command with another toolchain than its own: its sources are read where they are, and its rack.toml, its lock, its build
+    /// files and all that is made of it lie in a folder of the home for that toolchain. Nothing in the project's folder is written.
+    pub fn with(self, toolchain: &str) -> Result<Project> {
+        let home = self.home.with(toolchain);
+        home.make()?;
+        let p = Project { files: home.at(FILES_NAME), home, ..self };
+        ensure_private_dir(&p.files)?;
+        p.recover()?;
+        clean_temp(&p.home.dir)?;
+        Ok(p)
+    }
+
+    /// Whether it is one of [`Project::with`].
+    pub fn is_with_another(&self) -> bool {
+        self.files != self.dir
+    }
+
+    /// Reads rack.lock; `None` when there is none.
+    pub fn read_lock(&self) -> Result<Option<(rack_schema::Lock, Vec<u8>)>> {
+        crate::read_lock(&self.files)
     }
 
     /// Releases the project.
@@ -242,7 +268,7 @@ impl Project {
                 folders::Found::Refused(at) => return Err(Error::new(Code::Io, folders::refused(&at))),
             }
         }
-        Ok(read_bounded(&self.dir.join(name), PROJECT_FILE_LIMIT)?.map(|data| sha256(&data)))
+        Ok(read_bounded(&self.files.join(name), PROJECT_FILE_LIMIT)?.map(|data| sha256(&data)))
     }
 
     /// Finishes a committed transaction, if one is left.
@@ -261,7 +287,7 @@ impl Project {
             if skills::is_skills_own(&name) {
                 self.make_folders_of(&name)?;
             }
-            let target = self.dir.join(&name);
+            let target = self.files.join(&name);
             let new = beside(&target);
             write_new(&new, &data)?;
             changed();
@@ -272,7 +298,7 @@ impl Project {
             changed();
             sync_dir(target.parent().expect("a project's file lies in a folder"))?;
         }
-        sync_dir(&self.dir)?;
+        sync_dir(&self.files)?;
         // The transaction ends whole, its journal and the members' folders at once: what a
         // crash leaves of it from here on is a temporary folder, which the next operation clears.
         let state = self.state("");
@@ -312,7 +338,7 @@ impl Project {
             }
             let now = self.digest_of(name)?;
             // What a crash left there is no file of the project's, whatever becomes of the transaction.
-            let left = beside(&self.dir.join(name));
+            let left = beside(&self.files.join(name));
             match fs::remove_file(&left) {
                 Err(e) if !matches!(e.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => return Err(Error::wrap(Code::Io, e, format!("cannot remove {}", left.display()))),
                 _ => {}
@@ -344,9 +370,9 @@ impl Project {
         (0..above.len()).rev().try_for_each(|n| sync_dir(&above[..n].iter().fold(self.dir.clone(), |p, name| p.join(name))))
     }
 
-    /// Reads a project file; `None` when it does not exist.
+    /// Reads one of the files that rack writes of the project; `None` when it does not exist.
     pub fn read_file(&self, name: &str) -> Result<Option<Vec<u8>>> {
-        read_bounded(&self.dir.join(name), PROJECT_FILE_LIMIT)
+        read_bounded(&self.files.join(name), PROJECT_FILE_LIMIT)
     }
 
     /// Keeps a copy of a file rack is about to replace, `name` its path from the folder, outside the cache, since nobody can

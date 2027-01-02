@@ -11,7 +11,7 @@ use rack_registry::{Catalogs, Fit, Mode, Release, Running};
 use rack_schema::{CanRecord, Lock, LockedCan, Time, format_time};
 use rack_toolchain::{Installed, Manager};
 use rack_transport::Held;
-use rack_trust::{Catalog, Proved, Use, locked_state};
+use rack_trust::{Catalog, Kept, Place, Proved, Use, locked_state};
 
 use crate::archive::{generation_toolchain, temp_dir};
 use crate::built::{Artifacts, Found, FoundTests, Inputs, Passed, Records, clock, tests_of};
@@ -55,6 +55,8 @@ pub(crate) struct Prepared {
     pub code: rack_project::CrateCode,
     /// What was read of the locked cans.
     pub cans: crate::archive::Cans,
+    /// The files that are staged in place of the project's own, where the command has another toolchain.
+    pub own: BTreeMap<String, Vec<u8>>,
 }
 
 impl Prepared {
@@ -125,9 +127,13 @@ fn prepare_with(e: &Env, dir: &Path, offline: bool, pick: impl FnOnce(&Open) -> 
     let step = e.progress.begin("inputs");
     let mut o = e.open(dir)?;
     let checked = (|| {
+        if let Some(toolchain) = e.with {
+            tell_place(e, toolchain)?;
+            crate::consumer::lock_with_another(e, &o, offline)?;
+        }
         let packages = o.unroll()?;
         let picked = pick(&o)?;
-        let lock = rack_project::read_lock(&o.p.dir)?;
+        let lock = o.p.read_lock()?;
         o.p.check_fresh(&packages, lock.as_ref().map(|(l, _)| l), &generation_toolchain(o.w.toolchain()))?;
         Ok((picked, lock.expect("a fresh project has a lock"), packages))
     })();
@@ -141,7 +147,7 @@ fn prepare_with(e: &Env, dir: &Path, offline: bool, pick: impl FnOnce(&Open) -> 
             return Err(err);
         }
     };
-    let mut pr = Prepared { p: o.p, packages, w: o.w, picked, l, lock_bytes, inst: None, leaves_tests: false, snapshot: None, latest: None, releases: vec![], held: None, offline, asked: Default::default(), scripts: Default::default(), code: Default::default(), cans: Default::default() };
+    let mut pr = Prepared { p: o.p, packages, w: o.w, picked, l, lock_bytes, inst: None, leaves_tests: false, snapshot: None, latest: None, releases: vec![], held: None, offline, asked: Default::default(), scripts: Default::default(), code: Default::default(), cans: Default::default(), own: BTreeMap::new() };
     match prepare_in(e, &mut pr, offline, toolchain) {
         Ok(()) => {
             let toolchain = if pr.inst.is_some() { format!(", toolchain {}", pr.l.toolchain_id) } else { String::new() };
@@ -216,10 +222,30 @@ fn prepare_in(e: &Env, pr: &mut Prepared, offline: bool, toolchain: Option<impl 
         crate::scripts::check_libraries(&pr.code, inst)?;
         crate::scripts::check_toolchain_for_cans(&cans, inst)?;
     }
+    if pr.p.is_with_another() {
+        pr.own = own_files(pr)?;
+    }
     pr.cans = cans;
     pr.snapshot = Some(snapshot);
     pr.latest = Some(latest);
     Ok(())
+}
+
+/// What is said of a toolchain that a command was given by its number: that it was never promoted, or was taken back and why.
+fn tell_place(e: &Env, toolchain: &str) -> Result<()> {
+    let Kept::Taken(list) = e.manager.kept_promotions()? else { return Ok(()) };
+    match list.place(toolchain) {
+        Place::Never => e.progress.note(format!("toolchain {toolchain} was never promoted")),
+        Place::TakenBack(reason) => e.progress.note(format!("toolchain {toolchain} was taken back: {reason}")),
+        Place::Promoted | Place::Was | Place::Waits => {}
+    }
+    Ok(())
+}
+
+/// The files that rack wrote of a project for another toolchain than its own, by their paths in the project.
+fn own_files(pr: &Prepared) -> Result<BTreeMap<String, Vec<u8>>> {
+    let names = pr.packages.members.iter().flat_map(|m| [rack_project::MANIFEST_FILE, rack_project::MODULE_FILE, rack_project::BUILD_FILE].map(|name| rack_project::member_path(&m.folder, name)));
+    names.chain([rack_project::LOCK_FILE.to_string()]).filter_map(|name| pr.p.read_file(&name).transpose().map(|data| data.map(|data| (name, data)))).collect()
 }
 
 /// Checks that the installed toolchain is the locked archive, with the locked Bazel and upstream inputs.
@@ -240,7 +266,7 @@ fn check_installed(e: &Env, latest: &Catalog, l: &Lock, inst: &Installed) -> Res
 }
 
 pub(crate) fn frozen_staged(e: &Env, pr: &Prepared) -> Staged {
-    let mut st = e.staged(&pr.p, &pr.w, pr.picked.clone(), pr.inst(), pr.releases.clone(), BTreeMap::new());
+    let mut st = e.staged(&pr.p, &pr.w, pr.picked.clone(), pr.inst(), pr.releases.clone(), pr.own.clone());
     st.cas_dir = pr.held.as_ref().map(|h| h.dir.clone());
     st.expect = Some(pr.l.cans.clone());
     st.without_tests_below = pr.leaves_tests;
@@ -1567,7 +1593,7 @@ pub struct DepsEntry {
 pub fn deps(e: &Env, dir: &Path) -> Result<DepsResult> {
     let o = e.open(dir)?;
     let result = (|| {
-        let lock = rack_project::read_lock(&o.p.dir)?;
+        let lock = o.p.read_lock()?;
         o.p.check_fresh(&o.w, lock.as_ref().map(|(l, _)| l), &generation_toolchain(o.w.toolchain()))?;
         let (l, _) = lock.expect("a fresh project has a lock");
         let own: Vec<_> = o.w.members.iter().map(|m| &m.manifest).collect();

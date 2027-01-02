@@ -1,2 +1,2 @@
 error: build takes no arguments after --
-hint: usage: rack build [--member MEMBER] [--bin NAME] [--all]
+hint: usage: rack build [--member MEMBER] [--bin NAME] [--all] [--toolchain ID]

@@ -1,2 +1,2 @@
 error: --member needs a value
-hint: usage: rack build [--member MEMBER] [--bin NAME] [--all]
+hint: usage: rack build [--member MEMBER] [--bin NAME] [--all] [--toolchain ID]

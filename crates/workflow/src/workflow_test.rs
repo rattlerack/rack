@@ -167,6 +167,7 @@ impl Fixture {
             progress: self.manager.progress.clone(),
             lock_wait: Duration::from_secs(2),
             downloads: None,
+            with: None,
             cancel: &self.cancel,
         }
     }
@@ -346,7 +347,7 @@ fn test_add_for_the_tests() {
     want_code("another among the tests'", add(&e, &dir, &["left@1.0.0".into()], Table::Tests), Code::InvalidArgument, "left is in rack.toml's [dependencies] already");
     want_code("a release that is not there", add(&e, &dir, &["base@1.3.0".into()], Table::Tests), Code::Resolution, "no release base@1.3.0");
     // An update finds it, and locks.
-    let update = |r: &str| lock(&e, &dir, &LockOptions { regenerate: false, update: vec![r.into()] });
+    let update = |r: &str| lock(&e, &dir, &LockOptions { regenerate: false, update: vec![r.into()], offline: false });
     assert_eq!(update("base@1.2.0").unwrap().cans.iter().map(|c| format!("{}@{}", c.name, c.version)).collect::<Vec<_>>(), ["base@1.2.0", "left@1.0.0"]);
     assert_eq!(tables(), (vec!["left".to_string()], vec!["base@1.2.0".to_string()]));
     want_code("an update of none", update("right@1.0.0"), Code::InvalidArgument, "right is not a direct dependency");
@@ -368,7 +369,7 @@ fn test_add_for_the_build_script() {
     add(&e, &dir, &["base@1.2.0".into()], Table::Crate).unwrap();
     assert_eq!(tables(), ["base@1.2.0", "base@1.0.0 left@1.0.0"]);
     want_code("a release that is not there", add(&e, &dir, &["base@1.3.0".into()], Table::Build), Code::Resolution, "no release base@1.3.0");
-    let update = lock(&e, &dir, &LockOptions { regenerate: false, update: vec!["left@1.0.0".into()] });
+    let update = lock(&e, &dir, &LockOptions { regenerate: false, update: vec!["left@1.0.0".into()], offline: false });
     assert_eq!(update.unwrap().cans.iter().map(|c| format!("{}@{}", c.name, c.version)).collect::<Vec<_>>(), ["base@1.2.0", "left@1.0.0"]);
     assert_eq!(remove(&e, &dir, &["base".into()]).unwrap().cans, [("base".to_string(), true)]);
     assert_eq!(tables(), ["", "left@1.0.0"]);
@@ -515,7 +516,7 @@ fn test_lock_refuses_hand_edits_and_leaves_files_on_failure() {
         std::fs::write(&manifest, std::fs::read_to_string(&manifest).unwrap().replace("left = \"1.0.0\"", "left = \"9.0.0\"")).unwrap();
         snapshot()
     });
-    want_code("a release that is not there", lock(&e, &dir, &LockOptions { regenerate: true, update: vec![] }), Code::Resolution, "rack.toml asks for left@9.0.0");
+    want_code("a release that is not there", lock(&e, &dir, &LockOptions { regenerate: true, update: vec![], offline: false }), Code::Resolution, "rack.toml asks for left@9.0.0");
     let backups: Vec<PathBuf> = std::fs::read_dir(f.manager.dirs.homes().of(&dir).unwrap().replaced)
         .unwrap()
         .map(|e| e.unwrap().path())
@@ -528,10 +529,10 @@ fn test_lock_refuses_hand_edits_and_leaves_files_on_failure() {
     // An update to a minimum that does not exist, or of a can that is not a dependency,
     // leaves rack.toml as it was.
     std::fs::write(&module, &original).unwrap();
-    want_code("update to a missing release", lock(&e, &dir, &LockOptions { regenerate: false, update: vec!["left@9.0.0".into()] }), Code::Resolution, "");
+    want_code("update to a missing release", lock(&e, &dir, &LockOptions { regenerate: false, update: vec!["left@9.0.0".into()], offline: false }), Code::Resolution, "");
     want_code(
         "update of a can that is not a dependency",
-        lock(&e, &dir, &LockOptions { regenerate: false, update: vec!["right@1.0.0".into()] }),
+        lock(&e, &dir, &LockOptions { regenerate: false, update: vec!["right@1.0.0".into()], offline: false }),
         Code::InvalidArgument,
         "rack add",
     );

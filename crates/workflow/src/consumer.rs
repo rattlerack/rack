@@ -35,6 +35,8 @@ pub struct Env<'a> {
     pub progress: Progress,
     /// Bounds the wait for another operation on the project.
     pub lock_wait: Duration,
+    /// The toolchain that a command runs with in place of the project's, by --toolchain: the project's own files stay as they are.
+    pub with: Option<&'a str>,
     /// What was downloaded for the build scripts that run in the sandbox, which has no network: each file as SHA256/NAME, as the can `fetch` keeps it.
     pub downloads: Option<&'a Path>,
     pub cancel: &'a Cancel,
@@ -43,7 +45,11 @@ pub struct Env<'a> {
 impl Env<'_> {
     /// Opens the project or workspace of `dir`, telling when that waits for another operation.
     pub(crate) fn open(&self, dir: &Path) -> Result<Open> {
-        Open::at(dir, &self.manager.dirs.homes(), rack_project::Wait { limit: self.lock_wait, progress: &self.progress, stop: &|| self.cancel.is_cancelled() })
+        let o = Open::at(dir, &self.manager.dirs.homes(), rack_project::Wait { limit: self.lock_wait, progress: &self.progress, stop: &|| self.cancel.is_cancelled() })?;
+        match self.with {
+            Some(toolchain) => o.with(toolchain),
+            None => Ok(o),
+        }
     }
 
     pub(crate) fn staged(&self, p: &Project, w: &Workspace, targets: Vec<String>, inst: &Installed, releases: Vec<Release>, overrides: BTreeMap<String, Vec<u8>>) -> Staged {
@@ -177,7 +183,7 @@ fn check_release(cat: &Catalog, name: &str, minimum: &str, running: &Running) ->
 
 /// Whether the lock no longer matches the members' manifests.
 fn lock_stale(p: &Project, w: &Workspace) -> Result<bool> {
-    let Ok(Some((l, _))) = rack_project::read_lock(&p.dir) else {
+    let Ok(Some((l, _))) = p.read_lock() else {
         return Ok(true);
     };
     for m in &w.members {
@@ -367,6 +373,8 @@ pub struct LockOptions {
     /// Each NAME@MINIMUM: an existing direct dependency's new minimum, all changed and locked in one
     /// transaction (rack update).
     pub update: Vec<String>,
+    /// Without network, from what is there.
+    pub offline: bool,
 }
 
 /// rack lock's result.
@@ -395,9 +403,23 @@ pub fn lock(e: &Env, dir: &Path, opts: &LockOptions) -> Result<LockResult> {
     result
 }
 
+/// Makes the lock and the build files of a project that a command runs with another toolchain, where there are none yet or they are of another rack.toml.
+/// The project needs no lock of its own.
+pub(crate) fn lock_with_another(e: &Env, o: &Open, offline: bool) -> Result<()> {
+    let there = o.p.read_lock()?;
+    match o.p.check_fresh(&o.w, there.as_ref().map(|(l, _)| l), &crate::archive::generation_toolchain(o.w.toolchain())) {
+        Ok(()) => Ok(()),
+        // Nobody edits these files by hand, so what is there of others is written over.
+        Err(err) if matches!(err.code, Code::StaleLock | Code::InvalidManifest) => lock_in(e, o, &LockOptions { regenerate: true, offline, update: vec![] }).map(drop),
+        Err(err) => Err(err),
+    }
+}
+
 fn lock_in(e: &Env, o: &Open, opts: &LockOptions) -> Result<LockResult> {
-    let cat = e.manager.catalog(e.cancel, false)?;
-    let (mut w, mut files) = (o.w.clone(), BTreeMap::new());
+    let cat = e.manager.catalog(e.cancel, opts.offline)?;
+    // With another toolchain, its rack.toml is no file of the project's, and is written with the rest.
+    let manifests = || o.w.members.iter().map(|m| (member_path(&m.folder, MANIFEST_FILE), m.text.clone()));
+    let (mut w, mut files) = (o.w.clone(), if o.p.is_with_another() { manifests().collect() } else { BTreeMap::new() });
     if !opts.update.is_empty() {
         let updates = parse_requirements(&opts.update)?;
         let here = o.here()?.folder.clone();
@@ -424,7 +446,7 @@ fn lock_in(e: &Env, o: &Open, opts: &LockOptions) -> Result<LockResult> {
     }
     let_proofs_know_constants(e, o, &mut w, &mut files)?;
     // Nothing of it runs, unless the compiler has to be asked: then it is checked whole first.
-    let (toolchain_record, inst) = toolchain_for_lock(e, &cat, w.toolchain(), false, &|| {
+    let (toolchain_record, inst) = toolchain_for_lock(e, &cat, w.toolchain(), opts.offline, &|| {
         let inst = e.manager.hold_toolchain(w.toolchain())?;
         inst.verify_what_is_read(e.cancel)?;
         Ok(inst)
@@ -574,7 +596,7 @@ fn lock_with(e: &Env, p: &Project, w: &Workspace, cat: &Catalog, toolchain_recor
         }
     }
     let st = e.staged(p, w, w.order.clone(), inst, vec![], files.clone());
-    let resolved = resolve_lock(e, p, st, cat, toolchain_record, inst, false, &|cans, given| p.read_generated(&Workspace { asked: given.clone(), ..w.clone() }, &inst.manifest, Some(cans)))?;
+    let resolved = resolve_lock(e, p, st, cat, toolchain_record, inst, (false, opts.offline), &|cans, given| p.read_generated(&Workspace { asked: given.clone(), ..w.clone() }, &inst.manifest, Some(cans)))?;
     let l = resolved.lock;
     resolved.held.release();
     for g in &resolved.generated {
@@ -624,7 +646,7 @@ pub(crate) type Generate<'a> = &'a dyn Fn(&rack_project::CanCode, &BTreeMap<Stri
 /// the archives held. `for_a_can` says that it is what a can is prepared from, with a toolchain that was checked whole. `generate` gives the members'
 /// generated files.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn resolve_lock(e: &Env, p: &Project, mut st: Staged, cat: &Catalog, toolchain_record: &ToolchainRecord, inst: &Installed, for_a_can: bool, generate: Generate) -> Result<Resolved> {
+pub(crate) fn resolve_lock(e: &Env, p: &Project, mut st: Staged, cat: &Catalog, toolchain_record: &ToolchainRecord, inst: &Installed, (for_a_can, offline): (bool, bool), generate: Generate) -> Result<Resolved> {
     let (roots, toolchain) = (st.roots(), st.workspace.toolchain().to_string());
     let catalogs = Catalogs { snapshot: &cat.parsed, latest: cat };
     let platform = e.manager.host.platform();
@@ -633,7 +655,7 @@ pub(crate) fn resolve_lock(e: &Env, p: &Project, mut st: Staged, cat: &Catalog, 
     let step = e.progress.begin("resolve");
     let graph = rack_registry::select(&rack_registry::discover(catalogs, &running, &roots, Mode::ForNewLock)?, &roots)?;
     step.done(count_of(graph.len(), "can"));
-    let (held, cans) = fetch_and_check(e, p, cat, &graph, false)?;
+    let (held, cans) = fetch_and_check(e, p, cat, &graph, offline)?;
     let locked = (|| {
         crate::links::check_owners(&st.workspace, &cans)?;
         // Which cans have foreign code, only their sources say, and a member's BUILD.bazel names them.
