@@ -46,7 +46,7 @@ theorem of_accept {p : Option Listing} {s : Snapshot} {files : List File} {clien
   split at h; · simp at h
   split at h; · simp at h
   split at h; · simp at h
-  rename_i hk hs hr hu hl ho hf
+  rename_i hk hs hu hr hl ho hf
   have hf := by simpa only [Bool.not_eq_true, Bool.not_eq_false'] using hf
   refine ⟨by simpa using hk, by simpa using hs, by simpa using hr, ⟨by omega, ?_, hf⟩, ?_, by simpa using hu⟩
   · intro he
@@ -193,6 +193,22 @@ theorem unknown_nil {c : Client} {needs : List String} : unknown c needs = [] �
 theorem decide_understands_what_is_needed : UnderstandsWhatIsNeeded decide := by
   intro p s files client c h
   exact unknown_nil.mp (of_accept h).2.2.2.2.2
+
+/-- A list that needs more is taken only where it would be taken without that. -/
+@[lungo_spec "lungo.property"]
+def NeedingMoreTakesNothing (f : Decision) : Prop :=
+  ∀ p s files client c more, f p s files client { c with listing := { c.listing with needs := c.listing.needs ++ more } } = .accept →
+    f p s files client c = .accept
+
+@[lungo_claim "lungo.law" subject decide spec NeedingMoreTakesNothing]
+theorem decide_needing_more_takes_nothing : NeedingMoreTakesNothing decide := by
+  intro p s files client c more h
+  have hm := unknown_nil.mp (of_accept h).2.2.2.2.2
+  have h₁ : unknown client (c.listing.needs ++ more) = [] := unknown_nil.mpr hm
+  have h₂ : unknown client c.listing.needs = [] := unknown_nil.mpr fun n hn => hm n (List.mem_append_left _ hn)
+  simp only [decide, h₁] at h
+  simp only [decide, h₂]
+  exact h
 
 /-- An entry without the fields that a client does not know. -/
 def Entry.plain (e : Entry) : Entry := { e with other := [] }
@@ -433,6 +449,40 @@ theorem place_says_what_it_is : SaysWhatItIs place := by
       refine ⟨iff_of_false ?_ never, ?_⟩ <;> cases hc : current s files c es <;> cases hw : waits s files c es <;> simp [hb] <;>
         (repeat' split) <;> simp_all
 
+theorem entryOf_plain (platform toolchain : String) (es : List Entry) :
+    entryOf platform toolchain (es.map Entry.plain) = (entryOf platform toolchain es).map Entry.plain :=
+  lastWith_plain (fun _ => rfl) es
+
+theorem current_plain (s : Snapshot) (files : List File) (c : Client) (es : List Entry) :
+    current s files c (es.map Entry.plain) = (current s files c es).map Entry.plain :=
+  lastWith_plain (fun _ => rfl) es
+
+theorem waits_plain (s : Snapshot) (files : List File) (c : Client) (es : List Entry) :
+    waits s files c (es.map Entry.plain) = (waits s files c es).map Entry.plain := by
+  have h : standing s files c.platform (es.map Entry.plain) = (standing s files c.platform es).map Entry.plain :=
+    lastWith_plain (fun _ => rfl) es
+  unfold waits
+  rw [h]
+  cases standing s files c.platform es with
+  | none => rfl
+  | some e =>
+    have hu : usableBy c e.plain = usableBy c e := rfl
+    simp only [Option.map_some, hu]
+    cases usableBy c e <;> rfl
+
+/-- The fields that a client does not know change nothing of what a toolchain is for it. -/
+@[lungo_spec "lungo.property"]
+def PlacesByWhatItKnows (f : Placing) : Prop :=
+  ∀ s files c es t, f s files c (es.map Entry.plain) t = f s files c es t
+
+@[lungo_claim "lungo.law" subject place spec PlacesByWhatItKnows]
+theorem place_by_what_it_knows : PlacesByWhatItKnows place := by
+  intro s files c es t
+  have same : ∀ o : Option Entry, (o.map Entry.plain).any (·.toolchain == t) = o.any (·.toolchain == t) := by
+    intro o; cases o <;> rfl
+  simp only [place, entryOf_plain, current_plain, waits_plain, same]
+  cases entryOf c.platform t es <;> rfl
+
 /-- The type of the answer about a toolchain that is asked for by its number. -/
 abbrev Asking := Snapshot → List File → Client → List Entry → String → Use → ByNumber
 
@@ -528,6 +578,90 @@ theorem byNumber_strange_entries_allow_nothing : StrangeEntriesAllowNothing byNu
   · have h : entryOf c.platform t (before ++ x :: after) = entryOf c.platform t (before ++ after) :=
       lastWith_skip (p := fun e => e.platform == c.platform && e.toolchain == t) (by simpa using hm) after before
     constructor <;> intro ha <;> simpa [byNumber, h] using ha
+
+/-- An answer, without the fields of its entry that a client does not know. -/
+def ByNumber.plain : ByNumber → ByNumber
+  | .listed v => .listed v
+  | .needsNewerRack e => .needsNewerRack e.plain
+
+/-- The fields that a client does not know change nothing of whether it may use a toolchain. -/
+@[lungo_spec "lungo.property"]
+def AllowsByWhatItKnows (f : Asking) : Prop :=
+  ∀ s files c es t use, f s files c (es.map Entry.plain) t use = (f s files c es t use).plain
+
+@[lungo_claim "lungo.law" subject byNumber spec AllowsByWhatItKnows]
+theorem byNumber_allows_by_what_it_knows : AllowsByWhatItKnows byNumber := by
+  intro s files c es t use
+  simp only [byNumber, entryOf_plain]
+  cases entryOf c.platform t es with
+  | none => simp only [Option.map_none, Option.filter]; split <;> rfl
+  | some e =>
+    have hu : usableBy c e.plain = usableBy c e := rfl
+    simp only [Option.map_some, Option.filter, hu]
+    by_cases hb : usableBy c e = true
+    · simp only [hb, Bool.not_true, Bool.false_eq_true, ite_false]; split <;> rfl
+    · simp only [Bool.not_eq_true] at hb
+      simp only [hb, Bool.not_false, ite_true]; split <;> rfl
+
+/-- That a later list says more of each entry: it needs more, and has any fields that a client may not know. -/
+def SaysMore : List Entry → List Entry → Prop
+  | [], [] => True
+  | o :: os, n :: ns => (∃ more other, n = { o with needs := o.needs ++ more, other := other }) ∧ SaysMore os ns
+  | _, _ => False
+
+/-- However much more entries need, and whatever fields are added to them, no toolchain is used that was refused without that. -/
+@[lungo_spec "lungo.property"]
+def NeedingMoreAllowsNothing (f : Asking) : Prop :=
+  ∀ s files c es more t use, SaysMore es more →
+    (f s files c more t use = .listed .allow → f s files c es t use = .listed .allow) ∧
+    (f s files c more t use = .listed .allowWithWarning → f s files c es t use = .listed .allowWithWarning)
+
+theorem entryOf_says_more {platform t : String} : ∀ {es more : List Entry}, SaysMore es more →
+    (entryOf platform t es = none ∧ entryOf platform t more = none) ∨
+    ∃ o n, entryOf platform t es = some o ∧ entryOf platform t more = some n ∧
+      ∃ needs other, n = { o with needs := o.needs ++ needs, other := other }
+  | [], [], _ => .inl ⟨rfl, rfl⟩
+  | [], _ :: _, h => absurd h (by simp [SaysMore])
+  | _ :: _, [], h => absurd h (by simp [SaysMore])
+  | o :: os, n :: ns, h => by
+    obtain ⟨⟨needs, other, hn⟩, hr⟩ := h
+    rcases entryOf_says_more (platform := platform) (t := t) hr with ⟨h₁, h₂⟩ | ⟨a, b, h₁, h₂, hab⟩
+    · simp only [entryOf] at h₁ h₂ ⊢
+      simp only [lastWith, h₁, h₂]
+      subst hn
+      by_cases hp : (o.platform == platform && o.toolchain == t) = true
+      · exact .inr ⟨o, _, by rw [ite_eq_left hp], by rw [ite_eq_left hp], needs, other, rfl⟩
+      · exact .inl ⟨by rw [ite_eq_right hp], by rw [ite_eq_right hp]⟩
+    · simp only [entryOf] at h₁ h₂ ⊢
+      exact .inr ⟨a, b, by simp [lastWith, h₁], by simp [lastWith, h₂], hab⟩
+
+theorem byNumber_of_usable {s : Snapshot} {files : List File} {c : Client} {es : List Entry} {t : String} {use : Use}
+    (h : ∀ e, entryOf c.platform t es = some e → usableBy c e = true) :
+    byNumber s files c es t use = .listed (fileUse (statusOf s t) (fileStatus files t c.platform) use) := by
+  cases he : entryOf c.platform t es with
+  | none => simp [byNumber, he]
+  | some e => simp [byNumber, he, Option.filter, h e he]
+
+@[lungo_claim "lungo.law" subject byNumber spec NeedingMoreAllowsNothing]
+theorem byNumber_needing_more_allows_nothing : NeedingMoreAllowsNothing byNumber := by
+  intro s files c es more t use hm
+  have key : ∀ v, (v = .allow ∨ v = .allowWithWarning) → byNumber s files c more t use = .listed v → byNumber s files c es t use = .listed v := by
+    intro v hv h
+    have hl : byNumber s files c more t use = .listed .allow ∨ byNumber s files c more t use = .listed .allowWithWarning := by
+      rcases hv with rfl | rfl
+      · exact .inl h
+      · exact .inr h
+    have hu := byNumber_usable hl
+    rw [byNumber_of_usable hu] at h
+    rw [byNumber_of_usable (fun e he => ?_), h]
+    rcases entryOf_says_more (platform := c.platform) (t := t) hm with ⟨h₁, _⟩ | ⟨o, n, h₁, h₂, needs, other, hn⟩
+    · simp [h₁] at he
+    · rw [h₁, Option.some.injEq] at he
+      subst he
+      have := usableBy_iff.mp (hu n h₂)
+      subst hn
+      exact usableBy_iff.mpr ⟨this.1, fun x hx => this.2 x (List.mem_append_left _ hx)⟩
+  exact ⟨key _ (.inl rfl), key _ (.inr rfl)⟩
 
 /-- A default gives way exactly where it was taken back or could not be taken afresh. -/
 @[lungo_spec "lungo.property"]
