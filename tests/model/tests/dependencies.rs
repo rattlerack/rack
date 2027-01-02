@@ -100,7 +100,7 @@ fn dependencies_model_agrees() {
         let roots = if listed {
             Roots::Members(own.iter().map(|m| (m.name.clone(), RootMember { file: format!("{}/rack.toml", m.name), version: m.version.clone(), dependencies: m.asks(ReadFrom::Folder) })).collect())
         } else {
-            Roots::Project(own[0].asks(ReadFrom::Folder))
+            Roots::project(&own[0].name, own[0].asks(ReadFrom::Folder))
         };
         let records: Vec<CanRecord> = releases.iter().map(record).collect();
         let found = walk(&records, &roots, None).unwrap();

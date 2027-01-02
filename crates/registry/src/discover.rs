@@ -1,7 +1,7 @@
-//! Discovery: every release that Bzlmod reads while it resolves a graph, and the minimal version
-//! selection rack checks Bazel's selection against.
+//! Discovery: every release that is read to resolve a graph, and of each can the largest version asked for. It follows the Lean model
+//! (formal/RackFormal/Selection.lean, `walk`).
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 
 use rack_failure::{Code, Error, Result};
@@ -32,22 +32,27 @@ pub struct RootMember {
 /// A member stands for its name throughout the graph: whoever asks for it gets its folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Roots {
-    Project(BTreeMap<String, String>),
+    /// A project by itself, which no can may need.
+    Project { name: String, direct: BTreeMap<String, String> },
     Members(BTreeMap<String, RootMember>),
 }
 
 impl Roots {
+    pub fn project(name: &str, direct: BTreeMap<String, String>) -> Roots {
+        Roots::Project { name: name.into(), direct }
+    }
+
     pub fn requests(&self) -> VecDeque<Request> {
         let of = |by: &str, direct: &BTreeMap<String, String>| direct.iter().map(|(n, v)| Request { name: n.clone(), version: v.clone(), by: by.into() }).collect::<Vec<_>>();
         match self {
-            Roots::Project(direct) => of(ROOT_REQUESTER, direct).into(),
+            Roots::Project { direct, .. } => of(ROOT_REQUESTER, direct).into(),
             Roots::Members(members) => members.values().flat_map(|m| of(&m.file, &m.dependencies)).collect(),
         }
     }
 
     pub fn member(&self, name: &str) -> Option<&RootMember> {
         match self {
-            Roots::Project(_) => None,
+            Roots::Project { .. } => None,
             Roots::Members(members) => members.get(name),
         }
     }
@@ -69,8 +74,8 @@ impl fmt::Display for Request {
 }
 
 /// Every release that Bzlmod reads while it resolves a graph: each requested minimum, and
-/// transitively the minimums each of those asks for. It selects nothing: Bazel's MVS selects
-/// among them.
+/// transitively the minimums each of those asks for. [`crate::select`] takes the cans to lock among
+/// them.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Discovery {
     /// The requested releases by name@version.
@@ -139,6 +144,10 @@ fn walk_or(releases: &[CanRecord], roots: &Roots, check: Option<Check>, lacking:
             }
             continue;
         }
+        if let Roots::Project { name, .. } = roots
+            && *name == req.name {
+                return Err(Error::new(Code::Resolution, format!("{} asks for {k}, and {name} is the project itself: no can that it uses may need it", req.by)).with("can", &k));
+            }
         d.requests.push(req.clone());
         match majors.get(&req.name) {
             None => {
@@ -178,7 +187,8 @@ fn walk_or(releases: &[CanRecord], roots: &Roots, check: Option<Check>, lacking:
             queue.push_back(Request { name: name.clone(), version: version.clone(), by: k.clone() });
         }
     }
-    for name in majors.keys() {
+    let mut looked_at = BTreeSet::new();
+    for name in d.requests.iter().map(|r| &r.name).filter(|name| looked_at.insert(*name)) {
         if let Some((by, not)) = unmet_of(&d.requests, name) {
             return Err(Error::new(
                 Code::Resolution,

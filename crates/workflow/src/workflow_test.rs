@@ -1159,7 +1159,7 @@ fn test_stage_copies_the_managed_files_and_the_registry() {
     std::fs::create_dir_all(dir.join(".rack/out")).unwrap();
     std::fs::write(dir.join(".rack/out/app"), "old").unwrap();
     std::fs::write(dir.join("notes.txt"), "mine").unwrap();
-    let d = rack_registry::walk(&records, &rack_registry::Roots::Project(deps.clone()), None).unwrap();
+    let d = rack_registry::walk(&records, &rack_registry::Roots::project("app", deps.clone()), None).unwrap();
     let releases = d.releases.values().map(|r| rack_registry::Release { record: r.clone(), yanked: false }).collect();
     let st = Staged {
         top: dir.clone(),

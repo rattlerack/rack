@@ -153,7 +153,7 @@ impl State {
     pub(crate) fn discover(&self, m: &Manifest, toolchain: &str, now: Time) -> Result<Vec<Release>> {
         let payload = self.ledger.whole(&self.config.registry_id, 1, now);
         let cat = Catalog { envelope: vec![], payload: vec![], parsed: payload, platforms: None, later: vec![] };
-        let found = rack_registry::discover(Catalogs { snapshot: &cat.parsed, latest: &cat }, toolchain, &Roots::Project(m.asks(ReadFrom::Folder)), Mode::ForNewLock)
+        let found = rack_registry::discover(Catalogs { snapshot: &cat.parsed, latest: &cat }, toolchain, &Roots::project(&m.name, m.asks(ReadFrom::Folder)), Mode::ForNewLock)
             .map_err(|e| Error::wrap(Code::Policy, e, format!("the dependencies of {}@{} cannot be resolved from the ledger", m.name, m.version)).with("rule", RULE_DEPENDENCY))?;
         Ok(found.exposed(&cat))
     }

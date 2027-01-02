@@ -1,5 +1,4 @@
-//! Bazel's module graph, as `bazel mod graph --output=json` writes it, and the check of the
-//! selection it holds against rack's policy.
+//! Bazel's module graph, as `bazel mod graph --output=json` writes it, and the check that it is the one that rack selects.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -11,8 +10,8 @@ use rack_schema::names::{can_of_module, module_name};
 use rack_schema::version::bare;
 use serde_json::Value;
 
-use crate::discover::{Discovery, ROOT_REQUESTER, Roots};
-use crate::key;
+use crate::discover::{Discovery, Roots};
+use crate::{key, select};
 
 /// The root module's key in Bazel's graph.
 pub const ROOT_KEY: &str = "<root>";
@@ -194,12 +193,10 @@ fn shown(k: &str) -> &str {
     k.strip_suffix("@_").unwrap_or(k)
 }
 
-/// Validates the graph Bazel selected against the discovery it read and the signed records
-/// (section 8.3), and returns the locked cans, sorted by name. It detects a violation; it
-/// chooses nothing. Every can has one version, the largest requested (MVS); its edges are
-/// its signed record's dependencies; every member is read from its folder, with the edges of its
-/// manifest; the cans are exactly those reachable from the roots, at most 256; nothing of these
-/// forms a cycle; every other module is a bundled upstream module.
+/// Holds the graph that Bazel resolved to rack's own selection (section 8.3), and returns that: the locked cans, sorted by
+/// name. Every can has the version that rack selects, and its edges are its signed record's dependencies; every member
+/// is read from its folder, with the edges of its manifest; there is no other can; and every other module is a bundled
+/// upstream module.
 pub fn check_graph(g: &Graph, d: &Discovery, roots: &Roots, upstream: Upstream) -> Result<Vec<LockedCan>> {
     let mut selected: BTreeMap<String, String> = BTreeMap::new();
     for (k, name) in &g.names {
@@ -231,12 +228,12 @@ pub fn check_graph(g: &Graph, d: &Discovery, roots: &Roots, upstream: Upstream) 
     };
     let list = |set: &BTreeSet<String>| go_list(&set.iter().map(|k| shown(k)).collect::<Vec<_>>());
     let root_want: BTreeSet<String> = match roots {
-        Roots::Project(direct) => direct.keys().map(|name| key(name, selected.get(name).map(String::as_str).unwrap_or(""))).collect(),
+        Roots::Project { direct, .. } => direct.keys().map(|name| key(name, selected.get(name).map(String::as_str).unwrap_or(""))).collect(),
         Roots::Members(members) => members.keys().map(|name| key(name, FROM_FOLDER)).collect(),
     };
     let root_got = g.can_edges(ROOT_KEY);
     if root_got != root_want {
-        let whose = if matches!(roots, Roots::Project(_)) { "rack.toml's dependencies" } else { "the workspace's members" };
+        let whose = if matches!(roots, Roots::Project { .. }) { "rack.toml's dependencies" } else { "the workspace's members" };
         return Err(bad(format!("the root's cans are {}, not {whose} {}", list(&root_got), list(&root_want))));
     }
     if let Roots::Members(members) = roots {
@@ -248,7 +245,6 @@ pub fn check_graph(g: &Graph, d: &Discovery, roots: &Roots, upstream: Upstream) 
         }
     }
     let wanted = d.wanted();
-    let mut locked = Vec::new();
     for (name, version) in selected.iter().filter(|(name, _)| roots.member(name).is_none()) {
         let k = key(name, version);
         let want_version = wanted.get(name).map(String::as_str).unwrap_or("");
@@ -264,42 +260,11 @@ pub fn check_graph(g: &Graph, d: &Discovery, roots: &Roots, upstream: Upstream) 
         if got != want {
             return Err(bad(format!("{k} depends on {}, but its signed record says {}", list(&got), list(&want))));
         }
-        locked.push(LockedCan { name: name.clone(), version: r.version.clone(), archive_sha256: r.archive.sha256.clone(), dependencies: r.dependencies.clone() });
     }
-    if locked.len() > rack_schema::MAX_LOCKED_CANS {
-        return Err(Error::new(Code::Resolution, format!("the graph has {} cans, more than {}", locked.len(), rack_schema::MAX_LOCKED_CANS)));
-    }
-    // Exactly the cans reachable from the root, and no cycle among them and the members.
-    #[derive(PartialEq)]
-    enum Mark {
-        Visiting,
-        Finished,
-    }
-    fn visit(g: &Graph, k: &str, path: &mut Vec<String>, state: &mut BTreeMap<String, Mark>) -> Result<()> {
-        match state.get(k) {
-            Some(Mark::Visiting) => {
-                let cycle = path.iter().map(String::as_str).chain([k]).map(shown).collect::<Vec<_>>().join(" → ");
-                return Err(Error::new(Code::Resolution, format!("the cans depend on each other in a cycle: {cycle}")).with("can", shown(k)));
-            }
-            Some(Mark::Finished) => return Ok(()),
-            None => {}
-        }
-        state.insert(k.to_string(), Mark::Visiting);
-        path.push(k.to_string());
-        for c in g.can_edges(&module_name(k)) {
-            visit(g, &c, path, state)?;
-        }
-        path.pop();
-        state.insert(k.to_string(), Mark::Finished);
-        Ok(())
-    }
-    let mut state = BTreeMap::new();
-    for k in &root_want {
-        let from = if matches!(roots, Roots::Project(_)) { vec![ROOT_REQUESTER.to_string()] } else { vec![] };
-        visit(g, k, &mut from.clone(), &mut state)?;
-    }
-    if state.len() != selected.len() {
-        return Err(bad(format!("it holds {} cans and members, of which {} are reachable from the root", selected.len(), state.len())));
+    let locked = select(d, roots)?;
+    let (want, got): (BTreeSet<&String>, BTreeSet<&String>) = (locked.iter().map(|c| &c.name).collect(), selected.keys().filter(|name| roots.member(name).is_none()).collect());
+    if got != want {
+        return Err(bad(format!("it holds the cans {}, not {}", go_list(&got.into_iter().collect::<Vec<_>>()), go_list(&want.into_iter().collect::<Vec<_>>()))));
     }
     Ok(locked)
 }

@@ -150,10 +150,10 @@ pub(crate) fn copy_regular(from: &Path, to: &Path, required: bool) -> Result<()>
     dst.write_all(&data).map_err(|e| Error::wrap(Code::Io, e, format!("cannot stage {}", from.display())))
 }
 
-/// What Bazel resolves from: the project's own dependencies, or every member of the workspace.
+/// What a resolution starts from: the project's own dependencies, or every member of the workspace.
 pub(crate) fn roots(workspace: &Workspace) -> Roots {
     if !workspace.is_apart() {
-        return Roots::Project(workspace.members[0].asks());
+        return Roots::project(&workspace.members[0].manifest.name, workspace.members[0].asks());
     }
     let member = |m: &Member| {
         let (file, version, dependencies) = (member_path(&m.folder, MANIFEST_FILE), m.manifest.version.clone(), m.asks());

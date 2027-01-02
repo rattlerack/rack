@@ -36,9 +36,9 @@ fn both(c: &rack_trust::Catalog) -> Catalogs<'_> {
 #[test]
 fn check_graph_locks_the_diamond() {
     let c = latest();
-    let d = discover(both(&c), TOOLCHAIN_ID, &Roots::Project(diamond()), Mode::ForNewLock).unwrap();
+    let d = discover(both(&c), TOOLCHAIN_ID, &Roots::project("app", diamond()), Mode::ForNewLock).unwrap();
     let g = parse_graph(read_graph("diamond-graph.json").as_bytes()).unwrap();
-    let locked = check_graph(&g, &d, &Roots::Project(diamond()), &any_upstream).unwrap();
+    let locked = check_graph(&g, &d, &Roots::project("app", diamond()), &any_upstream).unwrap();
     let mut got = Vec::new();
     for p in &locked {
         got.push(key(&p.name, &p.version));
@@ -53,9 +53,9 @@ fn check_graph_locks_the_diamond() {
 fn check_graph_rejects_a_cycle() {
     let direct = deps(&[("cycle_a", "1.0.0")]);
     let c = latest();
-    let d = discover(both(&c), TOOLCHAIN_ID, &Roots::Project(direct.clone()), Mode::ForNewLock).unwrap();
+    let d = discover(both(&c), TOOLCHAIN_ID, &Roots::project("app", direct.clone()), Mode::ForNewLock).unwrap();
     let g = parse_graph(read_graph("cycle-graph.json").as_bytes()).unwrap();
-    let err = check_graph(&g, &d, &Roots::Project(direct.clone()), &any_upstream).unwrap_err();
+    let err = check_graph(&g, &d, &Roots::project("app", direct.clone()), &any_upstream).unwrap_err();
     assert!(
         err.code == Code::Resolution && err.to_string().contains("cycle: rack.toml → cycle_a@1.0.0 → cycle_b@1.0.0 → cycle_a@1.0.0"),
         "{err}"
@@ -69,7 +69,7 @@ fn check_graph_rejects_a_cycle() {
 fn bazel_accepts_two_majors_so_discovery_refuses() {
     assert!(read_graph("major-graph.json").contains(r#""key": "can.base@2.0.0""#), "the recorded graph is not Bazel's selection of 2.0.0");
     let c = latest();
-    let err = discover(both(&c), TOOLCHAIN_ID, &Roots::Project(deps(&[("left", "1.0.0"), ("major", "1.0.0")])), Mode::ForNewLock).unwrap_err();
+    let err = discover(both(&c), TOOLCHAIN_ID, &Roots::project("app", deps(&[("left", "1.0.0"), ("major", "1.0.0")])), Mode::ForNewLock).unwrap_err();
     assert_eq!(err.code, Code::Resolution, "{err}");
 }
 
@@ -77,7 +77,7 @@ fn bazel_accepts_two_majors_so_discovery_refuses() {
 #[test]
 fn check_graph_detects_violations() {
     let c = latest();
-    let d = discover(both(&c), TOOLCHAIN_ID, &Roots::Project(diamond()), Mode::ForNewLock).unwrap();
+    let d = discover(both(&c), TOOLCHAIN_ID, &Roots::project("app", diamond()), Mode::ForNewLock).unwrap();
     let original = read_graph("diamond-graph.json");
     let not_zlib_999 = |n: &str, v: &str| !(n == "zlib" && v == "9.9.9");
     let cases: [(&str, &str, &str, Upstream, &str); 3] = [
@@ -88,12 +88,12 @@ fn check_graph_detects_violations() {
     for (name, old, new, upstream, mention) in cases {
         assert!(original.contains(old), "{name}: the graph has no {old}");
         let g = parse_graph(original.replace(old, new).as_bytes()).unwrap_or_else(|e| panic!("{name}: {e}"));
-        let err = check_graph(&g, &d, &Roots::Project(diamond()), upstream).unwrap_err();
+        let err = check_graph(&g, &d, &Roots::project("app", diamond()), upstream).unwrap_err();
         assert!(err.code == Code::Resolution && err.to_string().contains(mention), "{name}: {err}");
     }
     // The manifest asks for something the graph does not hold.
     let g = parse_graph(original.as_bytes()).unwrap();
-    assert_eq!(check_graph(&g, &d, &Roots::Project(deps(&[("left", "1.0.0")])), &any_upstream).unwrap_err().code, Code::Resolution, "a root edge rack.toml lacks");
+    assert_eq!(check_graph(&g, &d, &Roots::project("app", deps(&[("left", "1.0.0")])), &any_upstream).unwrap_err().code, Code::Resolution, "a root edge rack.toml lacks");
     for bad in ["", "{}", r#"{"key":"x"}"#, "[1]"] {
         assert_eq!(parse_graph(bad.as_bytes()).unwrap_err().code, Code::Resolution, "{bad:?}");
     }
@@ -207,7 +207,7 @@ fn check_graph_locks_the_cans_of_a_workspace() {
 fn check_graph_locks_a_version_with_build_metadata() {
     let lib = |name: &str, version: &str, needs: &[(&str, &str)]| rack_registrytest::Library::new(name, version, needs, String::new(), &[TOOLCHAIN_ID]);
     let c = crate::registry_test::fixture_catalog(&[lib("wire", "2.0.9+zstd.1.5.5", &[]), lib("uses", "0.1.0-preview.23", &[("wire", "2.0.9")])]);
-    let direct = Roots::Project(deps(&[("uses", "0.1.0-preview.23")]));
+    let direct = Roots::project("app", deps(&[("uses", "0.1.0-preview.23")]));
     let d = discover(both(&c), TOOLCHAIN_ID, &direct, Mode::ForNewLock).unwrap();
     let g = |wire: &str| graph_of(&[(ROOT_KEY, &["can.uses@0.1.0-preview.23"]), ("can.uses@0.1.0-preview.23", &[&format!("can.wire@{wire}")]), (&format!("can.wire@{wire}"), &[])]);
     let locked = check_graph(&g("2.0.9"), &d, &direct, &any_upstream).unwrap();

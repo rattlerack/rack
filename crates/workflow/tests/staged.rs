@@ -171,7 +171,7 @@ fn diamond_resolves_builds_and_tests() -> Outcome {
     let (cas, records) = fixture_cans(&home, &toolchain.id);
     let deps: BTreeMap<String, String> = [("left", "1.0.0"), ("right", "1.0.0")].iter().map(|(n, v)| (n.to_string(), v.to_string())).collect();
     let (dir, m) = new_project(&home, &toolchain, "app", "bin", &deps, DIAMOND_APP);
-    let d = rack_registry::walk(&records, &Roots::Project(deps.clone()), None).unwrap();
+    let d = rack_registry::walk(&records, &Roots::project("app", deps.clone()), None).unwrap();
     let releases = d.releases.values().map(|r| rack_registry::Release { record: r.clone(), yanked: false }).collect();
     let st = staged(&dir, &m, &toolchain_dir, &toolchain, releases, Some(cas));
     let cancel = Cancel::new();
@@ -357,7 +357,7 @@ fn quick_check_of_a_program_with_cans() -> Outcome {
     let (cas, records) = fixture_cans(&home, &toolchain.id);
     let deps: BTreeMap<String, String> = [("left", "1.0.0"), ("right", "1.0.0")].iter().map(|(n, v)| (n.to_string(), v.to_string())).collect();
     let (dir, m) = new_project(&home, &toolchain, "app", "bin", &deps, DIAMOND_APP);
-    let d = rack_registry::walk(&records, &Roots::Project(deps.clone()), None).unwrap();
+    let d = rack_registry::walk(&records, &Roots::project("app", deps.clone()), None).unwrap();
     let releases = d.releases.values().map(|r| rack_registry::Release { record: r.clone(), yanked: false }).collect();
     let st = staged(&dir, &m, &toolchain_dir, &toolchain, releases, Some(cas));
     let prepared = home.path().join("prepared");

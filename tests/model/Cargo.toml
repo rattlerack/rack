@@ -16,6 +16,7 @@ lungo.workspace = true
 lungo-build.workspace = true
 
 [dev-dependencies]
+rack-failure.workspace = true
 rack-trust.workspace = true
 rack-toolchain.workspace = true
 rack-project.workspace = true

@@ -1,8 +1,8 @@
 //! rack's registry client (specification sections 8.3 and D05): a verified signed catalog
 //! turned into what Bazel resolves from, a standard Bzlmod index registry of the can
 //! releases a resolution may read, served from local files; the policy checks around Bazel's
-//! own resolution; and search. Bazel's minimal version selection chooses the versions; rack only
-//! decides which signed releases Bazel may see, and validates what Bazel chose.
+//! own resolution; and search. rack selects the versions by minimal version selection, as Bazel does, and
+//! refuses a graph of Bazel's that is another.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -18,10 +18,12 @@ use rack_schema::{CanRecord, ToolchainManifest, Value, Version, compare_versions
 mod discover;
 mod graph;
 mod search;
+mod select;
 mod words;
 
 pub use discover::{Catalogs, Discovery, MAX_DISCOVERED, Mode, ROOT_REQUESTER, Request, RootMember, Roots, discover, unmet_of, walk, wanted_of};
 pub use graph::{Graph, ROOT_KEY, Upstream, bundled_upstream, check_graph, parse_graph};
+pub use select::select;
 pub use search::{Hit, InfoArchive, InfoResult, InfoVersion, MAX_QUERY_BYTES, MAX_SEARCH_RESULTS, NOT_REVIEWED, ProofReport, SearchResult, check_query, info, latest_active, search};
 
 /// A can release the registry exposes, with the state Bazel is told it has: a yanked

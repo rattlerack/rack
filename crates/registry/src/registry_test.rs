@@ -88,7 +88,7 @@ fn read_tree(root: &Path) -> BTreeMap<String, String> {
 #[test]
 fn materialize_is_deterministic_and_complete() {
     let c = latest();
-    let d = discover(both(&c), TOOLCHAIN_ID, &Roots::Project(deps(&[("left", "1.0.0"), ("right", "1.0.0")])), Mode::ForNewLock).unwrap();
+    let d = discover(both(&c), TOOLCHAIN_ID, &Roots::project("app", deps(&[("left", "1.0.0"), ("right", "1.0.0")])), Mode::ForNewLock).unwrap();
     let home = Home::new("materialize");
     let read = |n: &str| {
         let dir = home.path().join(n).join("registry");
@@ -135,8 +135,30 @@ fn discover_failures() {
         ("incompatible major direct", &[("base", "2.0.0"), ("left", "1.0.0")], Code::Resolution, "one major version"),
     ];
     for (name, direct, code, mention) in cases {
-        let err = discover(both(&c), TOOLCHAIN_ID, &Roots::Project(deps(direct)), Mode::ForNewLock).expect_err(name);
+        let err = discover(both(&c), TOOLCHAIN_ID, &Roots::project("app", deps(direct)), Mode::ForNewLock).expect_err(name);
         assert!(err.code == code && err.to_string().contains(mention), "{name}: {err} ({}), want {code} mentioning {mention:?}", err.code);
+    }
+}
+
+/// A catalog in which `raises` has `old` taken in version 1.1.0, so that 1.0.0, which alone asks for these, is read and not taken.
+fn asked_for_by_one_that_is_not_taken(below: &[Library]) -> rack_trust::Catalog {
+    let of = |name: &str, version: &str, needs: &[(&str, &str)]| Library::new(name, version, needs, String::new(), &[TOOLCHAIN_ID]);
+    let needs: Vec<(&str, &str)> = below.iter().map(|l| (l.name.as_str(), l.version.as_str())).collect();
+    fixture_catalog(&[&[of("old", "1.0.0", &needs), of("old", "1.1.0", &[]), of("raises", "1.0.0", &[("old", "1.1.0")])], below].concat())
+}
+
+// What only a release asks for that is not taken itself has to be a release that may be used, as any other.
+#[test]
+fn a_release_that_is_read_and_not_taken_asks_for_none_that_may_not_be_used() {
+    let of = |name: &str, toolchain: &str, state: Status| Library { state, reason: "a mistake".into(), ..Library::new(name, "1.0.0", &[], String::new(), &[toolchain]) };
+    for (below, code, mention) in [
+        (of("gone", TOOLCHAIN_ID, Status::Yanked), Code::Yanked, "gone@1.0.0 is yanked"),
+        (of("gone", TOOLCHAIN_ID, Status::Revoked), Code::Revoked, "gone@1.0.0 is revoked"),
+        (of("other", OTHER, Status::Active), Code::Resolution, "old@1.0.0 asks for other@1.0.0, which was not checked with toolchain 0.1.0"),
+    ] {
+        let c = asked_for_by_one_that_is_not_taken(&[below]);
+        let e = discover(both(&c), TOOLCHAIN_ID, &Roots::project("app", deps(&[("old", "1.0.0"), ("raises", "1.0.0")])), Mode::ForNewLock).unwrap_err();
+        assert!(e.code == code && e.to_string().contains(mention), "{e}");
     }
 }
 
@@ -164,7 +186,7 @@ fn a_pre_release_is_taken_only_by_who_names_one_of_the_same_numbers() {
         let c = wires(&all, asked);
         let direct: Vec<(String, &str)> = (0..asked.len()).map(|i| (format!("asks_{i}"), "1.0.0")).collect();
         let direct = direct.iter().map(|(n, v)| (n.clone(), v.to_string())).collect();
-        let got = discover(both(&c), TOOLCHAIN_ID, &Roots::Project(direct), Mode::ForNewLock).map(|d| d.wanted()["wire"].clone());
+        let got = discover(both(&c), TOOLCHAIN_ID, &Roots::project("app", direct), Mode::ForNewLock).map(|d| d.wanted()["wire"].clone());
         match (got, takes) {
             (Ok(got), Ok(want)) => assert_eq!(got, want, "{asked:?}"),
             (Err(e), Err(why)) => assert!(e.code == Code::Resolution && e.to_string().contains(why), "{asked:?}: {e}"),
@@ -173,14 +195,14 @@ fn a_pre_release_is_taken_only_by_who_names_one_of_the_same_numbers() {
     }
     // A project that names no pre-release gets none, whatever is newer.
     let c = wires(&all, &["1.0.0"]);
-    assert_eq!(discover(both(&c), TOOLCHAIN_ID, &Roots::Project(deps(&[("asks_0", "1.0.0")])), Mode::ForNewLock).unwrap().wanted()["wire"], "1.0.0");
+    assert_eq!(discover(both(&c), TOOLCHAIN_ID, &Roots::project("app", deps(&[("asks_0", "1.0.0")])), Mode::ForNewLock).unwrap().wanted()["wire"], "1.0.0");
 }
 
 // Bazel leaves what follows a plus sign out of a version, where it looks for a module and in what it answers. Who asks need not say it.
 #[test]
 fn build_metadata_is_kept_beside_what_bazel_knows() {
     let c = wires(&["2.0.9+zstd.1.5.5"], &["2.0.9", "2.0.9+another"]);
-    let d = discover(both(&c), TOOLCHAIN_ID, &Roots::Project(deps(&[("asks_0", "1.0.0"), ("asks_1", "1.0.0")])), Mode::ForNewLock).unwrap();
+    let d = discover(both(&c), TOOLCHAIN_ID, &Roots::project("app", deps(&[("asks_0", "1.0.0"), ("asks_1", "1.0.0")])), Mode::ForNewLock).unwrap();
     assert_eq!(d.releases.keys().map(String::as_str).collect::<Vec<_>>(), ["asks_0@1.0.0", "asks_1@1.0.0", "wire@2.0.9+zstd.1.5.5"]);
     assert_eq!(d.wanted()["wire"], "2.0.9+zstd.1.5.5");
     let files = files(&d.exposed(&c), &test_toolchain(), &Sources { cas_dir: "/cas", ..Default::default() }).unwrap();
@@ -192,7 +214,7 @@ fn build_metadata_is_kept_beside_what_bazel_knows() {
 #[test]
 fn discover_walks_every_request() {
     let c = latest();
-    let d = discover(both(&c), TOOLCHAIN_ID, &Roots::Project(deps(&[("left", "1.0.0"), ("right", "1.0.0"), ("cycle_a", "1.0.0")])), Mode::ForNewLock).unwrap();
+    let d = discover(both(&c), TOOLCHAIN_ID, &Roots::project("app", deps(&[("left", "1.0.0"), ("right", "1.0.0"), ("cycle_a", "1.0.0")])), Mode::ForNewLock).unwrap();
     assert_eq!(d.releases.keys().cloned().collect::<Vec<_>>().join(" "), "base@1.0.0 base@1.1.0 cycle_a@1.0.0 cycle_b@1.0.0 left@1.0.0 right@1.0.0");
     let w = d.wanted();
     assert!(w["base"] == "1.1.0" && w["left"] == "1.0.0" && w.len() == 5, "wanted {w:?}");
@@ -217,7 +239,7 @@ fn discover_frozen() {
     }
     let now = fixture_catalog(&libs);
     let cats = Catalogs { snapshot: &locked.parsed, latest: &now };
-    discover(cats, TOOLCHAIN_ID, &Roots::Project(deps(&[("right", "1.0.0")])), Mode::ForFrozenLock).expect("a release yanked since the lock");
-    assert_eq!(discover(cats, TOOLCHAIN_ID, &Roots::Project(deps(&[("right", "1.0.0")])), Mode::ForNewLock).unwrap_err().code, Code::Yanked, "a yanked release for a new lock");
-    assert_eq!(discover(cats, TOOLCHAIN_ID, &Roots::Project(deps(&[("left", "1.0.0")])), Mode::ForFrozenLock).unwrap_err().code, Code::Revoked, "a release revoked since the lock");
+    discover(cats, TOOLCHAIN_ID, &Roots::project("app", deps(&[("right", "1.0.0")])), Mode::ForFrozenLock).expect("a release yanked since the lock");
+    assert_eq!(discover(cats, TOOLCHAIN_ID, &Roots::project("app", deps(&[("right", "1.0.0")])), Mode::ForNewLock).unwrap_err().code, Code::Yanked, "a yanked release for a new lock");
+    assert_eq!(discover(cats, TOOLCHAIN_ID, &Roots::project("app", deps(&[("left", "1.0.0")])), Mode::ForFrozenLock).unwrap_err().code, Code::Revoked, "a release revoked since the lock");
 }
