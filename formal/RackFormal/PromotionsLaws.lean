@@ -3,7 +3,7 @@ Copyright 2026 RattleRack contributors
 SPDX-License-Identifier: Apache-2.0
 
 What the decisions about promoted toolchains guarantee, proved, and registered with lungo as
-claims about `decide`, `current`, `waits`, `needs`, `apply`, `withShipped`, `act` and `tell`.
+claims about `decide`, `current`, `waits`, `place`, `byNumber`, `withdrawn`, `apply`, `act` and `tell`.
 -/
 import Lungo
 import RackFormal.Promotions
@@ -12,7 +12,7 @@ import RackFormal.SelfUpdateLaws
 
 namespace Rack.Promotions
 
-open Rack.Catalog (Status Snapshot)
+open Rack.Catalog (Status Snapshot Use UseVerdict)
 open Rack.Platforms (File isFile fileUse)
 open Rack.Project (Version)
 open Rack.SelfUpdate (Setting allowed elapsed elapsed_within interval)
@@ -29,13 +29,15 @@ def After : Option Listing → Candidate → Prop
       keeps t.entries c.listing.entries = none)
 
 /-- What `decide` asks of a list with the catalog and the platform list at hand. -/
-def With (s : Snapshot) (files : List File) (c : Candidate) : Prop :=
+def With (s : Snapshot) (files : List File) (client : Client) (c : Candidate) : Prop :=
   c.listing.catalogSequence ≤ s.sequence ∧
   (c.listing.catalogSequence = s.sequence → c.listing.catalogHash = s.payloadHash) ∧
-  c.listing.entries.all (fileThere files) = true
+  c.listing.entries.all (fun e => e.platform != client.platform || fileThere files e) = true
 
-theorem of_accept {p : Option Listing} {s : Snapshot} {files : List File} {c : Candidate} (h : decide p s files c = .accept) :
-    c.keyMatches = true ∧ c.signatureValid = true ∧ c.registryMatches = true ∧ With s files c ∧ After p c := by
+theorem of_accept {p : Option Listing} {s : Snapshot} {files : List File} {client : Client} {c : Candidate}
+    (h : decide p s files client c = .accept) :
+    c.keyMatches = true ∧ c.signatureValid = true ∧ c.registryMatches = true ∧ With s files client c ∧ After p c ∧
+      unknown client c.listing.needs = [] := by
   unfold decide at h
   split at h; · simp at h
   split at h; · simp at h
@@ -43,8 +45,10 @@ theorem of_accept {p : Option Listing} {s : Snapshot} {files : List File} {c : C
   split at h; · simp at h
   split at h; · simp at h
   split at h; · simp at h
-  rename_i hk hs hr hl ho hf
-  refine ⟨by simpa using hk, by simpa using hs, by simpa using hr, ⟨by omega, ?_, by simpa using hf⟩, ?_⟩
+  split at h; · simp at h
+  rename_i hk hs hr hu hl ho hf
+  have hf := by simpa only [Bool.not_eq_true, Bool.not_eq_false'] using hf
+  refine ⟨by simpa using hk, by simpa using hs, by simpa using hr, ⟨by omega, ?_, hf⟩, ?_, by simpa using hu⟩
   · intro he
     by_cases hh : c.listing.catalogHash = s.payloadHash
     · exact hh
@@ -73,42 +77,43 @@ theorem of_accept {p : Option Listing} {s : Snapshot} {files : List File} {c : C
       | some r => simp [hb] at h
 
 /-- The type of a decision on a promotion list. -/
-abbrev Decision := Option Listing → Snapshot → List File → Candidate → Verdict
+abbrev Decision := Option Listing → Snapshot → List File → Client → Candidate → Verdict
 
 /-- An accepted list carries the embedded key's id, a valid signature, and the embedded registry's id. -/
 @[lungo_spec "lungo.property"]
 def Authentic (f : Decision) : Prop :=
-  ∀ p s files c, f p s files c = .accept → c.keyMatches = true ∧ c.signatureValid = true ∧ c.registryMatches = true
+  ∀ p s files client c, f p s files client c = .accept → c.keyMatches = true ∧ c.signatureValid = true ∧ c.registryMatches = true
 
-/-- An accepted list was made with the catalog at hand or an earlier one, and names only files that the platform list has. -/
+/-- An accepted list was made with the catalog at hand or an earlier one, and names only files that the platform list has, as far as its own
+platform goes. What is promoted on another is not its to check. -/
 @[lungo_spec "lungo.property"]
 def NamesWhatIsListed (f : Decision) : Prop :=
-  ∀ p s files c, f p s files c = .accept →
+  ∀ p s files client c, f p s files client c = .accept →
     c.listing.catalogSequence ≤ s.sequence ∧
     (c.listing.catalogSequence = s.sequence → c.listing.catalogHash = s.payloadHash) ∧
-    (∀ e ∈ c.listing.entries, ∃ x ∈ files, x.toolchain = e.toolchain ∧ x.platform = e.platform)
+    (∀ e ∈ c.listing.entries, e.platform = client.platform → ∃ x ∈ files, x.toolchain = e.toolchain ∧ x.platform = e.platform)
 
 /-- An accepted list is never older than the one taken before, and one of the same number is the same. -/
 @[lungo_spec "lungo.property"]
 def NoRollback (f : Decision) : Prop :=
-  ∀ t s files c, f (some t) s files c = .accept →
+  ∀ t s files client c, f (some t) s files client c = .accept →
     t.number ≤ c.listing.number ∧ (c.listing.number = t.number → c.listing.payloadHash = t.payloadHash)
 
 /-- An accepted list one number ahead chains to the one taken before. -/
 @[lungo_spec "lungo.property"]
 def Chained (f : Decision) : Prop :=
-  ∀ t s files c, f (some t) s files c = .accept → c.listing.number = t.number + 1 → c.listing.previousHash = some t.payloadHash
+  ∀ t s files client c, f (some t) s files client c = .accept → c.listing.number = t.number + 1 → c.listing.previousHash = some t.payloadHash
 
-/-- An accepted newer list has every entry of the older in its place, the same but that it may have been taken back since; one that was
-taken back stays so, for the same reason. -/
+/-- An accepted newer list has every entry of the older in its place, the same in all that the first form has but that it may have
+been taken back since; one that was taken back stays so, for the same reason. -/
 @[lungo_spec "lungo.property"]
 def Preserves (f : Decision) : Prop :=
-  ∀ t s files c, f (some t) s files c = .accept → t.number < c.listing.number →
+  ∀ t s files client c, f (some t) s files client c = .accept → t.number < c.listing.number →
     ∀ (i : Nat) (o : Entry), t.entries[i]? = some o → ∃ n, c.listing.entries[i]? = some n ∧
-      { n with takenBack := o.takenBack } = o ∧ (o.takenBack ≠ none → n.takenBack = o.takenBack)
+      { n with takenBack := o.takenBack, other := o.other } = o ∧ (o.takenBack ≠ none → n.takenBack = o.takenBack)
 
 theorem entryBreak_eq_none {o n : Entry} : entryBreak o n = none ↔
-    { n with takenBack := o.takenBack } = o ∧ (o.takenBack ≠ none → n.takenBack = o.takenBack) := by
+    { n with takenBack := o.takenBack, other := o.other } = o ∧ (o.takenBack ≠ none → n.takenBack = o.takenBack) := by
   unfold entryBreak
   constructor
   · intro h
@@ -124,7 +129,7 @@ theorem entryBreak_eq_none {o n : Entry} : entryBreak o n = none ↔
     rw [ite_eq_right (by simpa using hc), ite_eq_right (fun hb => hb.2 (hr hb.1))]
 
 theorem keeps_at : ∀ {os ns : List Entry}, keeps os ns = none → ∀ (i : Nat) (o : Entry), os[i]? = some o →
-    ∃ n, ns[i]? = some n ∧ { n with takenBack := o.takenBack } = o ∧ (o.takenBack ≠ none → n.takenBack = o.takenBack)
+    ∃ n, ns[i]? = some n ∧ { n with takenBack := o.takenBack, other := o.other } = o ∧ (o.takenBack ≠ none → n.takenBack = o.takenBack)
   | [], _, _, _, _, ho => by simp at ho
   | _ :: _, [], h, _, _, _ => by simp [keeps] at h
   | o :: os, n :: ns, h, i, x, hx => by
@@ -144,37 +149,82 @@ theorem keeps_at : ∀ {os ns : List Entry}, keeps os ns = none → ∀ (i : Nat
 
 @[lungo_claim "lungo.law" subject decide spec Authentic]
 theorem decide_authentic : Authentic decide := by
-  intro p s files c h
+  intro p s files client c h
   have := of_accept h
   exact ⟨this.1, this.2.1, this.2.2.1⟩
 
 @[lungo_claim "lungo.law" subject decide spec NamesWhatIsListed]
 theorem decide_names_what_is_listed : NamesWhatIsListed decide := by
-  intro p s files c h
+  intro p s files client c h
   obtain ⟨h₁, h₂, h₃⟩ := (of_accept h).2.2.2.1
-  refine ⟨h₁, h₂, fun e he => ?_⟩
-  simpa [fileThere, isFile] using List.all_eq_true.mp h₃ e he
+  refine ⟨h₁, h₂, fun e he hp => ?_⟩
+  simpa [fileThere, isFile, hp] using List.all_eq_true.mp h₃ e he
 
 @[lungo_claim "lungo.law" subject decide spec NoRollback]
 theorem decide_no_rollback : NoRollback decide := by
-  intro t s files c h
-  rcases (of_accept h).2.2.2.2 with ⟨he, hh⟩ | ⟨hlt, _, _⟩
+  intro t s files client c h
+  rcases (of_accept h).2.2.2.2.1 with ⟨he, hh⟩ | ⟨hlt, _, _⟩
   · exact ⟨by omega, fun _ => hh⟩
   · exact ⟨by omega, fun he => by omega⟩
 
 @[lungo_claim "lungo.law" subject decide spec Chained]
 theorem decide_chained : Chained decide := by
-  intro t s files c h hn
-  rcases (of_accept h).2.2.2.2 with ⟨he, _⟩ | ⟨_, hc, _⟩
+  intro t s files client c h hn
+  rcases (of_accept h).2.2.2.2.1 with ⟨he, _⟩ | ⟨_, hc, _⟩
   · omega
   · exact hc hn
 
 @[lungo_claim "lungo.law" subject decide spec Preserves]
 theorem decide_preserves : Preserves decide := by
-  intro t s files c h hlt
-  rcases (of_accept h).2.2.2.2 with ⟨he, _⟩ | ⟨_, _, hk⟩
+  intro t s files client c h hlt
+  rcases (of_accept h).2.2.2.2.1 with ⟨he, _⟩ | ⟨_, _, hk⟩
   · omega
   · exact keeps_at hk
+
+/-- A list that needs something which the client does not understand is refused. -/
+@[lungo_spec "lungo.property"]
+def UnderstandsWhatIsNeeded (f : Decision) : Prop :=
+  ∀ p s files client c, f p s files client c = .accept → ∀ n ∈ c.listing.needs, n ∈ client.understands
+
+theorem unknown_nil {c : Client} {needs : List String} : unknown c needs = [] ↔ ∀ n ∈ needs, n ∈ c.understands := by
+  simp [unknown]
+
+@[lungo_claim "lungo.law" subject decide spec UnderstandsWhatIsNeeded]
+theorem decide_understands_what_is_needed : UnderstandsWhatIsNeeded decide := by
+  intro p s files client c h
+  exact unknown_nil.mp (of_accept h).2.2.2.2.2
+
+/-- An entry without the fields that a client does not know. -/
+def Entry.plain (e : Entry) : Entry := { e with other := [] }
+
+/-- A list without them. -/
+def Listing.plain (l : Listing) : Listing := { l with entries := l.entries.map Entry.plain, other := [] }
+
+/-- The fields that a client does not know change nothing of whether it takes a list, whichever list has them. -/
+@[lungo_spec "lungo.property"]
+def PassesOverUnknownFields (f : Decision) : Prop :=
+  ∀ p s files client c, f (p.map Listing.plain) s files client { c with listing := c.listing.plain } = f p s files client c
+
+theorem entryBreak_plain (o n : Entry) : entryBreak o.plain n.plain = entryBreak o n := by
+  obtain ⟨_, _, _, _, _, _, _, _⟩ := o
+  obtain ⟨_, _, _, _, _, _, _, _⟩ := n
+  simp only [entryBreak, Entry.plain, Entry.mk.injEq, and_true, ne_eq]
+  congr
+
+theorem keeps_plain : ∀ os ns : List Entry, keeps (os.map Entry.plain) (ns.map Entry.plain) = keeps os ns
+  | [], ns => by cases ns <;> rfl
+  | _ :: _, [] => rfl
+  | o :: os, n :: ns => by simp only [List.map_cons, keeps, entryBreak_plain, keeps_plain os ns]
+
+@[lungo_claim "lungo.law" subject decide spec PassesOverUnknownFields]
+theorem decide_passes_over_unknown_fields : PassesOverUnknownFields decide := by
+  intro p s files client c
+  have hall : (c.listing.entries.map Entry.plain).all (fun e => e.platform != client.platform || fileThere files e) =
+      c.listing.entries.all (fun e => e.platform != client.platform || fileThere files e) := by
+    rw [List.all_map]; rfl
+  cases p with
+  | none => simp only [decide, Listing.plain, Option.map_none, hall]
+  | some t => simp only [decide, Listing.plain, Option.map_some, hall, keeps_plain]; rfl
 
 /-! ## Which toolchain is promoted -/
 
@@ -226,53 +276,68 @@ theorem stands_iff {s : Snapshot} {files : List File} {platform : String} {e : E
       fileUse (statusOf s e.toolchain) (fileStatus files e.toolchain e.platform) .fresh = .allow := by
   simp [stands, and_assoc]
 
+theorem usableBy_iff {c : Client} {e : Entry} : usableBy c e = true ↔ e.rack.le c.rack = true ∧ ∀ n ∈ e.needs, n ∈ c.understands := by
+  simp [usableBy, unknown]
+
 /-- The type of the choice of the toolchain that is promoted for a computer. -/
-abbrev Choosing := Snapshot → List File → String → Version → List Entry → Option Entry
+abbrev Choosing := Snapshot → List File → Client → List Entry → Option Entry
 
 /-- The toolchain that is promoted is one that the list promotes for this very platform and did not take back, that may be used afresh,
-and that this rack can use. A published toolchain that no entry names is never given. -/
+and that this rack can use, which understands all that it needs. A published toolchain that no entry names is never given. -/
 @[lungo_spec "lungo.property"]
 def GivesOnlyWhatWasPromoted (f : Choosing) : Prop :=
-  ∀ s files platform rack es e, f s files platform rack es = some e →
-    e ∈ es ∧ e.platform = platform ∧ e.takenBack = none ∧ e.rack.le rack = true ∧
+  ∀ s files c es e, f s files c es = some e →
+    e ∈ es ∧ e.platform = c.platform ∧ e.takenBack = none ∧ e.rack.le c.rack = true ∧ (∀ n ∈ e.needs, n ∈ c.understands) ∧
     fileUse (statusOf s e.toolchain) (fileStatus files e.toolchain e.platform) .fresh = .allow
 
 /-- It is the last of those, and there is one wherever any is. -/
 @[lungo_spec "lungo.property"]
 def GivesTheLast (f : Choosing) : Prop :=
-  ∀ s files platform rack es, (∀ e, f s files platform rack es = some e →
-      ∃ before after, es = before ++ e :: after ∧ ∀ x ∈ after, ¬(stands s files platform x = true ∧ x.rack.le rack = true)) ∧
-    (f s files platform rack es = none → ∀ x ∈ es, ¬(stands s files platform x = true ∧ x.rack.le rack = true))
+  ∀ s files c es, (∀ e, f s files c es = some e →
+      ∃ before after, es = before ++ e :: after ∧ ∀ x ∈ after, ¬(stands s files c.platform x = true ∧ usableBy c x = true)) ∧
+    (f s files c es = none → ∀ x ∈ es, ¬(stands s files c.platform x = true ∧ usableBy c x = true))
 
-/-- What is promoted on other platforms changes nothing. -/
+/-- An entry that is not for a client: of another platform, or one that needs what the client does not understand. -/
+def Strange (c : Client) (e : Entry) : Prop := e.platform ≠ c.platform ∨ ∃ n ∈ e.needs, n ∉ c.understands
+
+/-- An entry that is not for the client changes nothing, wherever it stands in the list. -/
 @[lungo_spec "lungo.property"]
-def EachPlatformByItself (f : Choosing) : Prop :=
-  ∀ s files platform rack es, f s files platform rack es = f s files platform rack (es.filter (·.platform == platform))
+def PassesOverStrangeEntries (f : Choosing) : Prop :=
+  ∀ s files c before x after, Strange c x → f s files c (before ++ x :: after) = f s files c (before ++ after)
 
-theorem lastWith_filter {p q : Entry → Bool} (h : ∀ e, p e = true → q e = true) : ∀ es : List Entry,
-    lastWith p es = lastWith p (es.filter q)
+/-- The fields that a client does not know change nothing of what it is given. -/
+@[lungo_spec "lungo.property"]
+def ReadsOnlyWhatItKnows (f : Choosing) : Prop :=
+  ∀ s files c es, f s files c (es.map Entry.plain) = (f s files c es).map Entry.plain
+
+theorem lastWith_skip {p : Entry → Bool} {x : Entry} (hx : p x = false) (after : List Entry) : ∀ before : List Entry,
+    lastWith p (before ++ x :: after) = lastWith p (before ++ after)
+  | [] => by
+    simp only [List.nil_append, lastWith, hx, Bool.false_eq_true, ite_false]
+    cases lastWith p after <;> rfl
+  | a :: rest => by simp only [List.cons_append, lastWith, lastWith_skip hx after rest]
+
+theorem lastWith_plain {p : Entry → Bool} (hp : ∀ e, p e.plain = p e) : ∀ es : List Entry,
+    lastWith p (es.map Entry.plain) = (lastWith p es).map Entry.plain
   | [] => rfl
   | a :: rest => by
-    by_cases hq : q a = true
-    · simp [lastWith, hq, lastWith_filter h rest]
-    · have hp : p a = false := by
-        cases hp : p a with
-        | false => rfl
-        | true => exact absurd (h a hp) hq
-      simp only [lastWith, List.filter_cons, hq, hp, Bool.false_eq_true, ite_false, ← lastWith_filter h rest]
-      cases lastWith p rest <;> rfl
+    simp only [List.map_cons, lastWith, lastWith_plain hp rest, hp a]
+    cases lastWith p rest with
+    | some _ => rfl
+    | none => cases p a <;> rfl
 
 @[lungo_claim "lungo.law" subject current spec GivesOnlyWhatWasPromoted]
 theorem current_gives_only_what_was_promoted : GivesOnlyWhatWasPromoted current := by
-  intro s files platform rack es e h
+  intro s files c es e h
   obtain ⟨hp, before, after, he, _⟩ := lastWith_some h
   simp only [Bool.and_eq_true] at hp
   obtain ⟨h₁, h₂, h₃⟩ := stands_iff.mp hp.1
-  exact ⟨by simp [he], h₁, h₂, hp.2, h₃⟩
+  obtain ⟨h₄, h₅⟩ := usableBy_iff.mp hp.2
+  exact ⟨by simp [he], h₁, h₂, h₄, h₅, h₃⟩
 
 @[lungo_claim "lungo.law" subject current spec GivesTheLast]
 theorem current_gives_the_last : GivesTheLast current := by
-  intro s files platform rack es
+  intro s files c es
   constructor
   · intro e h
     obtain ⟨_, before, after, he, ha⟩ := lastWith_some h
@@ -281,27 +346,42 @@ theorem current_gives_the_last : GivesTheLast current := by
   · intro h x hx hc
     simpa [hc.1, hc.2] using lastWith_none h x hx
 
-@[lungo_claim "lungo.law" subject current spec EachPlatformByItself]
-theorem current_each_platform_by_itself : EachPlatformByItself current := by
-  intro s files platform rack es
-  refine lastWith_filter (fun e he => ?_) es
-  simp only [Bool.and_eq_true] at he
-  simpa using (stands_iff.mp he.1).1
+theorem not_usable_of_needs {c : Client} {e : Entry} (h : ∃ n ∈ e.needs, n ∉ c.understands) : usableBy c e = false := by
+  cases hu : usableBy c e with
+  | false => rfl
+  | true =>
+    obtain ⟨n, hn, hx⟩ := h
+    exact absurd ((usableBy_iff.mp hu).2 n hn) hx
 
-/-- A rack is told to be too old exactly where the toolchain that is promoted asks for a newer one. -/
+theorem strange_not_given {s : Snapshot} {files : List File} {c : Client} {x : Entry} (h : Strange c x) :
+    (stands s files c.platform x && usableBy c x) = false := by
+  rcases h with h | h
+  · simp [stands, h]
+  · simp [not_usable_of_needs h]
+
+@[lungo_claim "lungo.law" subject current spec PassesOverStrangeEntries]
+theorem current_passes_over_strange_entries : PassesOverStrangeEntries current := by
+  intro s files c before x after h
+  exact lastWith_skip (p := fun e => stands s files c.platform e && usableBy c e) (strange_not_given h) after before
+
+@[lungo_claim "lungo.law" subject current spec ReadsOnlyWhatItKnows]
+theorem current_reads_only_what_it_knows : ReadsOnlyWhatItKnows current := by
+  intro s files c es
+  exact lastWith_plain (fun _ => rfl) es
+
+/-- A rack is told to be too old exactly where it cannot use the toolchain that is promoted. -/
 @[lungo_spec "lungo.property"]
 def WaitsForANewerRack (f : Choosing) : Prop :=
-  ∀ s files platform rack es e, f s files platform rack es = some e ↔
-    standing s files platform es = some e ∧ e.rack.le rack = false
+  ∀ s files c es e, f s files c es = some e ↔ standing s files c.platform es = some e ∧ usableBy c e = false
 
 @[lungo_claim "lungo.law" subject waits spec WaitsForANewerRack]
 theorem waits_for_a_newer_rack : WaitsForANewerRack waits := by
-  intro s files platform rack es e
+  intro s files c es e
   unfold waits
-  cases hs : standing s files platform es with
+  cases hs : standing s files c.platform es with
   | none => simp
   | some x =>
-    cases hr : x.rack.le rack with
+    cases hr : usableBy c x with
     | true =>
       simp only [hr, ite_true, Option.some.injEq]
       constructor
@@ -313,49 +393,180 @@ theorem waits_for_a_newer_rack : WaitsForANewerRack waits := by
       · rintro rfl; exact ⟨rfl, hr⟩
       · exact fun h => h.1
 
-/-- The rack that a toolchain needs is known, also once it was taken back, exactly where it was ever promoted, and is its last entry's. -/
-@[lungo_spec "lungo.property"]
-def KnowsTheRack (f : String → String → List Entry → Option Version) : Prop :=
-  ∀ platform toolchain es,
-    (∀ v, f platform toolchain es = some v → ∃ e ∈ es, e.platform = platform ∧ e.toolchain = toolchain ∧ e.rack = v) ∧
-    (f platform toolchain es = none → ∀ e ∈ es, ¬(e.platform = platform ∧ e.toolchain = toolchain))
+theorem entryOf_some {platform toolchain : String} {es : List Entry} {e : Entry} (h : entryOf platform toolchain es = some e) :
+    e ∈ es ∧ e.platform = platform ∧ e.toolchain = toolchain := by
+  obtain ⟨hp, before, after, he, _⟩ := lastWith_some h
+  simp only [Bool.and_eq_true, beq_iff_eq] at hp
+  exact ⟨by simp [he], hp.1, hp.2⟩
 
-@[lungo_claim "lungo.law" subject needs spec KnowsTheRack]
-theorem needs_knows_the_rack : KnowsTheRack needs := by
-  intro platform toolchain es
-  constructor
-  · intro v h
-    simp only [needs, Option.map_eq_some_iff] at h
-    obtain ⟨e, he, hv⟩ := h
-    obtain ⟨hp, before, after, hes, _⟩ := lastWith_some he
-    simp only [Bool.and_eq_true, beq_iff_eq] at hp
-    exact ⟨e, by simp [hes], hp.1, hp.2, hv⟩
-  · intro h e he hc
-    simp only [needs, Option.map_eq_none_iff] at h
-    simpa [hc.1, hc.2] using lastWith_none h e he
+theorem entryOf_none {platform toolchain : String} {es : List Entry} (h : entryOf platform toolchain es = none) :
+    ∀ e ∈ es, ¬(e.platform = platform ∧ e.toolchain = toolchain) := by
+  intro e he hc
+  simpa [hc.1, hc.2] using lastWith_none h e he
+
+/-- The type of what a toolchain is for a computer. -/
+abbrev Placing := Snapshot → List File → Client → List Entry → String → Place
+
+/-- A toolchain is called promoted exactly where it is the one that is given and its last promotion was not taken back, and is said to
+have never been promoted exactly where no entry for this platform names it. -/
+@[lungo_spec "lungo.property"]
+def SaysWhatItIs (f : Placing) : Prop :=
+  ∀ s files c es t,
+    (f s files c es t = .never ↔ ∀ e ∈ es, ¬(e.platform = c.platform ∧ e.toolchain = t)) ∧
+    (f s files c es t = .promoted → ∃ e, current s files c es = some e ∧ e.toolchain = t) ∧
+    (f s files c es t = .waits → ∃ e, waits s files c es = some e ∧ e.toolchain = t) ∧
+    (∀ reason, f s files c es t = .takenBack reason ↔ ∃ e, entryOf c.platform t es = some e ∧ e.takenBack = some reason) ∧
+    (f s files c es t = .was → (∀ e, current s files c es = some e → e.toolchain ≠ t) ∧ ∀ e, waits s files c es = some e → e.toolchain ≠ t)
+
+@[lungo_claim "lungo.law" subject place spec SaysWhatItIs]
+theorem place_says_what_it_is : SaysWhatItIs place := by
+  intro s files c es t
+  unfold place
+  cases he : entryOf c.platform t es with
+  | none => exact ⟨by simpa using entryOf_none he, by simp, by simp, by simp, by simp⟩
+  | some e =>
+    obtain ⟨hm, hp, ht⟩ := entryOf_some he
+    have never : ¬∀ e ∈ es, ¬(e.platform = c.platform ∧ e.toolchain = t) := fun h => h e hm ⟨hp, ht⟩
+    cases hb : e.takenBack with
+    | some reason => simp only [hb]; exact ⟨iff_of_false (by simp) never, by simp, by simp, by simp [hb], by simp⟩
+    | none =>
+      refine ⟨iff_of_false ?_ never, ?_⟩ <;> cases hc : current s files c es <;> cases hw : waits s files c es <;> simp [hb] <;>
+        (repeat' split) <;> simp_all
+
+/-- The type of the answer about a toolchain that is asked for by its number. -/
+abbrev Asking := Snapshot → List File → Client → List Entry → String → Use → ByNumber
+
+/-- A revoked toolchain is never used, whatever a promotion says of it, and one that is not published never either: a promotion gives
+nothing that the catalog and the platform list do not. -/
+@[lungo_spec "lungo.property"]
+def AddsNoLeave (f : Asking) : Prop :=
+  ∀ s files c es t use v, f s files c es t use = .listed v → v = fileUse (statusOf s t) (fileStatus files t c.platform) use
+
+/-- One that no entry for this platform names is used as far as it is published: that it was never promoted holds nothing back. -/
+@[lungo_spec "lungo.property"]
+def AsksForNoPromotion (f : Asking) : Prop :=
+  ∀ s files c es t use, (∀ e ∈ es, ¬(e.platform = c.platform ∧ e.toolchain = t)) →
+    f s files c es t use = .listed (fileUse (statusOf s t) (fileStatus files t c.platform) use)
+
+/-- One that is used is one that this rack can use, as its last promotion says, if it has one. -/
+@[lungo_spec "lungo.property"]
+def KeepsToTheRack (f : Asking) : Prop :=
+  ∀ s files c es t use, (f s files c es t use = .listed .allow ∨ f s files c es t use = .listed .allowWithWarning) →
+    ∀ e, entryOf c.platform t es = some e → usableBy c e = true
+
+/-- No entry that is not for the client lets it use a toolchain that it could not use without that entry. -/
+@[lungo_spec "lungo.property"]
+def StrangeEntriesAllowNothing (f : Asking) : Prop :=
+  ∀ s files c before x after t use, Strange c x →
+    (f s files c (before ++ x :: after) t use = .listed .allow → f s files c (before ++ after) t use = .listed .allow) ∧
+    (f s files c (before ++ x :: after) t use = .listed .allowWithWarning → f s files c (before ++ after) t use = .listed .allowWithWarning)
+
+@[lungo_claim "lungo.law" subject byNumber spec AddsNoLeave]
+theorem byNumber_adds_no_leave : AddsNoLeave byNumber := by
+  intro s files c es t use v h
+  simp only [byNumber] at h
+  split at h
+  · split at h
+    · simp at h
+    · simpa using h.symm
+  · simpa using h.symm
+
+@[lungo_claim "lungo.law" subject byNumber spec AsksForNoPromotion]
+theorem byNumber_asks_for_no_promotion : AsksForNoPromotion byNumber := by
+  intro s files c es t use h
+  cases he : entryOf c.platform t es with
+  | none => simp [byNumber, he]
+  | some e =>
+    obtain ⟨hm, hp⟩ := entryOf_some he
+    exact absurd hp (h e hm)
+
+theorem byNumber_usable {s : Snapshot} {files : List File} {c : Client} {es : List Entry} {t : String} {use : Use}
+    (h : byNumber s files c es t use = .listed .allow ∨ byNumber s files c es t use = .listed .allowWithWarning) :
+    ∀ e, entryOf c.platform t es = some e → usableBy c e = true := by
+  intro e he
+  cases hu : usableBy c e with
+  | true => rfl
+  | false =>
+    simp only [byNumber, he, Option.filter, hu, Bool.not_false, ite_true] at h
+    split at h
+    · simp at h
+    · rename_i hn
+      rcases h with h | h <;> simp at h <;> simp [h] at hn
+
+@[lungo_claim "lungo.law" subject byNumber spec KeepsToTheRack]
+theorem byNumber_keeps_to_the_rack : KeepsToTheRack byNumber := by
+  intro s files c es t use h
+  exact byNumber_usable h
+
+@[lungo_claim "lungo.law" subject byNumber spec StrangeEntriesAllowNothing]
+theorem byNumber_strange_entries_allow_nothing : StrangeEntriesAllowNothing byNumber := by
+  intro s files c before x after t use hx
+  by_cases hm : (x.platform == c.platform && x.toolchain == t) = true
+  · -- The entry is this toolchain's, and so needs what the client does not understand: wherever it counts, it refuses.
+    have hbad : usableBy c x = false := by
+      simp only [Bool.and_eq_true, beq_iff_eq] at hm
+      rcases hx with h | h
+      · exact absurd hm.1 h
+      · exact not_usable_of_needs h
+    have same : ∀ es : List Entry, (entryOf c.platform t (es ++ x :: after) = some x) ∨
+        (entryOf c.platform t (es ++ x :: after) = entryOf c.platform t (es ++ after)) := by
+      intro es
+      cases ha : entryOf c.platform t after with
+      | none => exact .inl (by
+          induction es with
+          | nil => simp only [entryOf] at ha ⊢; simp [lastWith, ha, hm]
+          | cons a rest ih => simp only [entryOf] at ih ⊢; simp [lastWith, ih])
+      | some y => exact .inr (by
+          induction es with
+          | nil => simp only [entryOf] at ha ⊢; simp [lastWith, ha]
+          | cons a rest ih => simp only [entryOf] at ih ⊢; simp only [List.cons_append, lastWith, ih])
+    rcases same before with h | h
+    · constructor <;> intro ha
+      · exact absurd (byNumber_usable (.inl ha) x h) (by simp [hbad])
+      · exact absurd (byNumber_usable (.inr ha) x h) (by simp [hbad])
+    · constructor <;> intro ha <;> simpa [byNumber, h] using ha
+  · have h : entryOf c.platform t (before ++ x :: after) = entryOf c.platform t (before ++ after) :=
+      lastWith_skip (p := fun e => e.platform == c.platform && e.toolchain == t) (by simpa using hm) after before
+    constructor <;> intro ha <;> simpa [byNumber, h] using ha
+
+/-- A default gives way exactly where it was taken back or could not be taken afresh. -/
+@[lungo_spec "lungo.property"]
+def GivesWayWithReason (f : Snapshot → List File → Client → List Entry → String → Bool) : Prop :=
+  ∀ s files c es t, f s files c es t = true ↔
+    (∃ reason, place s files c es t = .takenBack reason) ∨ byNumber s files c es t .fresh ≠ .listed .allow
+
+@[lungo_claim "lungo.law" subject withdrawn spec GivesWayWithReason]
+theorem withdrawn_gives_way_with_reason : GivesWayWithReason withdrawn := by
+  intro s files c es t
+  have h := (place_says_what_it_is s files c es t).2.2.2.1
+  simp only [withdrawn, Bool.or_eq_true, bne_iff_ne, h]
+  refine or_congr_left ?_
+  cases entryOf c.platform t es with
+  | none => simp
+  | some e => simp [Option.isSome_iff_exists]
 
 /-! ## The registry's step -/
 
 /-- The type of the registry's step. -/
-abbrev Stepping := List String → Snapshot → List File → List Entry → Event → Outcome
+abbrev Stepping := Snapshot → List File → List Entry → Event → Outcome
 
 /-- What an event leaves, a client that took the list before takes: every entry is there still, in its place. -/
 @[lungo_spec "lungo.state"]
 def KeepsEntries (f : Stepping) : Prop :=
-  ∀ known s files es ev es', f known s files es ev = .ok es' → keeps es es' = none
+  ∀ s files es ev es', f s files es ev = .ok es' → keeps es es' = none
 
-/-- What is promoted is promoted at once, for its own platform; it is newer than what was, of a platform that the registry publishes
-for, and may be used there. -/
+/-- What is promoted is promoted at once, for its own platform; it is newer than what was, and the registry has a file of it there
+that may be used. -/
 @[lungo_spec "lungo.state"]
 def Promotes (f : Stepping) : Prop :=
-  ∀ known s files es e es', f known s files es (.promote e) = .ok es' →
-    es' = es ++ [e] ∧ known.contains e.platform = true ∧ standing s files e.platform es' = some e ∧
+  ∀ s files es e es', f s files es (.promote e) = .ok es' →
+    es' = es ++ [e] ∧ fileThere files e = true ∧ standing s files e.platform es' = some e ∧
     (∀ now, standing s files e.platform es = some now → e.number.le now.number = false)
 
 /-- A toolchain that is taken back is promoted on that platform no more, and another is in its place, which was promoted before. -/
 @[lungo_spec "lungo.state"]
 def TakesBack (f : Stepping) : Prop :=
-  ∀ known s files es platform toolchain reason es', f known s files es (.takeBack platform toolchain reason) = .ok es' →
+  ∀ s files es platform toolchain reason es', f s files es (.takeBack platform toolchain reason) = .ok es' →
     (∃ e ∈ es, promotedAs platform toolchain e = true) ∧
     ∃ e ∈ es, standing s files platform es' = some e ∧ e.toolchain ≠ toolchain
 
@@ -379,11 +590,10 @@ theorem withdraw_break (platform toolchain reason : String) (e : Entry) : entryB
 
 @[lungo_claim "lungo.law" subject apply spec KeepsEntries]
 theorem apply_keeps_entries : KeepsEntries apply := by
-  intro known s files es ev es' h
+  intro s files es ev es' h
   cases ev with
   | promote e =>
     simp only [apply] at h
-    split at h; · simp at h
     split at h; · simp at h
     split at h; · simp at h
     split at h
@@ -397,17 +607,22 @@ theorem apply_keeps_entries : KeepsEntries apply := by
     injection h with h; subst h
     exact keeps_map (withdraw_break platform toolchain reason) es
 
+theorem file_of_stands {s : Snapshot} {files : List File} {platform : String} {e : Entry} (h : stands s files platform e = true) :
+    fileThere files e = true := by
+  have hu := (stands_iff.mp h).2.2
+  cases hf : files.find? (isFile e.toolchain e.platform) with
+  | none => cases hs : statusOf s e.toolchain <;> simp [fileStatus, hf, hs, fileUse] at hu
+  | some x => exact List.any_eq_true.mpr ⟨x, List.mem_of_find?_eq_some hf, List.find?_some hf⟩
+
 @[lungo_claim "lungo.law" subject apply spec Promotes]
 theorem apply_promotes : Promotes apply := by
-  intro known s files es e es' h
+  intro s files es e es' h
   simp only [apply] at h
-  split at h; · simp at h
-  rename_i hk
   split at h; · simp at h
   split at h; · simp at h
   rename_i hs
   have hs : stands s files e.platform e = true := by simpa using hs
-  have hk : known.contains e.platform = true := by simpa using hk
+  have hk : fileThere files e = true := file_of_stands hs
   split at h
   · rename_i hn
     injection h with h; subst h
@@ -423,7 +638,7 @@ theorem apply_promotes : Promotes apply := by
 
 @[lungo_claim "lungo.law" subject apply spec TakesBack]
 theorem apply_takes_back : TakesBack apply := by
-  intro known s files es platform toolchain reason es' h
+  intro s files es platform toolchain reason es' h
   simp only [apply] at h
   split at h; · simp at h
   rename_i ha
@@ -446,32 +661,6 @@ theorem apply_takes_back : TakesBack apply := by
       exact ⟨o, ho, rfl, fun ht => hnot (by simp [promotedAs, h₁, h₂, ht])⟩
 
 /-! ## What a command does about it -/
-
-/-- While a rack names a toolchain of its own, that one counts only where it was not taken back and no newer one is promoted; and nothing
-but these two is ever taken. -/
-@[lungo_spec "lungo.state"]
-def StartsFromTheNewer (f : Version → Bool → Option Version → Option Version) : Prop :=
-  ∀ shipped takenBack promoted v, f shipped takenBack promoted = some v →
-    (promoted = some v ∧ (takenBack = true ∨ shipped.le v = true)) ∨
-    (v = shipped ∧ takenBack = false ∧ ∀ p, promoted = some p → p.le shipped = true)
-
-@[lungo_claim "lungo.law" subject withShipped spec StartsFromTheNewer]
-theorem withShipped_starts_from_the_newer : StartsFromTheNewer withShipped := by
-  intro shipped takenBack promoted v h
-  cases promoted with
-  | none => cases takenBack <;> simp_all [withShipped]
-  | some p =>
-    cases takenBack with
-    | true => simp_all [withShipped]
-    | false =>
-      cases hl : shipped.le p with
-      | true => simp_all [withShipped]
-      | false =>
-        simp only [withShipped, hl, Bool.not_false, Bool.and_self, ite_true, Option.some.injEq] at h
-        refine .inr ⟨h.symm, rfl, fun q hq => ?_⟩
-        simp only [Option.some.injEq] at hq
-        subst hq
-        exact Rack.Project.Version.le_total hl
 
 theorem offered_some {h : Here} {p : Version} (hp : offered h = some p) :
     h.promoted = some p ∧ h.own ≠ some p ∧ ∀ d, h.own = some d → h.withdrawn = true ∨ p.le d = false := by
@@ -521,6 +710,17 @@ def NeverGoesBack (f : Acting) : Prop :=
 def StartsWithThePromoted (f : Acting) : Prop :=
   ∀ m terminal yes h p, m ≠ .other → h.own = none → h.promoted = some p → f m terminal yes h = .take p
 
+/-- A command stops exactly where it needs a promoted toolchain and there is none: at `rack toolchain update`, and at a `rack setup` or a
+`rack init` of a user who has no toolchain yet. rack never takes another in its place. -/
+@[lungo_spec "lungo.state"]
+def StopsWhereThereIsNone (f : Acting) : Prop :=
+  ∀ m terminal yes h, f m terminal yes h = .stop ↔ h.promoted = none ∧ m ≠ .other ∧ (m = .update ∨ h.own = none)
+
+@[lungo_claim "lungo.law" subject act spec StopsWhereThereIsNone]
+theorem act_stops_where_there_is_none : StopsWhereThereIsNone act := by
+  intro m terminal yes ⟨own, withdrawn, promoted, declined⟩
+  cases promoted <;> cases own <;> cases m <;> simp [act, offered] <;> (repeat' split) <;> simp_all
+
 @[lungo_claim "lungo.law" subject act spec TakesNothingUnasked]
 theorem act_takes_nothing_unasked : TakesNothingUnasked act := by
   intro m terminal yes h p ha
@@ -534,7 +734,7 @@ theorem act_takes_nothing_unasked : TakesNothingUnasked act := by
 theorem act_asks_only_where_it_may : AsksOnlyWhereItMay act := by
   intro m terminal yes h p ha
   cases ho : offered h with
-  | none => cases m <;> simp [act, ho] at ha
+  | none => cases m <;> simp [act, ho] at ha <;> split at ha <;> simp at ha
   | some q =>
     cases hw : h.own <;> cases m <;> cases yes <;> cases terminal <;> simp_all [act] <;>
       (split at ha <;> simp_all)
@@ -543,7 +743,7 @@ theorem act_asks_only_where_it_may : AsksOnlyWhereItMay act := by
 theorem act_never_goes_back : NeverGoesBack act := by
   intro m terminal yes h p ha
   cases ho : offered h with
-  | none => cases m <;> simp [act, ho] at ha
+  | none => cases m <;> simp [act, ho] at ha <;> split at ha <;> simp at ha
   | some q =>
     have hq : q = p := by
       cases m <;> simp only [act, ho] at ha
