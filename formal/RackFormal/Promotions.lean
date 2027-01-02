@@ -86,9 +86,9 @@ def usableBy (c : Client) (e : Entry) : Bool := e.rack.le c.rack && (unknown c e
 inductive Reason where
   | wrongKey
   | badSignature
-  | wrongRegistry
-  /-- It needs something that the client does not understand. -/
+  /-- It needs something that the client does not understand, which then reads nothing more of it. -/
   | needsNewerRack
+  | wrongRegistry
   /-- It was made with a later catalog than the one at hand. -/
   | laterCatalog
   /-- It was made with another catalog of the number at hand. -/
@@ -132,8 +132,8 @@ promotion list it took before, if any. Checks run in this order, and the first t
 def decide (prior : Option Listing) (catalog : Snapshot) (files : List File) (client : Client) (c : Candidate) : Verdict :=
   if !c.keyMatches then .reject .wrongKey
   else if !c.signatureValid then .reject .badSignature
-  else if !c.registryMatches then .reject .wrongRegistry
   else if !(unknown client c.listing.needs).isEmpty then .reject .needsNewerRack
+  else if !c.registryMatches then .reject .wrongRegistry
   else if catalog.sequence < c.listing.catalogSequence then .reject .laterCatalog
   else if c.listing.catalogSequence = catalog.sequence ∧ c.listing.catalogHash ≠ catalog.payloadHash then .reject .otherCatalog
   else if !c.listing.entries.all (fun e => e.platform != client.platform || fileThere files e) then .reject .unlistedFile
