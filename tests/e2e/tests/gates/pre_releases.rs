@@ -1,6 +1,6 @@
 //! Cans whose versions have more than three numbers, on the real toolchain, through the CLI: a pre-release and one with build metadata are found,
-//! added, locked, proved and built. Bazel chooses the versions and rack holds its choice against the rule of Semantic Versioning, so a lock that
-//! is made shows that the two order them alike.
+//! added, locked, proved and built. rack selects the versions by the rule of Semantic Versioning and a build refuses another graph of Bazel's, so
+//! the build shows that the two order them alike.
 
 use std::fs;
 

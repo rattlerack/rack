@@ -2,8 +2,8 @@ Usage: rack lock [--regenerate]
 
 Resolve the graph and write rack.lock.
 
-Has Bazel choose each can's version from the signed catalog, and writes rack.lock and the
-generated MODULE.bazel and BUILD.bazel, together or not at all.
+Takes of each can the largest version that is asked for, from the signed catalog, and
+writes rack.lock and the generated MODULE.bazel and BUILD.bazel, together or not at all.
 
 A BUILD.bazel that was edited by hand is not replaced: rack names what it says that rack
 does not take over, with what to do about each. With --regenerate it is replaced, and the

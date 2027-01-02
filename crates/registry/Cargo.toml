@@ -1,6 +1,6 @@
 [package]
 name = "rack-registry"
-description = "rack's registry client: the Bzlmod index registry of a catalog's releases, minimal version selection's check of Bazel's graph, and search"
+description = "rack's registry client: the Bzlmod index registry of a catalog's releases, minimal version selection, the check of Bazel's graph against it, and search"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
