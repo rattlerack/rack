@@ -33,6 +33,8 @@ pub(crate) struct Found {
     pub waiting: Vec<String>,
     /// Those that seem to name a library, with a toolchain that cannot be asked.
     pub unasked: Vec<String>,
+    /// The compiler was asked.
+    pub by_compiler: bool,
 }
 
 /// Where the interfaces that a run makes lie in the scratch, and those of earlier runs among what is given.
@@ -103,6 +105,7 @@ pub(crate) fn asked(cancel: &Cancel, runs: Runs, st: &Staged, workspace: &Worksp
             }
         };
         let mut run = Run { cancel, s, st, library: &library, cans, temp: &temp, runs: 0, made: BTreeSet::new() };
+        found.by_compiler = true;
         run.interfaces_of(graph, cans)?;
         for c in &crates {
             run.ask_for(workspace, c, &mut found)?;
@@ -143,42 +146,111 @@ pub(crate) fn told(found: &Found) -> String {
     if names.is_empty() { "std alone".into() } else { format!("std, {}", names.join(", ")) }
 }
 
+/// A question to the compiler, by the digest of all that its answer rests on, and where the last answer is kept in the project's state. An answer that
+/// fits is as good as asking again. It proves nothing: by a wrong one a build would fail or ask for another, and never claim what is not so.
+struct Question {
+    kept: PathBuf,
+    /// Of what the compiler reads and runs.
+    rests_on: String,
+    /// What each crate has on record that keeps it, since what it asks for may differ between systems.
+    had: BTreeMap<String, Given>,
+}
+
+impl Question {
+    /// The question for the crates of this workspace, whose last answer is kept as `name`.
+    fn of(st: &Staged, workspace: &Workspace, inst: &Installed, graph: &[LockedCan], cans: &Cans, name: &str) -> Result<Question> {
+        let mut rests_on = String::new();
+        let mut add = |part: &[u8]| rests_on.push_str(&rack_project::sha256(part));
+        // How the compiler is asked, and how what it says is read, is this rack's.
+        add(env!("CARGO_PKG_VERSION").as_bytes());
+        add(inst.record.archive_sha256.as_bytes());
+        for can in graph {
+            add(rack_registry::key(&can.name, &can.version).as_bytes());
+            add(can.archive_sha256.as_bytes());
+        }
+        let mut had = BTreeMap::new();
+        for m in &workspace.members {
+            add(m.manifest.name.as_bytes());
+            // All of their rack.toml's but the version: what each is made of, and the settings that the compiler is given.
+            add(rack_project::manifest_sha256(&m.manifest)?.as_bytes());
+            add(rack_project::manifest_sha256(m.whole())?.as_bytes());
+            let files = m.files(&st.top)?;
+            for (path, data) in files.iter().map(|(p, d)| (p.as_str(), d)).chain(read_script(st, m)?.iter().map(|d| (SCRIPT_FILE, d))) {
+                add(path.as_bytes());
+                add(data);
+            }
+            add(b"");
+            if depends_on_the_system(&files) {
+                had.insert(m.manifest.name.clone(), m.shows(&st.top)?.given);
+            }
+        }
+        let packages: BTreeSet<&str> = workspace.members.iter().map(Member::package).chain(cans.iter().filter(|(_, can)| can.shown.script).map(|(name, _)| name.as_str())).collect();
+        for package in packages {
+            let script = crate::script::of(&st.state, package);
+            add(package.as_bytes());
+            if script.has_run() {
+                script.each_left(&mut add)?;
+            }
+            add(b"");
+        }
+        Ok(Question { kept: st.state.join(name), rests_on, had })
+    }
+
+    /// Its digest where these are on record.
+    fn key(&self, had: &BTreeMap<String, Given>) -> String {
+        let had: BTreeMap<String, Given> = self.had.keys().map(|name| (name.clone(), had.get(name).copied().unwrap_or_default())).collect();
+        rack_project::sha256(format!("{}\n{}", self.rests_on, written(&had)).as_bytes())
+    }
+
+    /// The last answer, if it was to this question.
+    fn answered(&self) -> Option<BTreeMap<String, Given>> {
+        let text = fs::read_to_string(&self.kept).ok()?;
+        let (keys, answer) = text.split_once('\n')?;
+        keys.split(' ').any(|k| k == self.key(&self.had)).then(|| read_answer(answer))
+    }
+
+    /// Keeps an answer, if the compiler gave it and has nothing more to say: a crate that does not compile yet, or that waits for a build script, is asked
+    /// for again. It is the same answer once it is on record itself.
+    fn keep(&self, found: &Found) -> Result<()> {
+        let answer = written(&found.given);
+        if !found.by_compiler || !found.unfinished.is_empty() || !found.waiting.is_empty() {
+            return Ok(());
+        }
+        rack_project::write_file_atomic(&self.kept, format!("{} {}\n{answer}", self.key(&self.had), self.key(&found.given)).as_bytes(), 0o600)
+    }
+}
+
+/// What `rack lock` asks for the members of this workspace, as [`asked`] does, or the answer of the last time where it still holds: then nothing of the
+/// toolchain is run.
+pub(crate) fn asked_or_kept(e: &Env, st: &Staged, workspace: &Workspace, inst: &Installed, graph: &[LockedCan], cans: &Cans) -> Result<Found> {
+    let question = Question::of(st, workspace, inst, graph, cans, ANSWER_TO_LOCK)?;
+    if let Some(given) = question.answered() {
+        // Every member is given something, if only nothing.
+        let given = workspace.members.iter().map(|m| (m.manifest.name.clone(), given.get(&m.manifest.name).copied().unwrap_or_default())).collect();
+        return Ok(Found { given, ..Found::default() });
+    }
+    let found = asked(e.cancel, Runs::WhenNeeded { e, whole: false }, st, workspace, inst, graph, cans)?;
+    question.keep(&found)?;
+    Ok(found)
+}
+
 /// Asks again for the members that `st` builds, once the build scripts below them have run, since those may write a part of a crate's source. Gives what
-/// each is given where that is not what its BUILD.bazel has on record. The answer is kept for as long as nothing that it rests on changes. `lock` is
-/// the lock's text.
-pub(crate) fn after_scripts(e: &Env, s: &dyn Confine, st: &Staged, inst: &Installed, lock: &[u8]) -> Result<BTreeMap<String, Given>> {
+/// each is given where that is not what its BUILD.bazel has on record. The answer is kept for as long as nothing that it rests on changes.
+pub(crate) fn after_scripts(e: &Env, s: &dyn Confine, st: &Staged, inst: &Installed) -> Result<BTreeMap<String, Given>> {
     if st.scripts.is_empty() {
         return Ok(BTreeMap::new());
     }
-    let mut rests_on = String::new();
-    let mut add = |part: &[u8]| rests_on.push_str(&rack_project::sha256(part));
-    add(lock);
-    add(inst.record.archive_sha256.as_bytes());
-    for m in &st.workspace.members {
-        add(m.manifest.name.as_bytes());
-        for (path, data) in m.files(&st.top)?.iter().map(|(p, d)| (p.as_str(), d)).chain(read_script(st, m)?.iter().map(|d| (SCRIPT_FILE, d))) {
-            add(path.as_bytes());
-            add(data);
-        }
-    }
-    for script in st.scripts.values() {
-        script.each_left(&mut add)?;
-    }
-    let (key, kept) = (rack_project::sha256(rests_on.as_bytes()), st.state.join(ANSWER));
-    let known = fs::read_to_string(&kept).ok().and_then(|text| text.strip_prefix(&format!("{key}\n")).map(String::from));
-    let given = match known {
-        // As the version's table in the index of cans has it.
-        Some(text) => read_answer(&text),
+    let graph = st.expect.as_deref().unwrap_or_default();
+    let question = Question::of(st, &st.workspace, inst, graph, &st.cans, ANSWER)?;
+    let given = match question.answered() {
+        Some(given) => given,
         None => {
             let step = e.progress.begin("libraries");
             e.progress.working_on("asking the compiler which of Rattle's libraries each crate needs, with what the build scripts wrote");
-            let found = asked(e.cancel, Runs::In(s), st, &st.workspace, inst, st.expect.as_deref().unwrap_or_default(), &st.cans)?;
+            let found = asked(e.cancel, Runs::In(s), st, &st.workspace, inst, graph, &st.cans)?;
             step.done(told(&found));
             // What does not compile is told by the build.
-            if found.unfinished.is_empty() && found.waiting.is_empty() {
-                let text: String = Given::table(&found.given).iter().map(|(name, l)| format!("{name} {}\n", l.iter().map(|l| l.name).collect::<Vec<_>>().join(" "))).collect();
-                rack_project::write_file_atomic(&kept, format!("{key}\n{text}").as_bytes(), 0o600)?;
-            }
+            question.keep(&found)?;
             found.given
         }
     };
@@ -221,8 +293,15 @@ pub(crate) fn told_anew(given: &BTreeMap<String, Given>) -> String {
     format!("what the build scripts wrote changes which of Rattle's libraries {} needs. This build goes by it, and `rack lock` writes it into BUILD.bazel", names.join(", "))
 }
 
-/// The answer of the last asking after the build scripts, in the project's state, below the digest of what it rests on.
+/// The answer of the last asking after the build scripts, in the project's state, and that of the last lock: a build takes in the members asked for, and
+/// a lock all of them.
 const ANSWER: &str = "libraries";
+const ANSWER_TO_LOCK: &str = "libraries-of-lock";
+
+/// An answer as it is kept: as the version's table in the index of cans has it.
+fn written(given: &BTreeMap<String, Given>) -> String {
+    Given::table(given).iter().map(|(name, l)| format!("{name} {}\n", l.iter().map(|l| l.name).collect::<Vec<_>>().join(" "))).collect()
+}
 
 fn read_answer(text: &str) -> BTreeMap<String, Given> {
     let table = text.lines().filter_map(|line| line.split_once(' ')).map(|(name, names)| (name.to_string(), names.split(' ').filter_map(Libraries::named).collect())).collect();

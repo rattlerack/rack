@@ -17,7 +17,7 @@ use rack_trust::{Catalog, Use};
 use crate::archive::{Cans, check_can_archive, foreign_code_of};
 use crate::authored;
 use crate::pick::Open;
-use crate::asking::Runs;
+use crate::asking::{Runs, asked, asked_or_kept};
 use crate::staged::Staged;
 
 /// What the consumer commands run with: the user's toolchain store and trust state, the sandbox, and
@@ -614,9 +614,10 @@ pub(crate) struct Resolved {
 pub(crate) type Generate<'a> = &'a dyn Fn(&rack_project::CanCode, &BTreeMap<String, rack_project::Given>) -> Result<Vec<Generated>>;
 
 /// Resolves what `st` stages from the latest catalog, fetches and checks the archives selected, and returns the lock with
-/// the archives held. `whole` says that the toolchain's files were checked. `generate` gives the members' generated files.
+/// the archives held. `for_a_can` says that it is what a can is prepared from, with a toolchain that was checked whole. `generate` gives the members'
+/// generated files.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn resolve_lock(e: &Env, p: &Project, mut st: Staged, cat: &Catalog, toolchain_record: &ToolchainRecord, inst: &Installed, whole: bool, generate: Generate) -> Result<Resolved> {
+pub(crate) fn resolve_lock(e: &Env, p: &Project, mut st: Staged, cat: &Catalog, toolchain_record: &ToolchainRecord, inst: &Installed, for_a_can: bool, generate: Generate) -> Result<Resolved> {
     let (roots, toolchain) = (st.roots(), st.workspace.toolchain().to_string());
     let catalogs = Catalogs { snapshot: &cat.parsed, latest: cat };
     let step = e.progress.begin("resolve");
@@ -630,7 +631,9 @@ pub(crate) fn resolve_lock(e: &Env, p: &Project, mut st: Staged, cat: &Catalog, 
         st.cas_dir = Some(held.dir.clone());
         let step = e.progress.begin("libraries");
         e.progress.working_on("asking the compiler which of Rattle's libraries each crate needs");
-        let found = crate::asking::asked(e.cancel, Runs::WhenNeeded { e, whole }, &Staged { expect: Some(graph.clone()), ..st.clone() }, &st.workspace.unrolled(&st.top)?, inst, &graph, &cans)?;
+        let (ready, crates) = (Staged { expect: Some(graph.clone()), ..st.clone() }, st.workspace.unrolled(&st.top)?);
+        // A can is prepared with the compiler's answer of now.
+        let found = if for_a_can { asked(e.cancel, Runs::WhenNeeded { e, whole: true }, &ready, &crates, inst, &graph, &cans)? } else { asked_or_kept(e, &ready, &crates, inst, &graph, &cans)? };
         step.done(crate::asking::told(&found));
         for (name, why) in &found.unfinished {
             e.progress.note(format!("{name} does not compile yet, so it keeps the libraries that it had, with those asked for so far. Run `rack lock` again once it compiles. The compiler says: {why}"));

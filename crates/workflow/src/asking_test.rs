@@ -104,7 +104,7 @@ impl Asks {
         let mut files: Vec<(String, Entry)> = ["access", "alloc", "arena", "core", "heap", "process", "std"].iter().flat_map(|name| interface(name)).collect();
         files.push(("bin/rattle".into(), Entry::exe(COMPILER)));
         files.extend(["access", "alloc", "arena", "heap"].map(|name| (format!("rattle/library/{name}/BUILD.bazel"), Entry::file(""))));
-        let s = Scripted::over(Fixture::with_files(&files), "true");
+        let s = Scripted::over(Fixture::with_files_in_both(&files), "true");
         fs::remove_file(s.dir.join("build.rt")).unwrap();
         Asks { s, runs: Default::default(), scripts: Default::default() }
     }
@@ -190,6 +190,96 @@ fn a_damaged_toolchain_is_asked_nothing() {
     fs::write(&compiler, own).unwrap();
     a.lock();
     assert_eq!(a.given(), of(&["alloc"], &[]));
+}
+
+// A lock with nothing changed asks nothing. Whatever the answer rests on asks again, once.
+#[test]
+fn a_lock_keeps_the_compilers_answer_while_nothing_that_it_rests_on_changes() {
+    let a = Asks::new();
+    let tool = |version: &str, source: &str| rack_registrytest::Library::new("tool", version, &[], source.into(), &["0.1.0", "0.9.0"]);
+    a.s.f.publish(&[tool("1.0.0", "// one\n"), tool("1.1.0", "// another\n")]);
+    a.s.write("src/part.rt", "use alloc::vec::Vec;\n");
+    let manifest = |change: &dyn Fn(&mut rack_schema::Manifest)| {
+        let mut m = rack_project::read_manifest(&a.s.dir).unwrap();
+        change(&mut m);
+        a.s.write("rack.toml", &m.text());
+    };
+    let asks_once = |what: &str, given: Given| {
+        assert!(a.lock() > 0, "{what}: the compiler is not asked");
+        assert_eq!(a.given(), given, "{what}");
+        let locked = (a.build_file(), fs::read(a.s.dir.join("rack.lock")).unwrap());
+        assert_eq!(a.lock(), 0, "{what}: it is asked again");
+        assert_eq!((a.build_file(), fs::read(a.s.dir.join("rack.lock")).unwrap()), locked, "{what}");
+    };
+    let alloc = of(&["alloc"], &[]);
+    asks_once("the first lock", alloc);
+    a.s.write("src/part.rt", "use alloc::vec::Vec;\nuse heap::X;\n");
+    asks_once("a source", of(&["alloc", "heap"], &[]));
+    a.s.write("src/part.rt", "use alloc::vec::Vec;\n");
+    asks_once("the source as it was before", alloc);
+    a.s.write("src/more.rt", "// more\n");
+    asks_once("another file", alloc);
+    manifest(&|m| drop(m.crate_env.insert("LEVEL".into(), "3".into())));
+    asks_once("a variable for the compiler", alloc);
+    manifest(&|m| m.crate_edition = Some("2024".into()));
+    asks_once("the edition", alloc);
+    manifest(&|m| drop(m.dependencies.insert("tool".into(), "1.0.0".into())));
+    asks_once("a can", alloc);
+    manifest(&|m| drop(m.dependencies.insert("tool".into(), "1.1.0".into())));
+    asks_once("another version of it", alloc);
+    // The project's own version is nothing to the compiler.
+    manifest(&|m| m.version = "0.2.0".into());
+    assert_eq!(a.lock(), 0);
+    // A crate with code for another system keeps what it has, so what it has on record counts, also the answer that this lock writes there.
+    a.s.write("src/sys.rs", "#[cfg(target_os = \"macos\")]\nmod mac;\n");
+    a.s.write("src/part.rt", "use arena::Arena;\n");
+    asks_once("code for another system", of(&["alloc", "arena"], &[]));
+    fs::remove_file(a.s.dir.join("src/sys.rs")).unwrap();
+    asks_once("no such code", of(&["arena"], &[]));
+    manifest(&|m| drop(m.dependencies.remove("tool")));
+    asks_once("no can", of(&["arena"], &[]));
+    // The file of an older commit, which has less on record, is another question where what is there stays.
+    let older = a.build_file();
+    a.s.write("src/sys.rs", "#[cfg(target_os = \"macos\")]\nmod mac;\n");
+    a.s.write("src/part.rt", "use arena::Arena;\nuse alloc::vec::Vec;\n");
+    asks_once("code for another system again", of(&["alloc", "arena"], &[]));
+    a.s.write("src/part.rt", "use arena::Arena;\n");
+    asks_once("what is no longer named", of(&["alloc", "arena"], &[]));
+    fs::write(a.s.dir.join("BUILD.bazel"), older).unwrap();
+    asks_once("another record", of(&["arena"], &[]));
+    fs::remove_file(a.s.dir.join("src/sys.rs")).unwrap();
+    a.s.write("build.rt", "#!/bin/sh\ncp level.txt \"$OUT_DIR/made.txt\"\necho cargo::rerun-if-changed=level.txt\n");
+    let with_script = Given { script: set(&["process"]), ..of(&["arena"], &[]) };
+    for level in ["3\n", "4\n"] {
+        a.s.write("level.txt", level);
+        a.lock();
+        a.on(|e, dir| build(e, dir, &Pick::Here, false)).0.unwrap();
+        asks_once("what a build script left", with_script);
+    }
+    a.s.write("build.rt", "#!/bin/sh\n# Another.\necho cargo::rerun-if-changed=build.rt\n");
+    asks_once("the build script", with_script);
+    fs::remove_file(a.s.dir.join("build.rt")).unwrap();
+    a.on(|e, dir| use_toolchain(e, dir, "0.9.0")).0.unwrap();
+    asks_once("the toolchain", of(&["arena"], &[]));
+}
+
+// What the compiler has not said for good is asked for each time. With an answer at hand nothing of the toolchain runs, so a lock has no need of its compiler.
+#[test]
+fn an_answer_is_kept_only_when_it_is_whole_and_runs_nothing_then() {
+    let a = Asks::new();
+    a.s.write("src/part.rt", "use alloc::vec::Vec;\nbroken\n");
+    for _ in 0..2 {
+        assert!(a.lock() > 0);
+        assert!(a.s.f.said().contains("app does not compile yet"), "{}", a.s.f.said());
+    }
+    a.s.write("src/part.rt", "use alloc::vec::Vec;\n");
+    assert!(a.lock() > 0);
+    let compiler = a.s.f.manager.dirs.toolchain("0.1.0").join("bin/rattle");
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&compiler, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(&compiler, "changed\n").unwrap();
+    assert_eq!((a.lock(), a.given()), (0, of(&["alloc"], &[])));
+    want_code("a build", a.on(|e, dir| build(e, dir, &Pick::Here, false)).0, Code::Integrity, "bin/rattle no longer matches");
 }
 
 // The crates below are compiled first, each with what its own BUILD.bazel gives it, and are read where they were made.

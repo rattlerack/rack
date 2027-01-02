@@ -1242,7 +1242,7 @@ Every crate has `std`, and `core`. The toolchain has more: `alloc`, `access`, `a
   that `rack lock` writes it down.
 - **What a proof imports,** as in `from Rattle.arena.specs use block`, is given too where `std` does not bring it: `arena`, `bump` and `process`.
 
-`BUILD.bazel` has the answer, so commit it. A build takes it from there and asks nothing. When your source comes to need another library, the build says so, and `rack lock` puts it right.
+`BUILD.bazel` has the answer, so commit it. A build takes it from there and asks nothing. `rack lock` asks again only when your source, `rack.toml`, a can, the toolchain or what a build script left has changed since, or when the crate did not compile. When your source comes to need another library, the build says so, and `rack lock` puts it right.
 A crate that does not compile yet can be locked: it keeps what it had, and rack says to run `rack lock` again.
 
 In a `.rs` file, `alloc` and `core` are other names of `std` if the crate's root is a `.rs` file too. Elsewhere `alloc` is Rattle's own, which has no `String`, for one: that is `std::string::String`.

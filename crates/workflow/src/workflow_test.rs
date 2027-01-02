@@ -74,12 +74,17 @@ impl Fixture {
 
     /// The fixture with a toolchain 0.1.0 that has these files too, its compiler among them.
     pub fn with_files(files: &[(String, Entry)]) -> Fixture {
-        Fixture::made(Time::now().add(-60), &[], files)
+        Fixture::made(Time::now().add(-60), &[], files, &["0.1.0"])
+    }
+
+    /// The same, where toolchain 0.9.0 has them as well.
+    pub fn with_files_in_both(files: &[(String, Entry)]) -> Fixture {
+        Fixture::made(Time::now().add(-60), &[], files, &["0.1.0", "0.9.0"])
     }
 
     /// The fixture with a catalog issued at this time, whose toolchain 0.1.0 has these flags too.
     fn issued(issued: Time, flags: &[&str]) -> Fixture {
-        Fixture::made(issued, flags, &[])
+        Fixture::made(issued, flags, &[], &[])
     }
 
     /// The fixture whose toolchain 0.1.0 has a tracer; 0.9.0, as those before there was one, has none.
@@ -87,7 +92,7 @@ impl Fixture {
         Fixture::with_files(&[(crate::TRACER.into(), Entry::exe("#!/bin/sh\nexit 1\n"))])
     }
 
-    fn made(issued: Time, flags: &[&str], files: &[(String, Entry)]) -> Fixture {
+    fn made(issued: Time, flags: &[&str], files: &[(String, Entry)], with: &[&str]) -> Fixture {
         let origin = Origin::new();
         let home = Home::new("workflow");
         let progress = Arc::new(Mutex::new(Vec::new()));
@@ -101,6 +106,8 @@ impl Fixture {
             }
             if id == "0.1.0" {
                 syn.manifest.bazel.build_flags.extend(flags.iter().map(|f| f.to_string()));
+            }
+            if with.contains(&id) {
                 syn.entries.extend(files.iter().cloned());
                 syn.manifest.compiler_sha256 = rack_registrytest::digest(&syn.entries["bin/rattle"].body);
             }

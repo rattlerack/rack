@@ -354,7 +354,7 @@ fn ask_again(e: &Env, pr: &mut Prepared) -> Result<()> {
     if pr.scripts.is_empty() {
         return Ok(());
     }
-    let given = crate::asking::after_scripts(e, &*(e.sandbox)()?, &frozen_staged(e, pr), pr.inst(), &pr.lock_bytes)?;
+    let given = crate::asking::after_scripts(e, &*(e.sandbox)()?, &frozen_staged(e, pr), pr.inst())?;
     if !given.is_empty() {
         e.progress.note(crate::asking::told_anew(&given));
         pr.w.asked = given;
