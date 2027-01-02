@@ -208,3 +208,142 @@ pub fn older_racks_build_as_before() -> Outcome {
 fn cans_of(result: &serde_json::Value) -> Vec<String> {
     rack_e2e::cans(result)
 }
+
+/// A platform that no rack there is knows.
+const LATER_PLATFORM: &str = "moon-riscv64";
+
+/// What a command said and how it ended, without what the run alone has: this place, how long it took and when something was built.
+fn said(place: &rack_e2e::Place, ran: &Ran) -> (i32, String) {
+    let home = place.home.to_str().unwrap();
+    let mut told = vec![];
+    for line in ran.stdout.lines() {
+        let record: serde_json::Value = serde_json::from_str(line).unwrap_or_else(|e| panic!("{line:?} is no record: {e}"));
+        if record["type"] == "step" || record["type"] == "progress" {
+            continue;
+        }
+        let mut record = record;
+        if let Some(result) = record["result"].as_object_mut() {
+            result.remove("builtAt");
+            result.remove("unchangedSince");
+        }
+        told.push(record.to_string().replace(home, "PLACE"));
+    }
+    (ran.code, told.join("\n") + &ran.stderr.replace(home, "PLACE"))
+}
+
+// Released racks do the same, to the byte, with a registry that has the promotion list, a file for one more platform and a toolchain with facts.json as with one
+// that has none of these; and a newer rack's folder for another toolchain, in the home that the two share, is passed over and goes with the home.
+pub fn older_racks_do_the_same_beside_what_is_new() -> Outcome {
+    let racks = older_racks()?;
+    if !on_supported_host() {
+        return Err("needs a supported host".into());
+    }
+    let archive = std::env::var_os("RACK_E2E_ARCHIVE").ok_or("needs RACK_E2E_ARCHIVE, a toolchain that the older racks can use")?;
+    let archive = fs::read(&archive).unwrap_or_else(|e| panic!("{}: {e}", archive.display()));
+    let manifest = manifest_of(&archive);
+    let origin = public_origin()?;
+    let issued = a_minute_ago();
+    let real = publish_toolchain(&origin, &manifest, &archive, issued);
+    drop(archive);
+    // Each registry has the real toolchain and a small one, which only the second's says something of in facts.json.
+    let small = |facts: bool| {
+        let mut t = SyntheticToolchain::new("0.0.1");
+        if facts {
+            let text = r#"{"schema":1,"kind":"toolchain","needs":[],"toolchain":"0.0.1","seasons":{"best":"spring"}}"#;
+            t.entries.insert(rack_schema::TOOLCHAIN_FACTS_NAME.into(), rack_registrytest::Entry::file(text));
+        }
+        t
+    };
+    let plain: Vec<CanRecord> = cans(&manifest.id, &origin).into_iter().filter(|r| !matches!(r.name.as_str(), "gnu" | "on_gnu" | "split" | "preview")).collect();
+    let registry = |new: bool| {
+        let t = small(new);
+        let record = publish_toolchain(&origin, &t.manifest, &t.archive(), issued);
+        let mut files = vec![rack_registrytest::linux_file(&real), rack_registrytest::linux_file(&record)];
+        if new {
+            files.push(rack_schema::PlatformFile { platform: LATER_PLATFORM.into(), ..rack_registrytest::linux_file(&real) });
+        }
+        files.sort_by(|a, b| (&a.toolchain, &a.platform).cmp(&(&b.toolchain, &b.platform)));
+        let digest = record.archive.sha256.clone();
+        (Catalog { sequence: 1, issued, previous: None, toolchains: vec![record, real.clone()], cans: plain.clone(), files, before: None, before_cans: None }, digest)
+    };
+    let latest = format!("{}/catalog/promotions/latest.json", rack_registrytest::ORIGIN);
+    let site = Site::new("e2e-older-beside-new", &origin);
+    for (i, rack) in racks.iter().enumerate() {
+        let (mut answers, mut made) = (vec![], vec![]);
+        for new in [false, true] {
+            let (catalog, digest) = registry(new);
+            deploy(&origin, &catalog);
+            origin.remove(&latest);
+            if new {
+                let mut list = catalog.promotions(&[(rack_schema::LINUX_X86_64, "0.0.1", "0.1.0"), (rack_schema::LINUX_X86_64, &manifest.id, "0.1.0"), (LATER_PLATFORM, &manifest.id, "0.1.0")]);
+                list.others = vec![rack_schema::m("seasons", rack_schema::Value::str("four"))];
+                rack_registrytest::serve_promotions(&origin, &list);
+            }
+            let place = site.place(&format!("rack-{i}-{}", if new { "b" } else { "a" }));
+            let work = place.work();
+            let demo = work.join("demo");
+            let mut told = vec![];
+            let mut run = |dir: &Path, args: &[&str]| {
+                let line: Vec<&str> = ["--json"].into_iter().chain(args.iter().copied()).collect();
+                let (code, text) = said(&place, &place.raw(rack, dir, &line));
+                println!("rack {}: exit {code}", args.join(" "));
+                // The two small toolchains differ in facts.json, and so in their archives.
+                told.push((args.join(" "), code, text.replace(&digest, "DIGEST")));
+                code
+            };
+            run(&work, &["--version"]);
+            run(&work, &["search", ""]);
+            run(&work, &["info", "left"]);
+            run(&work, &["toolchain", "list"]);
+            for id in ["0.0.1", &manifest.id] {
+                assert_eq!(run(&work, &["toolchain", "install", id]), 0, "toolchain {id} was not installed");
+            }
+            run(&work, &["toolchain", "default", &manifest.id]);
+            run(&work, &["toolchain", "list"]);
+            assert_eq!(run(&work, &["init", "demo", "--kind", "bin"]), 0);
+            fs::write(demo.join("src/main.rt"), USER).unwrap();
+            for args in [&["add", "left@1.0.0"][..], &["lock"], &["deps"], &["build"], &["test"]] {
+                assert_eq!(run(&demo, args), 0, "rack {args:?}");
+            }
+            run(&demo, &["toolchain", "use", "0.0.1"]);
+            run(&demo, &["toolchain", "use", &manifest.id]);
+            assert_eq!(run(&demo, &["lock"]), 0);
+            made.push(rack_e2e::files(&demo));
+            answers.push(told);
+            if new {
+                beside_another_toolchain(&place, rack, &demo);
+                assert_eq!(origin.hits(&latest), 0, "a rack from before the promotion list asked for it");
+            }
+            // Each has a toolchain of its own, of several gigabytes.
+            rack_project::remove_tree(&place.home).unwrap();
+        }
+        for (before, after) in answers[0].iter().zip(&answers[1]) {
+            assert_eq!(before, after, "the rack {} does another thing beside what is new", rack.display());
+        }
+        assert_eq!(made[0], made[1], "the files of its project differ");
+    }
+    Ok(())
+}
+
+/// What an older rack makes of a home in which a newer one has kept what it built with another toolchain: it uses its last build, lists the home, and clears that with it.
+/// A rack from before homes keeps nothing there, and has nothing to do with it.
+fn beside_another_toolchain(place: &rack_e2e::Place, rack: &Path, demo: &Path) {
+    let home = place.kept(demo, "");
+    if !home.is_dir() {
+        return;
+    }
+    let with = place.kept(demo, "with/9.9.9/out");
+    fs::create_dir_all(&with).unwrap();
+    fs::write(with.join("demo"), vec![b'x'; 1000]).unwrap();
+    let again = place.cli(rack, demo, 0, &["build"]);
+    assert!(again["unchangedSince"].is_string(), "its last build no longer counts: {again}");
+    let listed = place.raw(rack, demo, &["--json", "cache", "list"]);
+    if listed.code == 2 {
+        return; // from before the command
+    }
+    assert!(listed.code == 0 && listed.stdout.contains(home.to_str().unwrap()), "{listed:?}");
+    let pruned = place.raw(rack, demo, &["--json", "cache", "prune"]);
+    assert!(pruned.code == 0 && with.join("demo").exists(), "the home of a project that is there was cleared: {pruned:?}");
+    let all = place.raw(rack, demo, &["--json", "cache", "prune", "--all"]);
+    assert!(all.code == 2 || all.code == 0 && !home.exists(), "{all:?}");
+}

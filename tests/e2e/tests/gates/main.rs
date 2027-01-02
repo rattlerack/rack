@@ -8,7 +8,7 @@
 //! - `consumer_over_https` and `rack_updates_itself_over_https` need the fixture origin's names on the loopback too, and its port 443;
 //! - `older_racks_read_the_catalog_alone` needs those names and that port, and older racks in `RACK_E2E_OLDER_RACKS`;
 //! - `a_can_of_a_later_rack_stops_nothing` needs those names, that port and `RACK_E2E_RACK`;
-//! - `older_racks_build_as_before` needs all that, and a supported host with the real toolchain;
+//! - `older_racks_build_as_before` and `older_racks_do_the_same_beside_what_is_new` need all that, and a supported host with the real toolchain;
 //! - `published_cans_take_another_toolchain` needs a second real toolchain too, in `RACK_E2E_ARCHIVE_BEFORE`;
 //! - `verify_keeps_the_proof_files` needs a host with 20 GiB of memory, and is skipped on a smaller one;
 //! - `several_builds_keep_the_proof_files` needs that and a toolchain whose rules can;
@@ -50,7 +50,7 @@ fn main() {
             std::process::exit(rack_bazel::init(&args[2..]));
         }
     }
-    let tests: [Test; 37] = [
+    let tests: [Test; 38] = [
         ("embeds_the_fixture_root", consumer::embeds_the_fixture_root),
         ("consumer_over_https", consumer::consumer_over_https),
         ("a_toolchains_rules_and_libraries_are_those_rack_knows", rules::a_toolchains_rules_and_libraries_are_those_rack_knows),
@@ -82,6 +82,7 @@ fn main() {
         ("older_racks_read_the_catalog_alone", older_racks::older_racks_read_the_catalog_alone),
         ("a_can_of_a_later_rack_stops_nothing", older_racks::a_can_of_a_later_rack_stops_nothing),
         ("older_racks_build_as_before", older_racks::older_racks_build_as_before),
+        ("older_racks_do_the_same_beside_what_is_new", older_racks::older_racks_do_the_same_beside_what_is_new),
         ("t07_publication", publication::t07_publication),
         ("a_program_is_published_and_installed", programs::a_program_is_published_and_installed),
         ("a_library_with_c_is_published_and_used", programs::a_library_with_c_is_published_and_used),
