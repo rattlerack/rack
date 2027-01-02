@@ -13,6 +13,7 @@ mod encode;
 mod entry;
 mod fields;
 pub mod gourl;
+pub mod growing;
 mod json;
 mod ledger;
 mod libraries;
@@ -20,6 +21,7 @@ mod manifest;
 mod licence;
 pub mod names;
 mod platforms;
+mod promotions;
 mod publish;
 mod seen;
 mod statement;
@@ -41,6 +43,7 @@ pub use libraries::{LIBRARIES, Libraries, Library};
 pub use licence::{Expr, FIRST_LICENCES, MAX_LICENCE_BYTES, Term};
 pub use manifest::{LICENSE_FILES, LINKS, Manifest, ReadFrom, in_variable, with_tests};
 pub use platforms::*;
+pub use promotions::*;
 pub use seen::*;
 pub use version::{Version, compare_versions};
 pub use publish::*;
@@ -61,6 +64,8 @@ pub enum Error {
     NotFinite,
     /// A field that is missing, unknown or invalid.
     Field(FieldError),
+    /// A document that may grow needs these, which this rack does not understand.
+    NeedsNewerRack(Vec<String>),
 }
 
 impl fmt::Display for Error {
@@ -71,6 +76,7 @@ impl fmt::Display for Error {
             Error::TooLarge { size, limit } => write!(f, "the document exceeds its size limit: {size} bytes, limit {limit}"),
             Error::NotFinite => f.write_str("JSON numbers must be finite"),
             Error::Field(e) => e.fmt(f),
+            Error::NeedsNewerRack(needs) => write!(f, "it needs what this rack does not understand ({}): run `rack self update`", needs.join(", ")),
         }
     }
 }
