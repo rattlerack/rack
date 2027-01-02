@@ -54,6 +54,12 @@ pub struct Held {
     pub promises: Vec<(String, Place)>,
     /// Where the word `unsafe` stands in its code.
     pub unsafe_code: Vec<Place>,
+    /// Where its code lets a function do any input and output: the word `unconfined`, and `dialect` or a file in Rust's dialect, which can let every
+    /// function. Without any of these, and with nothing unsettled, a function does none of its own.
+    pub unconfined: Vec<Place>,
+    /// A type derives a method, or an impl of a trait may inherit one. Such a method may do what the code of another crate that it names may do, with no
+    /// word of it here.
+    pub takes_methods: bool,
     pub unsettled: Vec<Unsettled>,
 }
 
@@ -245,10 +251,15 @@ pub fn read_held(source: Source) -> Result<Held, Unread> {
     let c = read_crate(Source { tests: false, ..source })?;
     let mut out = Held::default();
     for (file, text) in source.files.iter().filter(|(f, _)| f.starts_with("src/")) {
+        if file.ends_with(".rs") {
+            out.unconfined.push(Place { file: file.clone(), line: 1 });
+        }
         for t in code(text) {
             let place = || Place { file: file.clone(), line: 1 + text[..t.at].matches('\n').count() };
             if word(&t, "unsafe") {
                 out.unsafe_code.push(place());
+            } else if ["unconfined", "dialect"].iter().any(|w| word(&t, w)) {
+                out.unconfined.push(place());
             } else if word(&t, "extern") {
                 out.unsettled.push(Unsettled { place: place(), why: "foreign code, whose contracts are taken without a proof".into() });
             }
@@ -338,6 +349,7 @@ impl Crate {
                         if derived.is_empty() {
                             continue;
                         }
+                        out.takes_methods = true;
                         if unproved {
                             out.partial_types.push((path, i.place.clone()));
                         } else if i.marked.is_none() && !self.derives_total {
@@ -352,6 +364,7 @@ impl Crate {
         for (at, declared) in self.modules.iter().enumerate() {
             for (x, hidden) in declared.impls.iter().map(|x| (x, false)).chain(declared.hidden.iter().map(|x| (x, true))) {
                 self.hold_impl(out, at, (x, hidden), &paths, endless);
+                out.takes_methods |= x.of_trait.is_some();
                 if x.of_trait.is_some() && x.members.iter().any(|m| m.kind == Kind::Macro || (m.kind == Kind::Function && !m.total)) {
                     loose.extend(self.type_of(at, &x.of));
                 }

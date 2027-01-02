@@ -158,22 +158,37 @@ fn endings(h: &Held, proved: &mut Vec<String>, not_proved: &mut Vec<String>) {
     }
 }
 
-/// What the functions may do besides.
-fn effects(allowed: Option<&[Allowed]>, proved: &mut Vec<String>, not_proved: &mut Vec<String>) {
-    let open = "What the functions do beside giving their results: the crate sets them no limit.";
-    let all = allowed.unwrap_or_default();
-    let Some(whole) = all.iter().find(|a| a.path.is_empty()) else { return not_proved.push(open.into()) };
+/// Whether Rattle itself holds every function of a crate to do no input and output of its own: nothing here is `unconfined`, whatever calls something
+/// that is has to be so too, and nothing is left unsettled, such as a contract on input and output. Only a method that a type derives or an impl
+/// inherits needs no word of it, so a crate that is built on others, whose source is not read here, is told only when it has no such method.
+fn does_no_io(h: &Held, alone: bool) -> bool {
+    h.unconfined.is_empty() && h.unsettled.is_empty() && (alone || !h.takes_methods)
+}
+
+/// What the functions of a crate do, when it has no file that says what they may: `quiet` is [`does_no_io`]. Nobody calls those of a program.
+fn unlimited(quiet: bool, program: bool) -> String {
+    match (quiet, program) {
+        (false, _) => "What the functions do beside giving their results: the crate sets them no limit.".into(),
+        (true, true) => "That the functions use no heap memory. They do no IO of their own.".into(),
+        (true, false) => format!("That the functions use no heap memory. They do no IO of their own, but the crate has no `{ALLOWANCES_FILE}`, so a crate that limits its own functions cannot call them."),
+    }
+}
+
+/// What the functions may do besides, by the crate's own file.
+fn effects(allowed: &[Allowed], proved: &mut Vec<String>, not_proved: &mut Vec<String>) {
+    let open = unlimited(false, false);
+    let Some(whole) = allowed.iter().find(|a| a.path.is_empty()) else { return not_proved.push(open) };
     let calls = |a: &Allowance| match a {
         Allowance::CallsNamed(c) => Some(c.clone()),
         _ => None,
     };
     let quiet = |a: &Allowed| !matches!(a.allowance, Allowance::Unrestricted | Allowance::CallsNamed(_));
-    let but: Vec<&Allowed> = all.iter().filter(|a| !a.path.is_empty() && !quiet(a)).collect();
+    let but: Vec<&Allowed> = allowed.iter().filter(|a| !a.path.is_empty() && !quiet(a)).collect();
     let who = if but.is_empty() { "The functions".to_string() } else { format!("The functions outside {}", quoted(but.iter().map(|a| &a.path))) };
     match &whole.allowance {
-        Allowance::Unrestricted => return not_proved.push(open.into()),
+        Allowance::Unrestricted => return not_proved.push(open),
         Allowance::CallsNamed(c) => proved.push(format!("{who} may use memory and make the system calls {}, and do nothing else.", quoted(c))),
-        Allowance::NoMore if all.iter().filter(|a| quiet(a)).all(|a| a.allowance == Allowance::NoMore) => {
+        Allowance::NoMore if allowed.iter().filter(|a| quiet(a)).all(|a| a.allowance == Allowance::NoMore) => {
             proved.push(format!("{who} do nothing but give their results: they take no memory, and reach no file, network or clock."));
         }
         _ => proved.push(format!("{who} may use memory, and do nothing else: they reach no file, network or clock.")),
@@ -231,7 +246,7 @@ fn read_one(c: &Member, sources: &BTreeMap<String, &[u8]>) -> std::result::Resul
         named(name);
         *at = place(at.clone());
     }
-    held.unsafe_code.iter_mut().for_each(|at| *at = place(at.clone()));
+    held.unsafe_code.iter_mut().chain(&mut held.unconfined).for_each(|at| *at = place(at.clone()));
     held.unsettled.iter_mut().for_each(|u| u.place = place(u.place.clone()));
     allowed.iter_mut().flatten().filter(|a| !a.path.is_empty()).for_each(|a| named(&mut a.path));
     Ok((held, allowed))
@@ -253,7 +268,10 @@ pub fn derive(files: &BTreeMap<String, String>, report: &ProofReport) -> Result<
     for c in &crates {
         let (one, its) = read_one(c, &sources).map_err(|(place, why)| integrity(format!("{key} cannot be read: {}: {why}", at(&place))))?;
         let (mut may, mut may_not) = (vec![], vec![]);
-        effects(its.as_deref(), &mut may, &mut may_not);
+        match &its {
+            Some(list) => effects(list, &mut may, &mut may_not),
+            None => may_not.push(unlimited(does_no_io(&one, manifest.dependencies.is_empty()), c.is_bin())),
+        }
         // Of several programs each has limits of its own.
         let told = |text: String| if crates.len() == 1 { text } else { format!("In the program `{}`: {text}", c.program()) };
         limits.0.extend(may.into_iter().map(told));
@@ -267,6 +285,8 @@ pub fn derive(files: &BTreeMap<String, String>, report: &ProofReport) -> Result<
         held.never_panics &= one.never_panics;
         held.promises.extend(one.promises);
         held.unsafe_code.extend(one.unsafe_code);
+        held.unconfined.extend(one.unconfined);
+        held.takes_methods |= one.takes_methods;
         held.unsettled.extend(one.unsettled);
     }
     let relies = relied_on(&manifest, report)?;
