@@ -641,7 +641,7 @@ fn the_newest_promotion_list_is_kept() {
 
     let list = list_of(&c, vec![file(LINUX_X86_64, DIGEST_A)], None);
     with_list(&s, &c.envelope(), &signed_list(&list)).unwrap();
-    assert_eq!(s.promoted(&here).unwrap(), None);
+    assert_eq!(s.promoted(&here).unwrap(), Kept::None);
     s.accept_promotions(&sign(&one), &here).unwrap();
     s.accept_promotions(&sign(&two), &here).unwrap();
     assert_eq!(fs::read(s.promotions_path()).unwrap(), sign(&two));
@@ -656,7 +656,10 @@ fn the_newest_promotion_list_is_kept() {
     assert_eq!(tree(&s.dir), before, "the same list again changed the state");
 
     // A later catalog that yanks the toolchain leaves the list as it is, and nothing promoted.
-    let linux = |s: &Store| s.promoted(&here).unwrap().unwrap().current().map(|e| e.toolchain.clone());
+    let linux = |s: &Store| match s.promoted(&here).unwrap() {
+        Kept::Taken(p) => p.current().map(|e| e.toolchain.clone()),
+        other => panic!("{other:?}"),
+    };
     assert_eq!(linux(&s).as_deref(), Some("0.1.0"));
     let mut later = c.next();
     later.toolchains[0].status = rack_schema::Status::Yanked;
@@ -670,7 +673,8 @@ fn the_newest_promotion_list_is_kept() {
     assert!(e.to_string().contains("(feathers): run `rack self update`"), "{e}");
     assert_eq!(fs::read(s.promotions_path()).unwrap(), sign(&two), "the last one that was taken stays");
     s.accept_promotions(&sign(&newer), &Client { understands: vec!["feathers".into()], ..here.clone() }).unwrap();
-    let e = s.promoted(&here).unwrap_err();
+    assert!(matches!(s.promoted(&here).unwrap(), Kept::NeedsNewerRack(why) if why.contains("(feathers): run `rack self update`")));
+    let e = s.accept_promotions(&sign(&two), &here).unwrap_err();
     assert!(e.code == Code::Integrity && e.to_string().contains("rack self update") && !e.to_string().contains("remove"), "{e}");
 
     fs::write(s.promotions_path(), "{}").unwrap();

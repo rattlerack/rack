@@ -346,6 +346,16 @@ pub struct Lists<'a> {
     pub cans: &'a [u8],
 }
 
+/// What a user's store has of a promotion list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Kept {
+    /// None was ever taken, or no catalog that it could be held to.
+    None,
+    Taken(Box<Promoted>),
+    /// A newer rack took it, and this one does not understand it: why.
+    NeedsNewerRack(String),
+}
+
 /// The trust state of one user (section 7.6): the highest accepted catalog in
 /// trust-state.json, every accepted envelope in catalog/<sequence>.json, and the platform list and list of cans taken
 /// with it in platforms/<sequence>.json and cans/<sequence>.json, and the newest promotion list in promotions.json, under one
@@ -553,40 +563,45 @@ impl Store {
         rack_project::write_file_atomic(&self.state_path(), &data, 0o600)
     }
 
-    /// The newest promotion list that was taken, as `client` reads it, held again to the key and to the trusted catalog; none when none was.
-    pub fn promoted(&self, client: &Client) -> Result<Option<Promoted>> {
+    /// The newest promotion list that was taken, as `client` reads it, held again to the key and to the trusted catalog.
+    pub fn promoted(&self, client: &Client) -> Result<Kept> {
         let _lock = self.lock()?;
-        self.kept_promotions(&self.for_promotions()?, client)
+        match self.for_promotions()? {
+            Some(at_hand) => self.kept_promotions(&at_hand, client),
+            None => Ok(Kept::None),
+        }
     }
 
     /// Takes a fetched promotion list as `client` does, decided on with the trusted catalog and its platform list and against the newest one
     /// taken, and keeps it in that one's place. On refusal nothing changes.
     pub fn accept_promotions(&self, envelope: &[u8], client: &Client) -> Result<Promoted> {
         let _lock = self.lock()?;
-        let at_hand = self.for_promotions()?;
-        let prior = self.kept_promotions(&at_hand, client)?;
-        let taken = take_promotions(&self.root, envelope, &at_hand.0, &at_hand.1, client, prior.as_ref().map(|p| &p.listing)).map_err(|r| r.error)?;
-        if prior.is_none_or(|p| p.listing.number != taken.listing.number) {
+        let at_hand = self.for_promotions()?.ok_or_else(|| Error::new(Code::CacheMiss, "no trusted catalog with its platform list is cached: run online once to fetch one"))?;
+        let prior = match self.kept_promotions(&at_hand, client)? {
+            Kept::None => None,
+            Kept::Taken(prior) => Some(prior.listing),
+            // Whether the fetched one goes back behind it cannot be told.
+            Kept::NeedsNewerRack(why) => return Err(Error::new(Code::Integrity, format!("the promotion list that is kept is of a newer rack: {why}"))),
+        };
+        let taken = take_promotions(&self.root, envelope, &at_hand.0, &at_hand.1, client, prior.as_ref()).map_err(|r| r.error)?;
+        if prior.is_none_or(|p| p.number != taken.listing.number) {
             rack_project::write_file_atomic(&self.promotions_path(), envelope, 0o600)?;
         }
         Ok(taken)
     }
 
-    /// The facts of the trusted catalog and of its platform list, which a promotion list is held to.
-    fn for_promotions(&self) -> Result<(Snapshot, Vec<FileFact>)> {
-        match self.trusted()? {
-            Some(Trusted { snapshot, listing: Some(listing), .. }) => Ok((snapshot, listing.files)),
-            _ => Err(Error::new(Code::CacheMiss, "no trusted catalog with its platform list is cached: run online once to fetch one")),
-        }
+    /// The facts of the trusted catalog and of its platform list, which a promotion list is held to; none where there is no such catalog.
+    fn for_promotions(&self) -> Result<Option<(Snapshot, Vec<FileFact>)>> {
+        Ok(self.trusted()?.and_then(|t| Some((t.snapshot, t.listing?.files))))
     }
 
-    fn kept_promotions(&self, (snapshot, files): &(Snapshot, Vec<FileFact>), client: &Client) -> Result<Option<Promoted>> {
+    fn kept_promotions(&self, (snapshot, files): &(Snapshot, Vec<FileFact>), client: &Client) -> Result<Kept> {
         let path = self.promotions_path();
-        let Some(envelope) = read_optional(&path)? else { return Ok(None) };
+        let Some(envelope) = read_optional(&path)? else { return Ok(Kept::None) };
         match take_promotions(&self.root, &envelope, snapshot, files, client, None) {
-            Ok(kept) => Ok(Some(kept)),
-            // A newer rack took it, and nothing is wrong with it.
-            Err(r) if r.reason == Some(PromotionReason::NeedsNewerRack) => Err(r.error),
+            Ok(kept) => Ok(Kept::Taken(Box::new(kept))),
+            // Nothing is wrong with it.
+            Err(r) if r.reason == Some(PromotionReason::NeedsNewerRack) => Ok(Kept::NeedsNewerRack(r.error.to_string())),
             Err(r) => Err(Error::wrap(Code::Io, r.error, format!("{} is not a promotion list this rack trusts: remove it to fetch it afresh", path.display()))),
         }
     }

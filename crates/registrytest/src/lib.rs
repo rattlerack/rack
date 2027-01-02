@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use ed25519_dalek::{Signer, SigningKey};
 use rack_schema::names::ToolchainNames;
-use rack_schema::{Archive, Cans, Envelope, Payload, PlatformFile, ReviewPolicy, ToolchainBazel, ToolchainManifest, ToolchainRecord, ToolchainTools, Platforms, Status, Time};
+use rack_schema::{Archive, Cans, Envelope, Payload, PlatformFile, Platforms, Promotion, Promotions, ReviewPolicy, Status, Time, ToolchainBazel, ToolchainManifest, ToolchainRecord, ToolchainTools};
 use rack_trust::Root;
 
 mod harness;
@@ -189,6 +189,22 @@ impl Catalog {
         serve_envelopes(origin, self.sequence, self.envelope(), self.platforms_envelope(), self.cans_envelope());
     }
 
+    /// The first promotion list, made with this catalog: each entry by its platform, its toolchain and the oldest rack that can use that.
+    pub fn promotions(&self, entries: &[(&str, &str, &str)]) -> Promotions {
+        let of = |(platform, toolchain, rack): &(&str, &str, &str)| Promotion::new(platform, toolchain, rack, self.issued).expect("a fixture promotion");
+        Promotions {
+            needs: vec![],
+            registry_id: REGISTRY_ID.into(),
+            number: 1,
+            issued_at: self.issued,
+            catalog_sequence: self.sequence,
+            catalog_payload_sha256: digest(&self.payload()),
+            promotions: entries.iter().map(of).collect(),
+            previous_payload_sha256: None,
+            others: vec![],
+        }
+    }
+
     /// The catalog after this one, chained to it, issued a second later.
     pub fn next(&self) -> Catalog {
         Catalog {
@@ -202,6 +218,17 @@ impl Catalog {
             before_cans: Some(digest(&self.cans_payload())),
         }
     }
+}
+
+/// The promotion list after `before`, to change.
+pub fn promotions_after(before: &Promotions) -> Promotions {
+    let payload = rack_schema::canonical(&before.value()).expect("a fixture promotion list encodes");
+    Promotions { number: before.number + 1, previous_payload_sha256: Some(digest(&payload)), ..before.clone() }
+}
+
+/// Serves a promotion list as the registry's newest.
+pub fn serve_promotions(origin: &Origin, list: &Promotions) {
+    origin.put(&format!("{ORIGIN}/catalog/promotions/latest.json"), sign(rack_schema::canonical(&list.value()).expect("a fixture promotion list encodes")));
 }
 
 /// A payload signed with the fixture key.

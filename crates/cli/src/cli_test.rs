@@ -14,17 +14,17 @@ use rack_transport::Cancel;
 use crate::*;
 
 /// What one invocation wrote and how it ended.
-struct Ran {
-    code: i32,
-    stdout: String,
-    stderr: String,
+pub(crate) struct Ran {
+    pub code: i32,
+    pub stdout: String,
+    pub stderr: String,
 }
 
 impl Ran {
     /// The answer of a command run with --json: the last record, each of the others being one of
     /// progress. Nothing is said on stderr.
     #[track_caller]
-    fn answer(&self) -> &str {
+    pub fn answer(&self) -> &str {
         assert!(self.stdout.ends_with('\n') && self.stderr.is_empty(), "{:?} {:?}", self.stdout, self.stderr);
         let records: Vec<serde_json::Value> = self.stdout.lines().map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("{l:?} is no record: {e}"))).collect();
         let answers = records.iter().filter(|r| r["type"] == "result").count();
@@ -45,13 +45,11 @@ fn refused_sandbox() -> rack_failure::Result<Box<dyn rack_bazel::Confine>> {
 /// The rack an invocation runs: its release line, environment and terminal, and how many
 /// background checks it started.
 #[derive(Default)]
-struct Rack {
+pub(crate) struct Rack {
     releases: Option<ReleaseSource>,
-    /// The toolchain it ships with, by id and archive digest; `None` for the one this build names.
-    toolchain: Option<(String, String)>,
-    env: std::collections::BTreeMap<&'static str, OsString>,
+    pub env: std::collections::BTreeMap<&'static str, OsString>,
     /// Whether stderr is a terminal, and no other stream.
-    terminal: bool,
+    pub terminal: bool,
     program: PathBuf,
     started: std::cell::Cell<usize>,
     /// The page it showed, and whether there is no browser to show one.
@@ -85,7 +83,6 @@ fn invoke_as(rack: &Rack, environment: Environment, cwd: &Path, args: &[&str]) -
         cwd: Ok(cwd.to_path_buf()),
         program: Ok(rack.program.clone()),
         releases: rack.releases.clone(),
-        toolchain: rack.toolchain.as_ref().map_or(TOOLCHAIN, |(id, sha256)| ShippedToolchain { id, sha256 }),
         attached: Attached { stderr: rack.terminal, ..Attached::default() },
         background: &background,
         browse: &|page| {
@@ -220,7 +217,6 @@ fn test_no_trust_root_fails_closed() {
         cwd: Ok(home.path().to_path_buf()),
         program: Err("not run".into()),
         releases: None,
-        toolchain: TOOLCHAIN,
         attached: Attached::default(),
         background: &|_| Ok(()),
         browse: &|_| Ok(()),
@@ -251,20 +247,20 @@ fn fake_host(root: &Path) -> Host {
 }
 
 /// A user of a fresh home whose rack reaches the fixture origin.
-struct Fixture {
-    origin: Origin,
-    home: Home,
+pub(crate) struct Fixture {
+    pub origin: Origin,
+    pub home: Home,
     /// What the rack's trust root says of its registry's review.
     review: rack_schema::ReviewPolicy,
 }
 
 impl Fixture {
-    fn new(name: &str) -> Fixture {
+    pub fn new(name: &str) -> Fixture {
         Fixture { origin: Origin::new(), home: Home::new(name), review: rack_schema::ReviewPolicy::Required }
     }
 
     /// Serves a catalog of the synthetic toolchains given, with their states.
-    fn serve(&self, toolchains: &[(&str, Status)]) -> Catalog {
+    pub fn serve(&self, toolchains: &[(&str, Status)]) -> Catalog {
         let issued = Time::now().add(-60);
         let mut cat = Catalog { sequence: 1, issued, previous: None, toolchains: vec![], cans: vec![], files: vec![], before: None, before_cans: None };
         for (id, status) in toolchains {
@@ -279,11 +275,11 @@ impl Fixture {
     }
 
     /// Where rack keeps what it makes for the project in `dir`.
-    fn home_of(&self, dir: &std::path::Path) -> rack_project::Home {
+    pub fn home_of(&self, dir: &std::path::Path) -> rack_project::Home {
         self.manager(&Progress::default()).unwrap().dirs.homes().of(dir).unwrap()
     }
 
-    fn manager(&self, progress: &Progress) -> rack_failure::Result<Manager> {
+    pub fn manager(&self, progress: &Progress) -> rack_failure::Result<Manager> {
         let h = self.home.path().join("home");
         let dirs = Dirs::from_env(|k| (k == "HOME").then(|| OsString::from(&h)))?;
         let (catalog_policy, archive_policy, toolchain_policy, recorded_policy) = self.origin.policies();
@@ -304,11 +300,11 @@ impl Fixture {
 
     /// Runs rack with --json in `cwd`, checks its exit status, and returns its answer.
     /// A rack started from this user's shell.
-    fn rack(&self) -> Rack {
+    pub fn rack(&self) -> Rack {
         Rack { env: [("HOME", self.home.path().join("home").into())].into(), ..Rack::default() }
     }
 
-    fn cli_in(&self, cwd: &Path, want: i32, args: &[&str]) -> String {
+    pub fn cli_in(&self, cwd: &Path, want: i32, args: &[&str]) -> String {
         let env = |_: Getenv, progress: &Progress| self.manager(progress);
         let mut all = vec!["--json"];
         all.extend_from_slice(args);
@@ -317,7 +313,7 @@ impl Fixture {
         ran.answer().to_string()
     }
 
-    fn cli(&self, want: i32, args: &[&str]) -> String {
+    pub fn cli(&self, want: i32, args: &[&str]) -> String {
         self.cli_in(self.home.path(), want, args)
     }
 }
@@ -405,13 +401,6 @@ fn test_doc_command() {
     assert!(f.cli_in(&dir, 0, &["doc", "--out", "../pages"]).contains(&format!("\"path\":\"{}\"", out.display())) && out.is_file());
 }
 
-// The toolchain that this rack ships with has its skills: what they say is compared with what it was made from when it changes,
-// as skills/README.md says.
-#[test]
-fn test_the_shipped_toolchain_has_skills() {
-    rack_project::Skills::of(TOOLCHAIN.id).unwrap();
-}
-
 // rack skills in a new and an old project and in a workspace, and what the other commands say of them.
 #[test]
 fn test_skills_command() {
@@ -479,7 +468,9 @@ fn test_skills_command() {
 #[test]
 fn test_init_command() {
     let f = Fixture::new("cli-init");
-    f.serve(&[("0.1.0", Status::Active), ("0.2.0", Status::Active)]);
+    let cat = f.serve(&[("0.1.0", Status::Active), ("0.2.0", Status::Active)]);
+    // A list that promotes none.
+    rack_registrytest::serve_promotions(&f.origin, &cat.promotions(&[]));
     let cwd = f.home.path().join("work");
     std::fs::create_dir_all(&cwd).unwrap();
     assert!(f.cli_in(&cwd, 3, &["init", "demo", "--kind", "bin"]).contains("\"code\":\"TOOLCHAIN_MISSING\""), "no toolchain");
@@ -850,7 +841,7 @@ fn registry_from_nothing_to_yank(review: ReviewPolicy) {
 }
 
 /// A released rack of the fixture release line, run by the fixture's user.
-fn released(f: &Fixture) -> Rack {
+pub(crate) fn released(f: &Fixture) -> Rack {
     let inputs = rack_registrytest::ReleaseLine::new().build_inputs();
     let baked = rack_release::bake(&|name| inputs.get(name).cloned().unwrap_or_default()).unwrap().unwrap();
     let mut source = ReleaseSource::new(rack_release::parse_baked(&baked)).unwrap();
@@ -863,7 +854,7 @@ fn released(f: &Fixture) -> Rack {
 }
 
 /// Runs rack as the fixture's user.
-fn run_as(f: &Fixture, rack: &Rack, args: &[&str]) -> Ran {
+pub(crate) fn run_as(f: &Fixture, rack: &Rack, args: &[&str]) -> Ran {
     invoke_as(rack, &|_, progress| f.manager(progress), f.home.path(), args)
 }
 
@@ -934,66 +925,12 @@ fn test_a_later_command_tells_a_newer_release_once() {
     assert!(!run_as(&f, &rack, &list).stderr.contains("available"), "told twice in one day");
 }
 
-// rack setup installs the one archive this rack was built for: a catalog that lists its version with another
-// digest is refused, with nothing fetched or installed. A toolchain the user names goes by the catalog.
-#[test]
-fn test_setup_refuses_a_catalog_with_another_archive_for_the_shipped_toolchain() {
-    let f = Fixture::new("cli-setup-toolchain");
-    let served = f.serve(&[("0.1.0", Status::Active)]);
-    let listed = &served.toolchains[0].archive.sha256;
-    let shipped = "5".repeat(64);
-    std::fs::create_dir_all(f.home.path().join("home")).unwrap();
-    let rack = Rack { toolchain: Some(("0.1.0".into(), shipped.clone())), ..released(&f) };
-    let ran = |code: i32, args: &[&str]| -> serde_json::Value {
-        let r = run_as(&f, &rack, &[&["--json"], args].concat());
-        assert_eq!(r.code, code, "{args:?}: {} {}", r.stdout, r.stderr);
-        serde_json::from_str(r.answer()).unwrap()
-    };
-    let installed = || !ran(0, &["toolchain", "list"])["result"]["installed"].as_array().unwrap().is_empty();
-
-    let error = &ran(4, &["setup"])["error"];
-    assert_eq!(error["code"], "INTEGRITY");
-    assert_eq!(error["details"], serde_json::json!({ "toolchain": "0.1.0", "shipped": shipped, "catalog": listed }));
-    let message = error["message"].as_str().unwrap();
-    assert!(message.contains("another toolchain 0.1.0 than the one this rack ships with") && message.contains("report this to the registry's maintainers"), "{message}");
-    assert!(!installed(), "a refused toolchain was installed");
-
-    assert_eq!(ran(0, &["setup", "--toolchain", "0.1.0"])["result"]["toolchain"], "0.1.0");
-    assert!(installed());
-    assert_eq!(ran(4, &["setup"])["error"]["code"], "INTEGRITY", "an installed toolchain of another archive passed for the shipped one");
-}
-
-mod toolchain_name {
-    include!("toolchain_name.rs");
-
-    // The build takes the toolchain's version and digest from the published archive's name, and from no other form.
-    #[test]
-    fn test_only_a_published_toolchains_file_name_names_a_toolchain() {
-        let digest = "0123456789abcdef".repeat(4);
-        let name = |id: &str, digest: &str| format!("toolchain-{id}-linux-x86_64-avx2-{digest}.tar.gz");
-        assert_eq!(parse(&name("0.12.345", &digest)), Some(("0.12.345", digest.as_str())));
-        for bad in [
-            "0.1.0".to_string(),
-            name("0.1", &digest),
-            name("0.1.0.0", &digest),
-            name("0.01.0", &digest),
-            name("0.1.x", &digest),
-            name("0.1.0", &digest[1..]),
-            name("0.1.0", &digest.to_uppercase()),
-            name("0.1.0", &digest).replace("avx2", "avx512"),
-            name("0.1.0", &digest).replace(".tar.gz", ".zip"),
-            format!("{} ", name("0.1.0", &digest)),
-        ] {
-            assert_eq!(parse(&bad), None, "{bad:?}");
-        }
-    }
-}
-
 #[test]
 fn test_setup_update_and_uninstall_commands() {
     let f = Fixture::new("cli-setup");
     let served = f.serve(&[("0.1.0", Status::Active)]);
-    let rack = Rack { toolchain: Some(("0.1.0".into(), served.toolchains[0].archive.sha256.clone())), ..released(&f) };
+    rack_registrytest::serve_promotions(&f.origin, &served.promotions(&[(rack_schema::LINUX_X86_64, "0.1.0", VERSION)]));
+    let rack = released(&f);
     let home = f.home.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
     let installed = home.join(".local/share/rattlerack/bin/rack");
@@ -1006,7 +943,7 @@ fn test_setup_update_and_uninstall_commands() {
     assert_eq!(done["result"], serde_json::json!({ "version": VERSION, "program": installed, "manager": null, "pathEdits": done["result"]["pathEdits"], "toolchain": "0.1.0" }));
     assert_eq!(done["result"]["pathEdits"][0], home.join(".profile").to_str().unwrap());
     assert_eq!(std::fs::read_to_string(&installed).unwrap(), "this rack");
-    assert!(f.cli(0, &["toolchain", "list"]).contains("\"default\":true"), "the toolchain rack ships with is not the default");
+    assert!(f.cli(0, &["toolchain", "list"]).contains("\"default\":true"), "the promoted toolchain is not the default");
     assert_eq!(ran(&rack, 0, &["setup", "--toolchain", "none"])["result"]["toolchain"], serde_json::Value::Null);
 
     rack_registrytest::ReleaseLine::new().publish(&f.origin, "999.0.0", rack_registrytest::stand_in("999.0.0"));
@@ -1200,18 +1137,6 @@ fn test_only_the_commands_that_run_something_confined_ask_for_a_scope() {
 
 // The catalog and the cans come from the registry's host and the toolchains from GitHub, whichever registry a rack was
 // built for. The addresses that the catalog gives of the toolchains are at the host that the build names.
-#[test]
-fn test_a_catalog_without_a_toolchain_for_this_computer_says_so() {
-    let mut res = rack_toolchain::ListResult { installed: vec![], available: Some(vec![]), catalog_sequence: 10 };
-    assert_eq!(available_text(&res), "catalog 10 lists no toolchain for this computer\n");
-    let json = |res: &rack_toolchain::ListResult| String::from_utf8(list_json(res).encode()).unwrap();
-    assert_eq!(json(&res), "{\"installed\":[],\"available\":[],\"catalogSequence\":10}\n");
-    res.available = Some(vec![rack_toolchain::AvailableToolchain { id: "0.1.0".into(), status: "active".into() }]);
-    assert_eq!(available_text(&res), "catalog 10 lists: 0.1.0 (active)\n");
-    res.available = None;
-    assert_eq!(json(&res), "{\"installed\":[],\"catalogSequence\":10}\n", "offline");
-}
-
 #[test]
 fn test_the_catalog_and_the_cans_come_from_the_registrys_host_and_the_toolchains_from_github() {
     let home = rack_registrytest::Home::new("cli-hosts");

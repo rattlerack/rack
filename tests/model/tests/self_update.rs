@@ -1,9 +1,9 @@
-//! rack's decisions about its own releases (`rack_release`) against the Lean model they follow
-//! (`formal/RackFormal/SelfUpdate.lean`), run through the Rust package lungo generates from it.
+//! rack's decisions about its own releases and about a promoted toolchain (`rack_release`) against the Lean models they follow
+//! (`formal/RackFormal/SelfUpdate.lean` and `Promotions.lean`), run through the Rust package lungo generates from them.
 
 use lungo::Nat;
-use rack_model::self_update as formal;
-use rack_release::{CheckState, INTERVAL, Setting, UpdateVerdict, Version};
+use rack_model::{promotions, self_update as formal};
+use rack_release::{Act, CheckState, Here, INTERVAL, Moment, Setting, UpdateVerdict, Version};
 
 mod go_rand;
 mod versions;
@@ -51,4 +51,52 @@ fn self_update_model_agrees() {
         }
     }
     assert!(started > 100 && told > 20 && installed > 1000, "every outcome is drawn: {started} {told} {installed}");
+}
+
+/// Each command with every pair of toolchains, the user's and the promoted one, with and without each: what it does about the promoted one, and
+/// whether it tells of it.
+#[test]
+fn promoted_toolchain_model_agrees() {
+    let of = |v: u64| Version { major: 0, minor: v, patch: 0 };
+    let some = [None, Some(of(1)), Some(of(2)), Some(of(10))];
+    let model_version = |v: Option<Version>| v.map(model_plain);
+    let (mut acts, mut told) = (std::collections::BTreeMap::new(), 0);
+    for own in some {
+        for promoted in some {
+            for declined in some {
+                for bits in 0..8u8 {
+                    let (withdrawn, terminal, yes) = (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0);
+                    let h = Here { own, withdrawn, promoted, declined };
+                    let model = || promotions::Here { own: model_version(own), withdrawn, promoted: model_version(promoted), declined: model_version(declined) };
+                    assert_eq!(rack_release::offered(h).map(model_plain), promotions::offered(model()), "{h:?}");
+                    for (m, formal_moment) in [(Moment::Setup, promotions::Moment::Setup), (Moment::Init, promotions::Moment::Init), (Moment::Update, promotions::Moment::Update), (Moment::Other, promotions::Moment::Other)] {
+                        let got = rack_release::act(m, terminal, yes, h);
+                        let want = match promotions::act(formal_moment, terminal, yes, model()) {
+                            promotions::Act::Keep => ("keep", None),
+                            promotions::Act::Take { toolchain } => ("take", Some(toolchain)),
+                            promotions::Act::Ask { toolchain } => ("ask", Some(toolchain)),
+                            promotions::Act::Unanswered { toolchain } => ("unanswered", Some(toolchain)),
+                            promotions::Act::Stop => ("stop", None),
+                        };
+                        let got = match got {
+                            Act::Keep => ("keep", None),
+                            Act::Take(v) => ("take", Some(model_plain(v))),
+                            Act::Ask(v) => ("ask", Some(model_plain(v))),
+                            Act::Unanswered(v) => ("unanswered", Some(model_plain(v))),
+                            Act::Stop => ("stop", None),
+                        };
+                        assert_eq!(got, want, "{m:?}, at a terminal {terminal}, --yes {yes}: {h:?}");
+                        *acts.entry(got.0).or_insert(0) += 1;
+                    }
+                    for (setting, at, now) in (0..16u8).flat_map(|s| [(s, 0, INTERVAL), (s, 5, INTERVAL), (s, 5, INTERVAL + 5), (s, 9, 8)]) {
+                        let s = Setting { released: setting & 1 != 0, ci: setting & 2 != 0, off: setting & 4 != 0, looks: setting & 8 != 0 };
+                        let (got, next) = rack_release::tell_promoted(s, at, h, now);
+                        assert_eq!((got.map(model_plain), Nat::from(next)), promotions::tell(model_setting(s), Nat::from(at), model(), Nat::from(now)), "{s:?}, told at {at}, now {now}: {h:?}");
+                        told += usize::from(got.is_some());
+                    }
+                }
+            }
+        }
+    }
+    assert!(acts.len() == 5 && told > 100, "{acts:?} {told}");
 }

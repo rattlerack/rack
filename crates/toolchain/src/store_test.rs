@@ -399,7 +399,7 @@ const DAMAGES: [(&str, fn(&Manager)); 4] = [
 #[test]
 fn a_damaged_toolchain_is_installed_anew() {
     type Mend = fn(&Manager) -> Result<(), Error>;
-    let mends: [(&str, Mend); 2] = [("install", |m| m.install(&no_cancel(), "0.1.0").map(drop)), ("ensure_whole", |m| m.ensure_whole(&no_cancel(), "0.1.0", None))];
+    let mends: [(&str, Mend); 2] = [("install", |m| m.install(&no_cancel(), "0.1.0").map(drop)), ("ensure_whole", |m| m.ensure_whole(&no_cancel(), "0.1.0"))];
     let mut f = Fixture::new("toolchain-anew");
     f.publish(&SyntheticToolchain::new("0.1.0"), Status::Active);
     f.m.install(&no_cancel(), "0.1.0").unwrap();
@@ -441,7 +441,7 @@ fn a_whole_toolchain_is_neither_installed_again_nor_removed_as_the_default() {
     f.m.set_default(&no_cancel(), "0.1.0").unwrap();
     let folder = || fs::metadata(f.m.dirs.toolchain("0.1.0")).unwrap().ino();
     let (was, hits) = (folder(), f.origin.server.hits());
-    f.m.ensure_whole(&no_cancel(), "0.1.0", None).unwrap();
+    f.m.ensure_whole(&no_cancel(), "0.1.0").unwrap();
     assert_eq!(f.origin.server.hits(), hits, "a check of a whole toolchain asked the registry");
     f.m.install(&no_cancel(), "0.1.0").unwrap();
     want_code("remove the default", f.m.remove(&no_cancel(), "0.1.0"), Code::InvalidArgument);
@@ -583,20 +583,19 @@ fn a_needed_toolchain_is_installed_once_and_never_offline() {
     let mut f = Fixture::new("toolchain-needed");
     let archive = f.publish(&SyntheticToolchain::new("0.1.0"), Status::Active);
     let (url, latest) = (download_url(&digest(&archive)), format!("{ORIGIN}/catalog/latest.json"));
-    let err = want_code("offline", f.m.ensure_installed(&no_cancel(), "0.1.0", None, true), Code::ToolchainMissing);
+    let err = want_code("offline", f.m.ensure_installed(&no_cancel(), "0.1.0", true), Code::ToolchainMissing);
     assert!(err.to_string().contains("--offline") && err.to_string().contains("rack fetch"), "{err}");
     assert!(f.state().is_empty() && f.origin.hits(&url) == 0 && f.origin.hits(&latest) == 0, "offline: {:?}", f.state());
 
-    f.m.ensure_installed(&no_cancel(), "0.1.0", None, false).unwrap();
+    f.m.ensure_installed(&no_cancel(), "0.1.0", false).unwrap();
     f.m.use_toolchain(&no_cancel(), "0.1.0").unwrap().release().unwrap();
     let asked = f.origin.hits(&latest);
-    f.m.ensure_installed(&no_cancel(), "0.1.0", None, false).unwrap();
-    f.m.ensure_installed(&no_cancel(), "0.1.0", None, true).expect("installed, and offline");
+    f.m.ensure_installed(&no_cancel(), "0.1.0", false).unwrap();
+    f.m.ensure_installed(&no_cancel(), "0.1.0", true).expect("installed, and offline");
     assert_eq!((f.origin.hits(&url), f.origin.hits(&latest)), (1, asked));
 }
 
-// A toolchain that the catalog withdrew or does not list, and one with another archive than the rack ships with,
-// is refused before anything of it is fetched.
+// A toolchain that the catalog withdrew or does not list is refused before anything of it is fetched.
 #[test]
 fn a_needed_toolchain_is_refused_before_it_is_fetched() {
     let mut f = Fixture::new("toolchain-needed-refused");
@@ -605,12 +604,11 @@ fn a_needed_toolchain_is_refused_before_it_is_fetched() {
         let archive = f.publish(&SyntheticToolchain::new(id), status);
         urls.push(download_url(&digest(&archive)));
     }
-    let needs = |id: &str, shipped: Option<&str>| f.m.ensure_installed(&no_cancel(), id, shipped, false);
-    want_code("yanked", needs("0.1.0", None), Code::Yanked);
-    want_code("revoked", needs("0.2.0", None), Code::Revoked);
-    want_code("not listed", needs("9.9.9", None), Code::ToolchainMissing);
-    want_code("not a version", needs("../0.3.0", None), Code::InvalidArgument);
-    want_code("another archive than shipped", needs("0.3.0", Some(&"5".repeat(64))), Code::Integrity);
+    let needs = |id: &str| f.m.ensure_installed(&no_cancel(), id, false);
+    want_code("yanked", needs("0.1.0"), Code::Yanked);
+    want_code("revoked", needs("0.2.0"), Code::Revoked);
+    want_code("not listed", needs("9.9.9"), Code::ToolchainMissing);
+    want_code("not a version", needs("../0.3.0"), Code::InvalidArgument);
     assert!(f.state().is_empty() && urls.iter().all(|u| f.origin.hits(u) == 0), "{:?}", f.state());
 }
 
@@ -622,7 +620,7 @@ fn a_toolchain_that_another_installs_is_waited_for() {
     let url = download_url(&digest(&archive));
     f.origin.pace(&url, Duration::from_millis(100));
     std::thread::scope(|s| {
-        let all: Vec<_> = (0..3).map(|_| s.spawn(|| f.m.ensure_installed(&no_cancel(), "0.1.0", None, false))).collect();
+        let all: Vec<_> = (0..3).map(|_| s.spawn(|| f.m.ensure_installed(&no_cancel(), "0.1.0", false))).collect();
         for one in all {
             one.join().unwrap().unwrap();
         }
@@ -797,9 +795,7 @@ fn a_platform_installs_its_own_file() {
     next.files = vec![file.clone(), unknown];
     next.serve(&f.origin);
     f.origin.put_file(&file, archive.clone());
-    // A rack names the toolchain it ships with by Linux's archive everywhere; the Mac's digest is no name of it.
-    want_code("the Mac's digest", f.m.install_shipped(&no_cancel(), "0.1.0", &digest(&archive)), Code::Integrity);
-    assert_eq!(f.m.install_shipped(&no_cancel(), "0.1.0", &digest(&of_linux)).unwrap().sha256, digest(&archive));
+    assert_eq!(f.m.install(&no_cancel(), "0.1.0").unwrap().sha256, digest(&archive));
     assert_eq!((f.origin.hits(&download_url(&digest(&archive))), f.origin.hits(&download_url(&digest(&of_linux)))), (1, 0));
     f.m.remove(&no_cancel(), "0.1.0").unwrap();
 

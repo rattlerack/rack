@@ -92,7 +92,7 @@ pub(crate) fn prepare(e: &Env, dir: &Path, pick: &Pick, offline: bool) -> Result
 /// unless the command is offline.
 fn needed<'a>(e: &'a Env, offline: bool, take: fn(&Manager, &rack_transport::Cancel, &str) -> Result<Installed>) -> impl FnOnce(&str) -> Result<Installed> + 'a {
     move |id| {
-        e.manager.ensure_installed(e.cancel, id, None, offline)?;
+        e.manager.ensure_installed(e.cancel, id, offline)?;
         take(e.manager, e.cancel, id)
     }
 }
@@ -181,7 +181,7 @@ fn prepare_in(e: &Env, pr: &mut Prepared, offline: bool, toolchain: Option<impl 
         return Err(Error::new(Code::Integrity, format!("rack.lock's toolchain {} (archive {}) is not the one catalog {} lists", l.toolchain_id, l.toolchain_archive_sha256, l.catalog_sequence)));
     };
     if let Some(take) = toolchain {
-        if let Some(warning) = latest.use_toolchain(&l.toolchain_id, &e.manager.host.platform(), Use::Locked(locked_state(locked.status)))? {
+        if let Some(warning) = e.manager.allows(&latest, &l.toolchain_id, Use::Locked(locked_state(locked.status)))? {
             e.progress.warning(warning);
         }
         pr.inst = Some(take(&l.toolchain_id)?);

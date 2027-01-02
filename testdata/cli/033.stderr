@@ -1,2 +1,2 @@
-error: toolchain needs a command: list, install, default, remove, use
+error: toolchain needs a command: list, update, install, default, remove, use
 hint: `rack toolchain --help` says what each does

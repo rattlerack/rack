@@ -66,6 +66,15 @@ impl Client {
         Client { platform: platform.into(), rack: Version::of(THIS_RACK), understands: UNDERSTANDS.iter().map(|n| n.to_string()).collect() }
     }
 
+    /// Why this rack cannot use the toolchain of an entry, if it cannot: what comes after the toolchain's name.
+    pub fn lacks(&self, e: &PromotionFact) -> Option<String> {
+        let unknown = not_understood(&e.needs, &self.understands);
+        let rack = (e.rack > self.rack).then(|| format!("needs rack {} or newer, and this is {}", e.rack, self.rack));
+        let names = (!unknown.is_empty()).then(|| format!("needs what this rack does not understand ({})", unknown.join(", ")));
+        let why: Vec<String> = [rack, names].into_iter().flatten().collect();
+        (!why.is_empty()).then(|| format!("{}: run `rack self update`", why.join(", and ")))
+    }
+
     /// The model's `usableBy`: whether it can use the toolchain of an entry.
     fn can_use(&self, e: &PromotionFact) -> bool {
         e.rack <= self.rack && not_understood(&e.needs, &self.understands).is_empty()
@@ -292,6 +301,11 @@ pub struct Promoted {
 }
 
 impl Promoted {
+    /// Who reads the list.
+    pub fn client(&self) -> &Client {
+        &self.client
+    }
+
     /// The toolchain that is promoted for this computer and that this rack can use.
     pub fn current(&self) -> Option<&PromotionFact> {
         current(&self.catalog, &self.files, &self.client, &self.listing.entries)

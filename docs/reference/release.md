@@ -55,7 +55,7 @@ host `rack doctor` says what is missing, and the commands that confine refuse to
 | The toolchain | The Rattle compiler, AnTT, Bazel and its rules, the standard library with its proof results, the Bazel modules a build needs, every upstream licence and notice, and the toolchain's proof report | a download of about 0.9 GB, about 3.8 GB installed |
 
 The toolchain is built from RattleRack's own fork of Rattle, [github.com/rattlerack/rattle](https://github.com/rattlerack/rattle), whose history says what differs from upstream; its proof report names the commit. Linux's and a Mac's are made from the same commit and have one version. Its version is RattleRack's own number, not a version of the Rattle
-language. Each rack installs the one toolchain it was released with, and several toolchains can be installed side by side.
+language. rack installs the [promoted toolchain](cli.md#the-promoted-toolchain) where you name none, and several toolchains can be installed side by side.
 
 rack keeps the toolchain's archive in its cache, so the two take about 4.4 GiB together.
 

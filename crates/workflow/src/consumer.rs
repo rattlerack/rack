@@ -336,8 +336,8 @@ pub fn remove(e: &Env, dir: &Path, names: &[String]) -> Result<RemoveResult> {
 pub fn use_toolchain(e: &Env, dir: &Path, id: &str) -> Result<UseResult> {
     rack_schema::check_version_string(id).map_err(|err| Error::wrap(Code::InvalidArgument, err, format!("{} is not a toolchain id", rack_publish::go_quote(id))))?;
     let cat = e.manager.catalog(e.cancel, false)?;
-    cat.use_toolchain(id, &e.manager.host.platform(), Use::Fresh)?;
-    e.manager.ensure_installed(e.cancel, id, None, false)?;
+    e.manager.allows(&cat, id, Use::Fresh)?;
+    e.manager.ensure_installed(e.cancel, id, false)?;
     let step = e.progress.begin("check");
     e.manager.use_toolchain(e.cancel, id)?.release()?;
     step.done(format!("toolchain {id} is whole"));
@@ -472,9 +472,9 @@ pub(crate) fn lockable_toolchain(e: &Env, cat: &Catalog, id: &str, offline: bool
 
 /// The same, held and checked as `take` does.
 fn toolchain_for_lock(e: &Env, cat: &Catalog, id: &str, offline: bool, take: &dyn Fn() -> Result<Installed>) -> Result<(ToolchainRecord, Installed)> {
-    cat.use_toolchain(id, &e.manager.host.platform(), Use::Fresh)?;
+    e.manager.allows(cat, id, Use::Fresh)?;
     let record = toolchain_record_of(cat, id).cloned().ok_or_else(|| Error::new(Code::Internal, format!("the catalog lists no toolchain {id}")))?;
-    e.manager.ensure_installed(e.cancel, id, None, offline)?;
+    e.manager.ensure_installed(e.cancel, id, offline)?;
     let inst = take()?;
     let checked = archive_here(e, cat, id, &record.archive.sha256).and_then(|listed| {
         if inst.record.archive_sha256 == listed {

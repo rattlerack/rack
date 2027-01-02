@@ -38,7 +38,6 @@ fn main() {
         cwd: std::env::current_dir().map_err(|e| e.to_string()),
         program: std::env::current_exe().map_err(|e| e.to_string()),
         releases,
-        toolchain: rack_cli::TOOLCHAIN,
         attached: Attached::now(),
         background: &rack_cli::start_background_check,
         browse: &rack_cli::browse,

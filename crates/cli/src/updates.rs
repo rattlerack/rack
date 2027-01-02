@@ -13,7 +13,8 @@ use rack_terminal::{Choice, Paint};
 use crate::json::J;
 use crate::line::{Global, Line};
 use crate::speak::{Answer, Session, Styles};
-use crate::{Context, Getenv, ShippedToolchain, VERSION};
+use crate::promoted::{self, Chosen};
+use crate::{Context, Getenv, VERSION};
 
 pub use rack_release::Source as ReleaseSource;
 
@@ -64,6 +65,14 @@ pub(crate) fn after_command(ctx: &Context, line: &Line, global: &Global, styles:
     {
         ctx.err(&format!("{} {}\n", styles.err.paint(Paint::Active, "hint:"), available(newest, &update)));
     }
+    if ctx.attached.stderr
+        && !global.asked.json
+        && !global.asked.quiet
+        && !line.command.name.starts_with("toolchain")
+        && let Some(says) = promoted::daily_line(ctx, setting, now)
+    {
+        ctx.err(&format!("{} {says}\n", styles.err.paint(Paint::Active, "hint:")));
+    }
     if rack_release::start_check(&state, &source.line, setting, now) {
         let _ = (ctx.background)(&rack.dirs.update_log());
     }
@@ -112,38 +121,19 @@ fn paths(files: &[PathBuf]) -> Vec<String> {
 }
 
 pub(crate) fn setup_command(s: &Session) -> Result<Answer> {
-    let toolchain = match s.line.one("toolchain") {
-        None => SetupToolchain::Shipped(s.ctx.toolchain),
-        Some("none") => SetupToolchain::None,
-        Some(id) => {
-            rack_schema::check_version_string(id).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("--toolchain {id:?} is neither a toolchain id nor none")))?;
-            SetupToolchain::Named(id.into())
-        }
+    let asked = s.line.one("toolchain");
+    if let Some(id) = asked.filter(|id| *id != "none") {
+        rack_schema::check_version_string(id).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("--toolchain {id:?} is neither a toolchain id nor none")))?;
+    }
+    let rack = installation(s.ctx)?;
+    // A rack that can reach no registry, or that has no toolchain to take, says so before it changes anything.
+    let toolchain = match asked {
+        Some("none") => None,
+        Some(id) => Some((s.manager()?, Chosen { id: id.into(), default: false })),
+        None => Some((s.manager()?, promoted::for_setup(s)?)),
     };
-    set_up(s, &toolchain, !s.line.on("no-modify-path"))
-}
-
-/// The toolchain rack setup installs.
-enum SetupToolchain<'a> {
-    /// The one this rack ships with, from its archive alone.
-    Shipped(ShippedToolchain<'a>),
-    /// The one --toolchain names, from the archive the catalog lists.
-    Named(String),
-    None,
-}
-
-fn set_up(s: &Session, toolchain: &SetupToolchain, modify_path: bool) -> Result<Answer> {
-    let ctx = s.ctx;
-    let rack = installation(ctx)?;
-    let id = match toolchain {
-        SetupToolchain::Shipped(s) => Some(s.id),
-        SetupToolchain::Named(id) => Some(id.as_str()),
-        SetupToolchain::None => None,
-    };
-    // A rack that can reach no registry says so before it changes anything.
-    let manager = id.map(|id| s.manager().map(|m| (m, id))).transpose()?;
     let step = s.progress.begin("program");
-    let done = rack.setup(VERSION, modify_path, Time::now())?;
+    let done = rack.setup(VERSION, !s.line.on("no-modify-path"), Time::now())?;
     let program = done.program.display().to_string();
     step.done(&program);
     let did = match &done.package {
@@ -154,21 +144,11 @@ fn set_up(s: &Session, toolchain: &SetupToolchain, modify_path: bool) -> Result<
     if !done.path_edits.is_empty() {
         more.push(format!("{} is first on PATH, in {}", rack.dirs.bin().display(), paths(&done.path_edits).join(", ")));
     }
-    if let Some((m, id)) = &manager {
-        let store = m.store()?;
-        match (toolchain, store.lookup(id)) {
-            (SetupToolchain::Shipped(toolchain), Some(Some(installed))) if installed == toolchain.sha256 => m.ensure_whole(ctx.cancel, id, Some(toolchain.sha256))?,
-            (SetupToolchain::Shipped(toolchain), _) => {
-                m.install_shipped(ctx.cancel, id, toolchain.sha256)?;
-            }
-            (SetupToolchain::Named(_), Some(_)) => m.ensure_whole(ctx.cancel, id, None)?,
-            (SetupToolchain::Named(_), None) => {
-                m.install(ctx.cancel, id)?;
-            }
-            (SetupToolchain::None, _) => {}
-        }
-        if m.default_toolchain()?.is_none() {
-            m.set_default(ctx.cancel, id)?;
+    if let Some((m, toolchain)) = &toolchain {
+        let (id, cancel) = (&toolchain.id, s.ctx.cancel);
+        if m.store()?.lookup(id).is_some() { m.ensure_whole(cancel, id)? } else { m.install(cancel, id).map(drop)? }
+        if toolchain.default || m.default_toolchain()?.is_none() {
+            m.set_default(cancel, id)?;
         }
         more.push(format!("toolchain {id} is installed, and new projects use toolchain {}", m.default_toolchain()?.unwrap_or_default()));
     }
@@ -181,7 +161,7 @@ fn set_up(s: &Session, toolchain: &SetupToolchain, modify_path: bool) -> Result<
         ("program", J::str(&program)),
         ("manager", J::opt(&done.package.map(|p| p.manager))),
         ("pathEdits", J::strs(&paths(&done.path_edits))),
-        ("toolchain", J::opt(&id.map(str::to_string))),
+        ("toolchain", J::opt(&toolchain.map(|(_, t)| t.id))),
     ]);
     Ok(more.into_iter().fold(Answer::did(result, did).made(vec![program]), Answer::more))
 }
@@ -190,6 +170,7 @@ pub(crate) fn self_command(s: &Session, sub: &str) -> Result<Answer> {
     match sub {
         "check" => {
             if s.line.on("background") {
+                promoted::refresh(s.ctx);
                 crate::programs::refresh(s.ctx);
             }
             self_check(s.ctx)

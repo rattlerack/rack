@@ -15,6 +15,7 @@ use rack_workflow::{CanList, CanRef, Env, LockOptions, Outcome, Part, Pick, Toge
 use crate::{Context, Unshown};
 use crate::discover::{cans, versions};
 use crate::json::J;
+use crate::promoted::{self, Chosen};
 use crate::speak::{Answer, Session};
 
 /// The CPUs this process may run on.
@@ -83,27 +84,26 @@ fn results<'a>(workspace: bool, each: impl Iterator<Item = (&'a String, Vec<(&'s
     J::obj(out)
 }
 
-/// Verifies the toolchain of the new project `name`: the one --toolchain or its workspace names, or the default.
-/// One that is not installed is installed first. A user who has none and names none gets the one this rack
-/// ships with, which is then the default, as `rack setup` makes it.
+/// Verifies the toolchain of the new project `name`: the one --toolchain or its workspace names, or else the one that a new project takes
+/// ([`promoted::for_init`]). One that is not installed is installed first.
 fn select_toolchain(s: &Session, m: &Manager, cwd: &Path, name: &str, kind: &str, given: Option<&String>) -> Result<(Installed, Option<Skills>)> {
-    let (shipped, cancel) = (s.ctx.toolchain, s.ctx.cancel);
+    let cancel = s.ctx.cancel;
     let chosen = match given.filter(|g| !g.is_empty()) {
-        Some(id) => Some(id.clone()),
-        None => m.default_toolchain()?,
+        Some(id) => Chosen { id: id.clone(), default: false },
+        None => promoted::for_init(s)?,
     };
-    let id = chosen.clone().unwrap_or_else(|| shipped.id.to_string());
-    rack_schema::check_version_string(&id).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("--toolchain {} is not a toolchain id", rack_publish::go_quote(&id))))?;
+    let id = &chosen.id;
+    rack_schema::check_version_string(id).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("--toolchain {} is not a toolchain id", rack_publish::go_quote(id))))?;
     // One that there are no skills for is refused before it is fetched.
-    let skills = s.line.on("skills").then(|| Skills::of(&id)).transpose()?;
-    if m.store()?.lookup(&id).is_none() {
-        rack_project::check_new(cwd, name, kind, &id)?;
-        m.ensure_installed(cancel, &id, chosen.is_none().then_some(shipped.sha256), false)?;
+    let skills = s.line.on("skills").then(|| Skills::of(id)).transpose()?;
+    if m.store()?.lookup(id).is_none() {
+        rack_project::check_new(cwd, name, kind, id)?;
+        m.ensure_installed(cancel, id, false)?;
     }
-    if chosen.is_none() {
-        m.set_default(cancel, &id)?;
+    if chosen.default {
+        m.set_default(cancel, id)?;
     }
-    Ok((m.use_toolchain(cancel, &id)?, skills))
+    Ok((m.use_toolchain(cancel, id)?, skills))
 }
 
 pub(crate) fn init(s: &Session) -> Result<Answer> {

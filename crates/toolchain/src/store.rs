@@ -15,7 +15,7 @@ use rack_project::{Lock, TEMP_PREFIX};
 use rack_schema::names::ToolchainNames;
 use rack_schema::{Config, Install, ToolchainManifest, ToolchainRecord, Time};
 use rack_transport::{Cancel, Cas, Policy};
-use rack_trust::{Catalog, Root, Use};
+use rack_trust::{ByNumber, Catalog, Client, Kept, Place, Promoted, Root, Use};
 
 use crate::decide::{DefaultVerdict, InstallVerdict, InstalledToolchain, RemoveVerdict, Store, decide_default, decide_install, decide_remove};
 use crate::host::{Dirs, Host};
@@ -51,6 +51,15 @@ pub struct Manager {
     pub told_old: AtomicBool,
 }
 
+/// What is known of the promoted toolchains.
+#[derive(Debug)]
+pub struct Promotions {
+    /// The newest list that rack took, if it ever took one that it understands.
+    pub list: Option<Box<Promoted>>,
+    /// Why no newer one could be had, where rack looked for it, or why there is none.
+    pub why: Option<Error>,
+}
+
 /// rack toolchain install's result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstallResult {
@@ -80,6 +89,8 @@ pub struct ListedToolchain {
     pub status: String,
     pub default: bool,
     pub sha256: String,
+    /// What it is among the promoted ones, where rack has a promotion list.
+    pub place: Option<Place>,
 }
 
 /// One toolchain the catalog lists.
@@ -87,15 +98,17 @@ pub struct ListedToolchain {
 pub struct AvailableToolchain {
     pub id: String,
     pub status: String,
+    pub place: Option<Place>,
 }
 
 /// rack toolchain list's result.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug)]
 pub struct ListResult {
     pub installed: Vec<ListedToolchain>,
     /// The catalog's toolchains that are out for this platform, online only.
     pub available: Option<Vec<AvailableToolchain>>,
     pub catalog_sequence: i64,
+    pub promotions: Promotions,
 }
 
 /// An installed toolchain that an operation uses: its folder and toolchain.json, verified, held against
@@ -289,6 +302,59 @@ impl Manager {
         })
     }
 
+    /// The promoted toolchains: online by the newest list, held to the newest catalog, and where that cannot be had or is refused, as
+    /// offline, by the last one that rack took. Only a cancelled fetch, or a store that is damaged, is a failure.
+    pub fn promotions(&self, cancel: &Cancel, offline: bool) -> Result<Promotions> {
+        let fetched = if offline { None } else { Some(self.latest_catalog(cancel).and_then(|_| self.latest_promotions(cancel))) };
+        let why = match fetched {
+            Some(Ok(list)) => return Ok(Promotions { list: Some(Box::new(list)), why: None }),
+            Some(Err(e)) if cancel.is_cancelled() => return Err(e),
+            Some(Err(e)) => Some(e),
+            None => None,
+        };
+        Ok(match self.kept_promotions()? {
+            Kept::Taken(list) => Promotions { list: Some(list), why },
+            Kept::NeedsNewerRack(said) => Promotions { list: None, why: Some(Error::new(Code::Integrity, said)) },
+            Kept::None => Promotions { list: None, why: why.or_else(|| Some(Error::new(Code::CacheMiss, "no promotion list is cached: go online once to fetch one"))) },
+        })
+    }
+
+    /// The promotion list that the registry serves now, held to the catalog that was accepted last.
+    fn latest_promotions(&self, cancel: &Cancel) -> Result<Promoted> {
+        let url = format!("{}/catalog/promotions/latest.json", self.root.origin.trim_end_matches('/'));
+        let step = self.progress.begin("promotions");
+        self.progress.working_on(format!("fetching which toolchains are promoted from {url}"));
+        let envelope = rack_transport::fetch_bytes(cancel, &self.catalog_policy, &url, rack_schema::MAX_ENVELOPE_BYTES as u64).map_err(|e| match e.number("status") {
+            Some(404) => Error::new(Code::Network, format!("the registry serves no promotion list at {url}")).with("status", 404),
+            _ => e,
+        })?;
+        let list = self.trust_store().accept_promotions(&envelope, &self.client())?;
+        step.done(format!("list {}", list.listing.number));
+        Ok(list)
+    }
+
+    /// The list that rack took last.
+    pub fn kept_promotions(&self) -> Result<Kept> {
+        self.trust_store().promoted(&self.client())
+    }
+
+    fn client(&self) -> Client {
+        Client::this(&self.host.platform())
+    }
+
+    /// Applies the use policy to a toolchain that is asked for by its number, whoever promoted it or not: that of the catalog and of the
+    /// platform list ([`Catalog::use_toolchain`]), and a promotion that says which rack it needs, by the list that rack took last.
+    pub fn allows(&self, cat: &Catalog, id: &str, use_: Use) -> Result<Option<String>> {
+        let warning = cat.use_toolchain(id, &self.host.platform(), use_)?;
+        if let Kept::Taken(list) = self.kept_promotions()?
+            && let ByNumber::NeedsNewerRack(e) = list.by_number(id, use_)
+        {
+            let why = list.client().lacks(e).expect("an entry that this rack cannot use says why");
+            return Err(Error::new(Code::ToolchainMissing, format!("toolchain {id} {why}")).with("toolchain", id).with("rack", e.rack.to_string()));
+        }
+        Ok(warning)
+    }
+
     fn list_url(&self, folder: &str, number: i64) -> String {
         format!("{}/catalog/{folder}/{number}.json", self.root.origin.trim_end_matches('/'))
     }
@@ -452,34 +518,28 @@ impl Manager {
     /// checked again, and installed anew when it is damaged, the default too, which it stays; one installed
     /// from another archive is refused.
     pub fn install(&self, cancel: &Cancel, id: &str) -> Result<InstallResult> {
-        self.install_from(cancel, id, None)
-    }
-
-    /// Installs the toolchain a rack ships with, as [`Manager::install`] does, from the one archive that rack
-    /// was built for: a catalog that lists another archive for `id` is refused before anything is fetched.
-    /// `sha256` is the catalog's own archive, Linux's, on every platform.
-    pub fn install_shipped(&self, cancel: &Cancel, id: &str, sha256: &str) -> Result<InstallResult> {
-        self.install_from(cancel, id, Some(sha256))
+        check_id(id)?;
+        self.host.check_cpu()?;
+        let _lock = self.lock_store(cancel)?;
+        self.install_locked(cancel, id, false, None)
     }
 
     /// Checks installed toolchain `id` in full and, when it is damaged, installs it anew, as [`Manager::install`]
-    /// does, or, with the digest `shipped`, as [`Manager::install_shipped`] does. For one that is whole, nothing is
-    /// asked of the registry.
-    pub fn ensure_whole(&self, cancel: &Cancel, id: &str, shipped: Option<&str>) -> Result<()> {
+    /// does. For one that is whole, nothing is asked of the registry.
+    pub fn ensure_whole(&self, cancel: &Cancel, id: &str) -> Result<()> {
         check_id(id)?;
         self.host.check_cpu()?;
         let _lock = self.lock_store(cancel)?;
         if let Some(why) = self.damage(cancel, id, "is whole")? {
-            self.install_locked(cancel, id, shipped, false, Some(why))?;
+            self.install_locked(cancel, id, false, Some(why))?;
         }
         Ok(())
     }
 
-    /// Installs toolchain `id` for an operation that needs it, as [`Manager::install`] does, or, with the digest
-    /// `shipped`, as [`Manager::install_shipped`] does. One that is installed is left as it is: whoever uses it
-    /// checks it. An operation that finds another installing it waits, and takes what that one installed.
+    /// Installs toolchain `id` for an operation that needs it, as [`Manager::install`] does. One that is installed is left as it is: whoever
+    /// uses it checks it. An operation that finds another installing it waits, and takes what that one installed.
     /// Offline, a toolchain that is not installed fails with TOOLCHAIN_MISSING.
-    pub fn ensure_installed(&self, cancel: &Cancel, id: &str, shipped: Option<&str>, offline: bool) -> Result<()> {
+    pub fn ensure_installed(&self, cancel: &Cancel, id: &str, offline: bool) -> Result<()> {
         check_id(id)?;
         if self.read_record(id)?.is_some() {
             return Ok(());
@@ -491,39 +551,26 @@ impl Manager {
         self.host.check_cpu()?;
         let _lock = self.lock_store(cancel)?;
         if self.read_record(id)?.is_none() {
-            self.install_locked(cancel, id, shipped, true, None)?;
+            self.install_locked(cancel, id, true, None)?;
         }
         step.done(format!("toolchain {id} is installed"));
         Ok(())
     }
 
-    fn install_from(&self, cancel: &Cancel, id: &str, shipped: Option<&str>) -> Result<InstallResult> {
-        check_id(id)?;
-        self.host.check_cpu()?;
-        let _lock = self.lock_store(cancel)?;
-        self.install_locked(cancel, id, shipped, false, None)
-    }
-
     /// Installs a toolchain while the store's lock is held. When it is `needed`, and nobody asked for the
     /// download, the user is told of it before it begins, as of a damaged toolchain that is put right. `damage` is what
     /// is wrong with the one that is installed, when the caller has found that out.
-    fn install_locked(&self, cancel: &Cancel, id: &str, shipped: Option<&str>, needed: bool, mut damage: Option<String>) -> Result<InstallResult> {
+    fn install_locked(&self, cancel: &Cancel, id: &str, needed: bool, mut damage: Option<String>) -> Result<InstallResult> {
         let cat = self.catalog(cancel, false)?;
-        let platform = self.host.platform();
-        cat.use_toolchain(id, &platform, Use::Fresh)?;
-        let record = cat.parsed.toolchains.iter().rev().find(|r| r.id == id).expect("the use policy allowed a listed toolchain").clone();
-        if let Some(shipped) = shipped.filter(|s| *s != record.archive.sha256) {
-            let listed = &record.archive.sha256;
-            return Err(Error::new(
-                Code::Integrity,
-                format!(
-                    "the registry's catalog lists another toolchain {id} than the one this rack ships with: archive {listed}, not {shipped}. A published toolchain never changes, so either the catalog or this rack is not genuine, and rack fetched no toolchain. Install rack again; if that changes nothing, report this to the registry's maintainers"
-                ),
-            )
-            .with("toolchain", id)
-            .with("shipped", shipped)
-            .with("catalog", listed));
+        // Which rack it needs is its promotion's to say, if it has one. That the list cannot be had holds back no toolchain that is asked for.
+        if let Err(e) = self.latest_promotions(cancel)
+            && cancel.is_cancelled()
+        {
+            return Err(e);
         }
+        let platform = self.host.platform();
+        self.allows(&cat, id, Use::Fresh)?;
+        let record = cat.parsed.toolchains.iter().rev().find(|r| r.id == id).expect("the use policy allowed a listed toolchain").clone();
         // The same toolchain, as it is made for this platform.
         let file = cat.toolchain_file(id, &platform)?.clone();
         let target = &rack_schema::platform(&platform).ok_or_else(|| Error::new(Code::UnsupportedHost, format!("this rack installs no toolchain for {platform}")))?.target;
@@ -694,7 +741,7 @@ impl Manager {
             return Err(Error::new(Code::ToolchainMissing, format!("toolchain {id} is not installed: run `rack toolchain install {id}` first")).with("toolchain", id));
         }
         let cat = self.catalog(cancel, false)?;
-        let use_result = cat.use_toolchain(id, &self.host.platform(), Use::Fresh);
+        let use_result = self.allows(&cat, id, Use::Fresh);
         match decide_default(&s, id, use_result.is_ok()) {
             DefaultVerdict::NotInstalled => return Err(Error::new(Code::ToolchainMissing, format!("toolchain {id} is not installed")).with("toolchain", id)),
             DefaultVerdict::RefuseCatalog => return Err(use_result.expect_err("the catalog refused the toolchain")),
@@ -746,6 +793,8 @@ impl Manager {
     /// default, and their archives' digests; online, it lists the catalog's toolchains too.
     pub fn list(&self, cancel: &Cancel, offline: bool) -> Result<ListResult> {
         let cat = self.catalog(cancel, offline)?;
+        let promotions = self.promotions(cancel, offline)?;
+        let place = |id: &str| promotions.list.as_ref().map(|l| l.place(id));
         let records = self.records()?;
         let def = self.default_toolchain()?;
         let platform = self.host.platform();
@@ -758,14 +807,15 @@ impl Manager {
                 status: status(&r.id).unwrap_or_else(|| "unlisted".into()),
                 default: def.as_deref() == Some(r.id.as_str()),
                 sha256: r.archive_sha256.clone(),
+                place: place(&r.id),
             })
             .collect();
         let available = (!offline).then(|| {
-            let mut a: Vec<AvailableToolchain> = cat.parsed.toolchains.iter().filter(|r| cat.toolchain_file(&r.id, &platform).is_ok()).filter_map(|r| Some(AvailableToolchain { id: r.id.clone(), status: status(&r.id)? })).collect();
+            let mut a: Vec<AvailableToolchain> = cat.parsed.toolchains.iter().filter(|r| cat.toolchain_file(&r.id, &platform).is_ok()).filter_map(|r| Some(AvailableToolchain { id: r.id.clone(), status: status(&r.id)?, place: place(&r.id) })).collect();
             a.sort_by(|x, y| rack_schema::compare_versions(&x.id, &y.id));
             a
         });
-        Ok(ListResult { installed, available, catalog_sequence: cat.parsed.sequence })
+        Ok(ListResult { installed, available, catalog_sequence: cat.parsed.sequence, promotions })
     }
 
     /// The digests of the archives the installed toolchains came from, which rack cache prune keeps.

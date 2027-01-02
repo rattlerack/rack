@@ -2,7 +2,8 @@ Usage: rack toolchain COMMAND
 
 Install, choose and remove toolchains.
 
-  toolchain list     list installed toolchains and, online, the catalog's
+  toolchain list     list the published toolchains, and which are installed and promoted
+  toolchain update   install the promoted toolchain and make it the default
   toolchain install  install a toolchain from the signed catalog
   toolchain default  make an installed toolchain the default for new projects
   toolchain remove   remove an installed toolchain, unless it is the default or in use

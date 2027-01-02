@@ -592,7 +592,7 @@ fn a_test_is_run_by_its_name() {
     assert!(e.code == 2 && e.stderr.contains("no test of app has clamp_s in its name; there are: app::clamps, app::adds"), "{e:?}");
 }
 
-// With no toolchain at all, the first project gets the one that rack ships with, and so does the next. A project that
+// With no toolchain at all, the first project gets the promoted one, and so does the next. A project that
 // cannot be made fetches nothing.
 #[test]
 fn the_first_project_fetches_the_toolchain_that_rack_ships_with() {

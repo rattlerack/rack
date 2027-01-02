@@ -87,7 +87,7 @@ its proof results, and Bazel with its rules and modules, with their licences and
 all prebuilt, so nothing is compiled on your computer. The toolchain is a download of about 0.9 GB and takes about
 4.4 GiB of disk. rack checks everything it downloads before it uses it.
 
-`rack setup` installs the toolchain. You need not run it for that: the first command that needs a toolchain you do not have
+`rack setup` installs the toolchain that is [promoted](../reference/cli.md#the-promoted-toolchain) now. You need not run it for that: the first command that needs a toolchain you do not have
 says so, installs it and goes on. So a project from another computer builds with one `rack build`.
 
 Both go in your home folder, for you alone. [Files](../reference/cli.md#files) says where.
@@ -98,8 +98,9 @@ rack looks for a newer release about once a day and tells you of it. It installs
 `sudo apt update && sudo apt install --only-upgrade rack`, or, if you downloaded rack, `rack self update`. With Homebrew it is
 `brew update && brew upgrade rack`. Your toolchains and projects stay as they are.
 
-Update rack too when you take a newer toolchain. An older rack builds, tests and verifies with one, but may lack what is new in it: an editor can then
-[show no types](use-an-editor.md#when-nothing-is-shown).
+A newer toolchain comes by itself, without a new rack: rack tells you of it, and `rack toolchain update` installs it for your new projects. To move a project to it, run
+`rack toolchain use ID` and `rack lock` in its folder. To go back, name the one before the same way. `rack toolchain list` shows both, and if a toolchain needs a newer
+rack, rack says which. An older rack may lack what is new in a toolchain: an editor can then [show no types](use-an-editor.md#when-nothing-is-shown).
 
 To remove rack, run `rack self uninstall`, which removes its toolchains, cache and settings from your home folder. If apt installed rack, run
 `sudo apt remove rack` after it, or `sudo apt purge rack` to leave no entry of rack among apt's packages either. With Homebrew, run
