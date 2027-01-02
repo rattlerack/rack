@@ -157,6 +157,22 @@ impl State {
             .map_err(|e| Error::wrap(Code::Policy, e, format!("the dependencies of {}@{} cannot be resolved from the ledger", m.name, m.version)).with("rule", RULE_DEPENDENCY))?;
         Ok(found.exposed(&cat))
     }
+
+    /// The releases that the check of a can reads and that the ledger has not checked with `toolchain`, each NAME@VERSION. None where that is not all that its
+    /// dependencies lack.
+    fn unchecked(&self, m: &Manifest, toolchain: &str, now: Time) -> Vec<String> {
+        let cat = Catalog { envelope: vec![], payload: vec![], parsed: self.ledger.whole(&self.config.registry_id, 1, now), platforms: None, later: vec![] };
+        let running = Running::for_user(toolchain, rack_schema::LINUX_X86_64);
+        let found = rack_registry::discover(Catalogs { snapshot: &cat.parsed, latest: &cat }, &running, &Roots::project(&m.name, m.asks(ReadFrom::Folder)), Mode::ForNewLock);
+        let releases = found.map(|f| f.exposed(&cat)).unwrap_or_default();
+        releases.iter().map(|r| &r.record).filter(|r| !r.supported_toolchains.iter().any(|t| t == toolchain)).map(|r| rack_registry::key(&r.name, &r.version)).collect()
+    }
+
+    /// The refusal of a can for its dependencies, with what has to be checked with which toolchain where that would mend it.
+    fn naming_unchecked(&self, e: Error, m: &Manifest, toolchain: &str, now: Time) -> Error {
+        let unchecked = if e.text("rule") == Some(RULE_DEPENDENCY) { self.unchecked(m, toolchain, now) } else { vec![] };
+        if unchecked.is_empty() { e } else { e.with("toolchain", toolchain).with("unchecked", unchecked.join(" ")) }
+    }
 }
 
 /// Why a toolchain takes no crate with test-only cans.
@@ -212,7 +228,7 @@ pub fn review(s: &State, listed: Listed, target: &str, toolchains: ToolchainSour
     }
     s.check_name(&m.name, &own, &own_names)?;
     s.check_name(&m.name, &target_toolchain, &target_names)?;
-    s.check_test_dependencies(m, &target_toolchain, &target_names, now)?;
+    s.check_test_dependencies(m, &target_toolchain, &target_names, now).map_err(|e| s.naming_unchecked(e, m, &target, now))?;
     let archive = pack(&m.name, &m.version, &tree)?;
     let digest = rack_project::sha256(&archive);
     if digest != v.sha256 {
@@ -228,13 +244,13 @@ pub fn review(s: &State, listed: Listed, target: &str, toolchains: ToolchainSour
         source_repo: v.repository.clone(),
         source_commit: v.commit.clone(),
         source_path: v.folder.clone(),
-        ..unproved_record(&can, &archive, target, published.map_or(now, |p| p.published_at))
+        ..unproved_record(&can, &archive, target.clone(), published.map_or(now, |p| p.published_at))
     };
     let c = Candidate { entry: indexed.data.clone(), can, not_held, recipe: v.recipe.clone(), archive, attest: published.is_some(), toolchain: target_toolchain, record };
     // Whether the ledger would take the change does not depend on the proof report, which the
     // checked build has yet to write, nor on what that build says of a published release, whose kinds are known.
     let known = c.with_kinds(published.map_or(c.record.kinds.clone(), |p| p.kinds.clone()))?;
-    s.ledger.apply(&known.change(&known.review_to_come(published), "", ""))?;
+    s.ledger.apply(&known.change(&known.review_to_come(published), "", "")).map_err(|e| s.naming_unchecked(e, &c.can.manifest, &target, now))?;
     Ok(c)
 }
 
