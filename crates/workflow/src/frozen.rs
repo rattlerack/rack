@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use rack_failure::{Code, Error, Result};
 use rack_project::{Ended, Library, OUT, Project, Purpose, Work, Workspace, library};
-use rack_registry::{Catalogs, Mode, Release};
+use rack_registry::{Catalogs, Fit, Mode, Release, Running};
 use rack_schema::{CanRecord, Lock, LockedCan, Time, format_time};
 use rack_toolchain::{Installed, Manager};
 use rack_transport::Held;
@@ -23,7 +23,7 @@ use rack_bazel::LibraryProofs;
 use crate::proofs::{Counts, Report, Reusing, counts_of, takes_results};
 use crate::reach::Reach;
 use crate::rounds::{Round, SoFar, at_once, not_built, rounds, rounds_of_tests, say};
-use crate::without::NotProved;
+use crate::without::{CheckedWith, NotProved};
 use crate::staged::{Staged, StagedRun, build_staged, check_staged, first_artifact, roots, test_staged};
 
 /// A project's frozen inputs, checked: everything a build, test, verify or run reads, from its
@@ -189,7 +189,8 @@ fn prepare_in(e: &Env, pr: &mut Prepared, offline: bool, toolchain: Option<impl 
         pr.leaves_tests = pr.inst().can_leave_tests_out()?;
         crate::scripts::check_toolchain(&pr.p.dir, &pr.w, pr.inst())?;
     }
-    let d = rack_registry::discover(Catalogs { snapshot: &snapshot.parsed, latest: &latest }, &l.toolchain_id, &roots, Mode::ForFrozenLock)?;
+    let platform = e.manager.host.platform();
+    let d = rack_registry::discover(Catalogs { snapshot: &snapshot.parsed, latest: &latest }, &Running::for_user(&l.toolchain_id, &platform), &roots, Mode::ForFrozenLock)?;
     for can in &l.cans {
         let key = rack_registry::key(&can.name, &can.version);
         let Some(r) = d.releases.get(&key) else {
@@ -383,7 +384,7 @@ pub fn fetch(e: &Env, dir: &Path) -> Result<FetchResult> {
     with_prepared(e, dir, &Pick::Here, false, |pr| {
         let step = e.progress.begin("proof results");
         fetch_results(e, pr)?;
-        let none_here = !pr.l.cans.is_empty() && proved_by_registry(e, pr).iter().all(|(_, proved)| proved.here.is_none());
+        let none_here = !pr.l.cans.is_empty() && proved_by_registry(e, pr).iter().all(|can| can.proved.here.is_none());
         step.done(match (crate::proofs::takes_results(&pr.inst().manifest), none_here) {
             (false, _) => takes_none(pr),
             (true, true) => "none: those for this platform are not published yet".into(),
@@ -521,17 +522,28 @@ pub(crate) fn proved(results: Option<&Counts>, not_proved: &[NotProved]) -> Stri
     }
 }
 
-/// Each can of the project, and where the registry says that its proofs passed with the locked toolchain: on this
-/// platform or not, and on which. The latest catalog says it, since a report may come after the lock was made.
-pub(crate) fn proved_by_registry<'a>(e: &Env, pr: &'a Prepared) -> Vec<(&'a CanRecord, Proved<'a>)> {
+/// What the registry says of a can and a toolchain.
+pub(crate) struct ByRegistry<'a> {
+    pub can: &'a CanRecord,
+    /// Where its proofs passed with the toolchain: on this platform or not, and on which.
+    pub proved: Proved<'a>,
+    /// With which toolchain it was checked.
+    pub fit: Fit,
+}
+
+/// Each can of the project, as the registry has it for the locked toolchain. The latest catalog says it, since a report may come after the lock
+/// was made.
+pub(crate) fn proved_by_registry<'a>(e: &Env, pr: &'a Prepared) -> Vec<ByRegistry<'a>> {
     let latest = pr.latest.as_ref().expect("a prepared project holds the latest catalog");
     proved_by(e, latest, &pr.l.toolchain_id, pr.l.cans.iter().map(|can| (can.name.as_str(), can.version.as_str())))
 }
 
 /// The same of these cans, each by its name and version, by a catalog and with a toolchain.
-pub(crate) fn proved_by<'a, 'n>(e: &Env, cat: &'a Catalog, toolchain: &str, cans: impl Iterator<Item = (&'n str, &'n str)>) -> Vec<(&'a CanRecord, Proved<'a>)> {
+pub(crate) fn proved_by<'a, 'n>(e: &Env, cat: &'a Catalog, toolchain: &str, cans: impl Iterator<Item = (&'n str, &'n str)>) -> Vec<ByRegistry<'a>> {
     let platform = e.manager.host.platform();
-    cans.filter_map(|(name, version)| Some((record_of(cat, name, version)?, cat.proved(name, version, toolchain, &platform)))).collect()
+    let running = Running::for_user(toolchain, &platform);
+    let of = |(name, version)| record_of(cat, name, version).map(|can| ByRegistry { can, proved: cat.proved(name, version, toolchain, &platform), fit: running.fit(cat, can) });
+    cans.filter_map(of).collect()
 }
 
 /// Fetches the proof results that the registry publishes for this platform with the project's cans. Those for
@@ -541,7 +553,7 @@ fn fetch_results(e: &Env, pr: &Prepared) -> Result<()> {
         return Ok(());
     }
     let (toolchain, archive, cans) = (&pr.inst().manifest, &pr.inst().record.archive_sha256, proved_by_registry(e, pr));
-    crate::proofs::fetch_published(e, toolchain, archive, cans.into_iter().filter_map(|(can, proved)| Some((can, proved.here?))))
+    crate::proofs::fetch_published(e, toolchain, archive, cans.into_iter().filter_map(|c| Some((c.can, c.proved.here?))))
 }
 
 /// `tincan, hexbite`
@@ -550,16 +562,22 @@ fn names_of(cans: &[NotProved]) -> String {
 }
 
 /// Has a run of `st` leave out the proofs that it need not have: of each can that its members use and that neither the
-/// registry proved for this platform nor this computer. `proved` is what the registry says of the cans of the graph.
-pub(crate) fn leaves_out(e: &Env, inst: &Installed, proved: Vec<(&CanRecord, Proved)>, st: &mut Staged, purpose: Purpose) -> Vec<NotProved> {
+/// registry proved for this platform nor this computer. `by_registry` is what the registry says of the cans of the graph.
+pub(crate) fn leaves_out(e: &Env, inst: &Installed, by_registry: Vec<ByRegistry>, st: &mut Staged, purpose: Purpose) -> Vec<NotProved> {
     let able = crate::proofs::takes_results(&inst.manifest);
     let used = st.cans_used();
     let graph = st.expect.as_deref().unwrap_or_default();
-    let left_out: Vec<NotProved> = proved
+    let left_out: Vec<NotProved> = by_registry
         .into_iter()
-        .filter(|(can, _)| used.contains(&can.name))
-        .filter(|(can, proved)| library(able, purpose, proved.here.is_some(), crate::proofs::proved_here(e, &inst.record.archive_sha256, &can.name, graph)) == Library::Without)
-        .map(|(can, proved)| NotProved { name: can.name.clone(), version: can.version.clone(), platforms: proved.platforms.iter().map(|p| p.to_string()).collect(), tests_alone: !st.within_targets(&can.name) })
+        .filter(|c| used.contains(&c.can.name))
+        .filter(|c| library(able, purpose, c.proved.here.is_some(), crate::proofs::proved_here(e, &inst.record.archive_sha256, &c.can.name, graph)) == Library::Without)
+        .map(|c| NotProved {
+            name: c.can.name.clone(),
+            version: c.can.version.clone(),
+            platforms: c.proved.platforms.iter().map(|p| p.to_string()).collect(),
+            tests_alone: !st.within_targets(&c.can.name),
+            checked_with: c.fit.other().map(|t| t.to_string()),
+        })
         .collect();
     st.without = left_out.iter().map(|can| can.name.clone()).collect();
     left_out
@@ -570,12 +588,15 @@ fn without_here(e: &Env, pr: &Prepared, st: &mut Staged, purpose: Purpose) -> Ve
     leaves_out(e, pr.inst(), proved_by_registry(e, pr), st, purpose)
 }
 
-/// Begins a run that leaves these out: the user is told of each by its name. It fails when a can's own source leaves this
+/// Begins a run that leaves these out: the user is told of each by its name, and by what toolchain it was checked, if it was another than the one that
+/// runs. It fails when a can's own source leaves this
 /// platform out: Rattle builds no such can without its proofs, and would say so late, and of one can alone.
 pub(crate) fn tell_left_out(e: &Env, st: &Staged, left_out: &[NotProved]) -> Result<()> {
     let platform = e.manager.host.platform();
     crate::without::check_targets(st, &platform)?;
-    left_out.iter().for_each(|can| e.progress.warning(can.warning(&platform)));
+    let others: Vec<CheckedWith> = left_out.iter().filter_map(NotProved::as_checked_with).collect();
+    CheckedWith::notes(&others, &st.toolchain.id).into_iter().for_each(|note| e.progress.note(note));
+    left_out.iter().filter(|can| can.checked_with.is_none()).for_each(|can| e.progress.warning(can.warning(&platform)));
     Ok(())
 }
 
@@ -1398,10 +1419,13 @@ fn trust_report(pr: &Prepared, builds: usize, (untested, tests_not_proved): (&[S
     if l.cans.is_empty() {
         b.push_str("None.\n");
     }
-    let snapshot = pr.snapshot.as_ref().expect("a prepared project holds its snapshot");
+    let latest = pr.latest.as_ref().expect("a prepared project holds the latest catalog");
     for can in &l.cans {
-        let report = record_of(snapshot, &can.name, &can.version).and_then(|r| r.proof_report_sha256_by_toolchain.get(&l.toolchain_id).cloned()).unwrap_or_default();
-        b.push_str(&format!("- {}@{}: archive `{}`; publication proof report for toolchain {}: `{report}`\n", can.name, can.version, can.archive_sha256, l.toolchain_id));
+        let proofs = record_of(latest, &can.name, &can.version).map_or_else(String::new, |r| match r.proof_report_sha256_by_toolchain.get(&l.toolchain_id) {
+            Some(report) => format!("publication proof report for toolchain {}: `{report}`", l.toolchain_id),
+            None => format!("the registry has published no proof report for toolchain {}, but for {}", l.toolchain_id, r.supported_toolchains.join(", ")),
+        });
+        b.push_str(&format!("- {}@{}: archive `{}`; {proofs}\n", can.name, can.version, can.archive_sha256));
     }
     if !reach.is_empty() {
         b.push_str("\n## What is not proved on macOS\n\nIn the compiler's words, of each program:\n\n");

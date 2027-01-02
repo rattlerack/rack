@@ -62,7 +62,7 @@ pub use lacks::{Lack, lack, missing_libraries};
 pub use quick::{Quick, Trial, Written};
 pub use reach::Reach;
 pub use trace::{Asked, TRACER, Traced, trace};
-pub use without::{NotProved, PROVE_WHOLE, not_whole};
+pub use without::{CheckedWith, NotProved, PROVE_WHOLE, no_part_of_it, not_whole};
 pub use staged::{Resolution, Staged, StagedRun, build_staged, check_staged, library_outputs, resolve, test_staged};
 
 #[cfg(test)]
@@ -73,6 +73,8 @@ mod doc_test;
 mod asking_test;
 #[cfg(test)]
 mod explain_test;
+#[cfg(test)]
+mod fits_test;
 #[cfg(test)]
 mod foreign_test;
 #[cfg(test)]

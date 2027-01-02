@@ -7,8 +7,8 @@ use rack_failure::{Code, Error};
 use rack_model::catalog::UseVerdict;
 use rack_model::project as versions_of;
 use rack_model::selection as formal;
-use rack_registry::{Catalogs, Mode, RootMember, Roots, discover, select};
-use rack_schema::{Archive, CanRecord, Payload, Status, Time, version::bare};
+use rack_registry::{Catalogs, Mode, RootMember, Roots, Running, discover, select};
+use rack_schema::{Archive, CanRecord, Payload, Status, Time, ToolchainRecord, version::bare};
 
 mod go_rand;
 mod versions;
@@ -16,6 +16,27 @@ use go_rand::Pcg;
 use versions::model_of;
 
 const TOOLCHAIN: &str = "0.1.0";
+const OTHER: &str = "0.9.0";
+
+/// A catalog lists every toolchain that it says a release was checked with.
+fn toolchain(id: &str) -> ToolchainRecord {
+    ToolchainRecord {
+        id: id.into(),
+        toolchain_module_version: id.into(),
+        target: String::new(),
+        source_repo: String::new(),
+        source_commit: String::new(),
+        patch_set_sha256: String::new(),
+        deps_lock_sha256: String::new(),
+        bazel_version: String::new(),
+        compiler_sha256: String::new(),
+        archive: Archive { url: String::new(), sha256: String::new(), size_bytes: 1 },
+        status: Status::Active,
+        created_at: Time::now(),
+        proof_report_sha256: String::new(),
+        notes: String::new(),
+    }
+}
 
 type Asks = BTreeMap<String, String>;
 
@@ -34,7 +55,7 @@ fn release(name: &str, version: &str, state: Status, fits: bool, asks: &Asks) ->
         source_commit: String::new(),
         source_path: ".".into(),
         reviewed: true,
-        supported_toolchains: vec![if fits { TOOLCHAIN } else { "0.9.0" }.into()],
+        supported_toolchains: vec![if fits { TOOLCHAIN } else { OTHER }.into()],
         proof_report_sha256_by_toolchain: BTreeMap::new(),
         proof_report_url_by_toolchain: BTreeMap::new(),
         state,
@@ -52,14 +73,14 @@ type Own = (String, String, Asks);
 
 /// What rack and the model make of these releases for the crates at hand, which are a workspace's members or a project by itself.
 fn both(releases: &[CanRecord], own: &[Own], members: bool) -> (Result<Vec<String>, Error>, formal::Verdict) {
-    let parsed = Payload { registry_id: String::new(), sequence: 1, issued_at: Time::now(), toolchains: vec![], cans: releases.to_vec(), owners: BTreeMap::new(), previous_payload_sha256: None };
+    let parsed = Payload { registry_id: String::new(), sequence: 1, issued_at: Time::now(), toolchains: vec![toolchain(TOOLCHAIN), toolchain(OTHER)], cans: releases.to_vec(), owners: BTreeMap::new(), previous_payload_sha256: None };
     let catalog = rack_trust::Catalog { envelope: vec![], payload: vec![], parsed, platforms: None, later: vec![] };
     let roots = if members {
         Roots::Members(own.iter().map(|(name, version, asks)| (name.clone(), RootMember { file: format!("{name}/rack.toml"), version: version.clone(), dependencies: asks.clone() })).collect())
     } else {
         Roots::project(&own[0].0, own[0].2.clone())
     };
-    let got = discover(Catalogs { snapshot: &catalog.parsed, latest: &catalog }, TOOLCHAIN, &roots, Mode::ForNewLock).and_then(|d| select(&d, &roots));
+    let got = discover(Catalogs { snapshot: &catalog.parsed, latest: &catalog }, &Running::for_registry(TOOLCHAIN), &roots, Mode::ForNewLock).and_then(|d| select(&d, &roots));
     let model = releases.iter().map(|r| formal::Release {
         name: r.name.clone(),
         version: model_of(&r.version),

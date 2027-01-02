@@ -188,7 +188,7 @@ only now and then, because of time or threads, goes on passing so: --again runs 
 NAME is as rack prints it, such as wire::tests::adds, or a part of that. The same is built
 and proved as without it. rack says which tests ran and how many did not, and fails when
 no test has the name.",
-        result: "{target, tests, notRun, unchangedSince, passed, only, notProved: [{name, version, provedOn}], testsNotProved}, unchangedSince null for tests that ran; in a workspace, members: [{name, target, tests, notRun, unchangedSince}]",
+        result: "{target, tests, notRun, unchangedSince, passed, only, notProved: [{name, version, provedOn}], checkedWith: [{name, version, toolchain}], testsNotProved}, unchangedSince null for tests that ran; in a workspace, members: [{name, target, tests, notRun, unchangedSince}]",
         ..PLAIN
     },
     Command {
@@ -210,7 +210,7 @@ rack prints the path of the program, or of a library crate's compiled interface,
 in rack's cache; `rack path` prints it again. Where the files, the lock, the toolchain,
 the build's options and rack are the same as for the last build, that one is used, and
 rack says so. rack never locks again on its own: a stale lock fails with status 5.",
-        result: "{target, artifactPath, unchangedSince, verdict, reach, toolchain, proofsChecked, proofResults: {proved, taken, imported, published}, notProved: [{name, version, provedOn}], testsNotProved}, unchangedSince null for a new build, reach only of a Mac's program: {target, startsThreads, notes, threadNotes}, threadNotes only of a program that can start threads; in a workspace, members: [{name, target, artifactPath, unchangedSince, verdict, reach}]",
+        result: "{target, artifactPath, unchangedSince, verdict, reach, toolchain, proofsChecked, proofResults: {proved, taken, imported, published}, notProved: [{name, version, provedOn}], checkedWith: [{name, version, toolchain}], testsNotProved}, unchangedSince null for a new build, reach only of a Mac's program: {target, startsThreads, notes, threadNotes}, threadNotes only of a program that can start threads; in a workspace, members: [{name, target, artifactPath, unchangedSince, verdict, reach}]",
         ..PLAIN
     },
     Command {
@@ -370,17 +370,18 @@ digests and addresses.",
         params: &[CANS],
         flags: &[switch("build", "for the project's build script"), switch("test", "for the project's tests alone")],
         what: "add cans to rack.toml as direct dependencies",
-        more: "Each release must be active and checked with the project's toolchain. Another member of
-the workspace is added by its name alone, in the version it has. Nothing is resolved: the
-lock is then stale. rack names each can that this brings to the project whose licence asks
-something of whoever passes on a program made with it, as the GPL and the MPL do.
+        more: "Each release must be active. Of one that the registry checked with another toolchain than
+the project's, rack says with which. Another member of the workspace is added by its name
+alone, in the version it has. Nothing is resolved: the lock is then stale. rack names each
+can that this brings to the project whose licence asks something of whoever passes on a
+program made with it, as the GPL and the MPL do.
 
 With --build they go to [build-dependencies], for the build script, build.rt. The crate
 itself has only those that [dependencies] names too.
 
 With --test they go to [test-dependencies]. The tests can use them and the crate itself
 cannot, and whoever uses the crate neither fetches nor proves them.",
-        result: "{name, minimum, license, lockStale, licencesThatAsk: [{name, version, license, asking, unknown}]} for one can, {cans: [{name, minimum, license}], lockStale, licencesThatAsk} for several",
+        result: "{name, minimum, license, lockStale, licencesThatAsk: [{name, version, license, asking, unknown}], checkedWith: [{name, version, toolchain}]} for one can, {cans: [{name, minimum, license}], lockStale, licencesThatAsk, checkedWith} for several",
         ..PLAIN
     },
     Command {
@@ -412,7 +413,7 @@ writes rack.lock and the generated MODULE.bazel and BUILD.bazel, together or not
 A BUILD.bazel that was edited by hand is not replaced: rack names what it says that rack
 does not take over, with what to do about each. With --regenerate it is replaced, and the
 same is told as notes.",
-        result: "{toolchain, catalogSequence, cans: [{name, version, sha256}], lockSha256, notTaken: [{file, line, name, why}]}",
+        result: "{toolchain, catalogSequence, cans: [{name, version, sha256}], lockSha256, checkedWith: [{name, version, toolchain}], notTaken: [{file, line, name, why}]}",
         ..PLAIN
     },
     Command {
@@ -466,7 +467,7 @@ The registry's signed proof results are taken where they are of the very same so
 What this computer lacks of what the program needs is told before anything is built.
 
 --list needs no network: it says what is newer or withdrawn by the catalog last fetched.",
-        result: "{name, version, toolchain, command, otherCommands, installed, replaced, proofsChecked, notProved: [{name, version, provedOn}], provedHere, foreign, system, profile, proofResults, onPath}; with --list, {programs: [{name, version, toolchain, project, command, otherCommands, system, state, provedHere, notProved, foreign, newer, withdrawn: [{what, state, reason}]}], catalogSequence}",
+        result: "{name, version, toolchain, command, otherCommands, installed, replaced, proofsChecked, notProved: [{name, version, provedOn}], checkedWith: [{name, version, toolchain}], provedHere, foreign, system, profile, proofResults, onPath}; with --list, {programs: [{name, version, toolchain, project, command, otherCommands, system, state, provedHere, notProved, foreign, newer, withdrawn: [{what, state, reason}]}], catalogSequence}",
         ..PLAIN
     },
     Command {

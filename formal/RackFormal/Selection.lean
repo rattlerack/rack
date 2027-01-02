@@ -34,7 +34,7 @@ structure Release where
   version : Version
   /-- Whether it may be used for what is resolved, by `Rack.Catalog.usable`. -/
   use : UseVerdict
-  /-- Whether it was checked with the project's toolchain. -/
+  /-- Whether whoever asks may use it with the toolchain that runs, by `Rack.Fits.taken`. -/
   fits : Bool
   /-- What it asks for where it is read from the registry. -/
   dependencies : List Request

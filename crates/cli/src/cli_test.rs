@@ -1287,20 +1287,26 @@ fn test_a_licence_that_asks_something_is_said() {
 #[test]
 fn the_versions_to_choose_from_begin_with_the_one_that_cargo_takes() {
     let f = Fixture::new("cli-versions");
-    let mut cat = f.serve(&[("0.1.0", Status::Active)]);
+    let mut cat = f.serve(&[("0.1.0", Status::Active), ("0.0.9", Status::Active), ("0.3.0", Status::Active)]);
     let base = rack_registrytest::fixtures("0.1.0", "0.1.0").remove(0);
+    // A version, and the toolchain that checked it, where that is not 0.1.0.
     let offered = |cat: &mut Catalog, versions: &[&str], current: Option<&str>| {
-        let libraries: Vec<_> = versions.iter().map(|v| rack_registrytest::Library { name: "wire".into(), version: v.to_string(), ..base.clone() }).collect();
+        let of = |v: &&str| v.split_once(' ').map_or((v.to_string(), "0.1.0".to_string()), |(v, t)| (v.into(), t.into()));
+        let libraries: Vec<_> = versions.iter().map(of).map(|(version, t)| rack_registrytest::Library { name: "wire".into(), version, toolchains: vec![t], ..base.clone() }).collect();
         cat.cans = rack_registrytest::publish(None, &libraries, cat.issued).unwrap();
-        let mut payload = rack_schema::Payload::parse(&Catalog { cans: vec![], ..cat.clone() }.payload()).unwrap();
-        payload.cans = cat.cans.clone();
-        crate::discover::versions(&payload, "wire", "0.1.0", current).into_iter().map(|c| format!("{} {}", c.value, c.what).trim().to_string()).collect::<Vec<_>>()
+        let mut parsed = rack_schema::Payload::parse(&Catalog { cans: vec![], ..cat.clone() }.payload()).unwrap();
+        parsed.cans = cat.cans.clone();
+        let cat = rack_trust::Catalog { envelope: vec![], payload: vec![], parsed, platforms: None, later: vec![] };
+        crate::discover::versions(&cat, "wire", &rack_registry::Running::for_user("0.1.0", "linux-x86_64"), current).into_iter().map(|c| format!("{} {}", c.value, c.what).trim().to_string()).collect::<Vec<_>>()
     };
     let all = ["1.0.0", "1.1.0-rc.1", "1.1.0-rc.2", "0.9.0"];
     assert_eq!(offered(&mut cat, &all, None), ["1.0.0 the newest", "0.9.0", "1.1.0-rc.2 a pre-release", "1.1.0-rc.1 a pre-release"]);
     assert_eq!(offered(&mut cat, &all, Some("0.9.0")), ["0.9.0 the newest", "1.0.0", "1.1.0-rc.2 a pre-release", "1.1.0-rc.1 a pre-release"]);
     assert_eq!(offered(&mut cat, &all, Some("1.1.0-rc.1")), ["1.1.0-rc.2 the newest, a pre-release", "1.0.0", "0.9.0", "1.1.0-rc.1 a pre-release"]);
     assert_eq!(offered(&mut cat, &["0.1.0-preview.9", "0.1.0-preview.23"], None), ["0.1.0-preview.23 the newest, a pre-release", "0.1.0-preview.9 a pre-release"]);
+    // One that an older toolchain or this one checked comes before one of a newer, and each says which toolchain that was.
+    assert_eq!(offered(&mut cat, &["1.0.0", "1.1.0 0.0.9", "1.2.0 0.3.0"], None), ["1.1.0 the newest that toolchain 0.1.0 or an older one checked, checked with toolchain 0.0.9", "1.2.0 checked with toolchain 0.3.0", "1.0.0"]);
+    assert_eq!(offered(&mut cat, &["1.1.0 0.3.0", "1.2.0 0.3.0"], None), ["1.2.0 the newest, checked with toolchain 0.3.0", "1.1.0 checked with toolchain 0.3.0"]);
 }
 
 // A can of a later kind is told of by the rack that it needs, by whichever command meets it, and nothing is made or changed for it.

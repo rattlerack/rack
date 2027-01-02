@@ -112,6 +112,23 @@ save `rack build` work, but do not end the warning: rack cannot tell from them t
 
 With a toolchain whose rules cannot take results, nothing is left out: every build proves the cans too.
 
+## A can that was checked with another toolchain
+
+The registry checks each can with one toolchain or several. Your project may use a can that was checked with others than its own, older or newer. rack says it
+when you add the can, in `rack lock`, and where a build or a test leaves its proofs out:
+
+```text
+almanac 0.5.92 was checked with toolchain 0.33.440, and you're running 0.40.2
+```
+
+It is information, and the command goes on as always. The can's proofs hold as they were checked, with the toolchain that the line names. Your toolchain compiles the can, and proves your own code
+against what its contracts promise, but has not proved the can itself. So a program that uses it is not proved as a whole with your toolchain yet, and
+the end of the build says which proofs were no part of it. `rack verify` proves them here with your toolchain, as for [a can without published
+proofs](#a-can-without-published-proofs). The line also goes, with no new lock, once the registry has checked the can with your toolchain.
+
+With `--json` these cans are in `checkedWith`, each with the nearest toolchain that it was checked with. A can that was checked only with a toolchain that
+was revoked since is refused: no check of it counts.
+
 ## Programs that call C
 
 A program may call [functions of C](../reference/cli.md#foreign-code). No proof looks at that code. Rattle proves the program as if each function kept the contract that its `extern`

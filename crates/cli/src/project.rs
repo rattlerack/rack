@@ -227,7 +227,8 @@ fn requirements(s: &Session, what: &str, none: &str, names: impl FnOnce(&Near) -
         given.push(s.part("cans", what, false, none, Near::read(s).and_then(|n| names(&n)))?);
     }
     let near = Near::read(s)?;
-    let toolchain = &near.here.manifest.toolchain;
+    let platform = s.manager()?.host.platform();
+    let running = rack_registry::Running::for_user(&near.here.manifest.toolchain, &platform);
     // An update starts from the version that is asked for now.
     let current = if s.line.command.name == "update" { near.here.manifest.asks(rack_schema::ReadFrom::Folder) } else { Default::default() };
     for r in given.iter_mut().filter(|r| !r.contains('@')) {
@@ -237,14 +238,14 @@ fn requirements(s: &Session, what: &str, none: &str, names: impl FnOnce(&Near) -
             continue;
         }
         let all = s.catalog().and_then(|c| {
-            let all: Vec<Choice> = versions(&c.parsed, r, toolchain, current.get(r.as_str()).map(String::as_str)).into_iter().map(|v| Choice { value: format!("{r}@{}", v.value), ..v }).collect();
+            let all: Vec<Choice> = versions(&c, r, &running, current.get(r.as_str()).map(String::as_str)).into_iter().map(|v| Choice { value: format!("{r}@{}", v.value), ..v }).collect();
             // A can may have none but those of a later kind than this rack knows.
             match c.needs_later_rack(r, None).filter(|_| all.is_empty()) {
                 Some(e) => Err(e),
                 None => Ok(all),
             }
         });
-        *r = s.chosen("cans", &format!("the least version of {r}"), true, &format!("no active release of {r} was checked with toolchain {toolchain}"), all)?;
+        *r = s.chosen("cans", &format!("the least version of {r}"), true, &format!("the catalog has no active release of {r} whose check counts"), all)?;
     }
     Ok(given)
 }
@@ -388,6 +389,7 @@ pub(crate) fn project_command(s: &Session) -> Result<Answer> {
             if let J::Obj(fields) = &mut result {
                 let each = asks.iter().map(|(b, a)| J::obj([("name", J::str(&b.name)), ("version", J::str(&b.version)), ("license", J::str(&b.license)), ("asking", J::strs(&a.asking)), ("unknown", J::strs(&a.unknown))]));
                 fields.push(("licencesThatAsk".into(), J::Arr(each.collect())));
+                fields.push(("checkedWith".into(), checked_with_json(&r.checked_with)));
             }
             let said = asks.iter().filter_map(|(b, a)| a.remark(&format!("{} {}", b.name, b.version), &b.license));
             Ok(stale_note(said.fold(Answer::did(result, format!("rack.toml requires {did}")), Answer::more), r.lock_stale))
@@ -489,7 +491,7 @@ fn built(r: &rack_workflow::BuildResult) -> Answer {
         }));
         members
     };
-    let result = results(r.workspace, r.built.iter().map(|b| (&b.name, of(b))), vec![("toolchain", J::str(&r.toolchain)), ("proofsChecked", J::Bool(r.proofs_checked)), ("proofResults", counts_json(r.results)), ("notProved", not_proved_json(&r.not_proved)), ("testsNotProved", J::strs(&r.tests_not_proved))]);
+    let result = results(r.workspace, r.built.iter().map(|b| (&b.name, of(b))), vec![("toolchain", J::str(&r.toolchain)), ("proofsChecked", J::Bool(r.proofs_checked)), ("proofResults", counts_json(r.results)), ("notProved", not_proved_json(&r.not_proved)), ("checkedWith", left_out_json(&r.not_proved)), ("testsNotProved", J::strs(&r.tests_not_proved))]);
     let taken = r.results.as_ref().and_then(|c| taken(c, "rack verify"));
     let names = r.built.iter().filter(|b| b.unchanged_since.is_none()).map(|b| b.name.as_str()).collect::<Vec<_>>().join(", ");
     let without = rack_workflow::without_tests_of(&r.tests_not_proved);
@@ -503,10 +505,13 @@ fn built(r: &rack_workflow::BuildResult) -> Answer {
     let a = taken.into_iter().fold(a, Answer::more);
     let partly: Vec<&str> = r.built.iter().filter(|b| b.verdict == Some(false) && !b.over_foreign).map(|b| b.name.as_str()).collect();
     let a = r.built.iter().filter(|b| b.over_foreign).fold(a, |a, b| a.more(rack_workflow::not_whole_over_foreign(&b.name)));
+    let programs = partly.join(", ");
+    if let Some(said) = rack_workflow::no_part_of_it(&r.not_proved, &r.toolchain, "`rack verify`") {
+        return a.more(if partly.is_empty() { said } else { format!("{said}, and then `rack build` proves {programs} as a whole") });
+    }
     if partly.is_empty() {
         return a;
     }
-    let programs = partly.join(", ");
     // Where something was built, the line above names them.
     a.more(if r.built.iter().any(|b| b.unchanged_since.is_none()) {
         format!("{programs} as a whole is not proved, since those libraries are not: `rack verify` proves them here, and then `rack build` proves the whole")
@@ -524,6 +529,16 @@ pub(crate) fn not_proved_json(cans: &[rack_workflow::NotProved]) -> J {
     J::Arr(cans.iter().map(|c| J::obj([("name", J::str(&c.name)), ("version", J::str(&c.version)), ("provedOn", J::strs(&c.platforms))])).collect())
 }
 
+/// The cans that the registry checked with another toolchain than the one that runs, each with the nearest that it was checked with.
+pub(crate) fn checked_with_json(cans: &[rack_workflow::CheckedWith]) -> J {
+    J::Arr(cans.iter().map(|c| J::obj([("name", J::str(&c.name)), ("version", J::str(&c.version)), ("toolchain", J::str(&c.toolchain))])).collect())
+}
+
+/// Those of them whose proofs were not part of a run.
+pub(crate) fn left_out_json(cans: &[rack_workflow::NotProved]) -> J {
+    checked_with_json(&cans.iter().filter_map(rack_workflow::NotProved::as_checked_with).collect::<Vec<_>>())
+}
+
 /// How many proof steps ran and how many results were taken, or null where none could be.
 pub(crate) fn counts_json(c: Option<rack_workflow::Counts>) -> J {
     let count = |n: usize| J::Int(n as i64);
@@ -534,7 +549,7 @@ pub(crate) fn counts_json(c: Option<rack_workflow::Counts>) -> J {
 fn tested(r: &rack_workflow::TestResult) -> Answer {
     let count = |n: usize| J::Int(n as i64);
     let of = |t: &rack_workflow::Tested| vec![("target", t.target.as_deref().map_or(J::Null, J::str)), ("tests", J::strs(&t.tests)), ("notRun", count(t.left_out)), ("unchangedSince", t.unchanged_since.map_or(J::Null, |at| J::str(rack_schema::format_time(at))))];
-    let result = results(r.workspace, r.tested.iter().map(|t| (&t.name, of(t))), vec![("passed", J::Bool(r.passed)), ("only", J::opt(&r.only)), ("notProved", not_proved_json(&r.not_proved)), ("testsNotProved", J::strs(&r.tests_not_proved))]);
+    let result = results(r.workspace, r.tested.iter().map(|t| (&t.name, of(t))), vec![("passed", J::Bool(r.passed)), ("only", J::opt(&r.only)), ("notProved", not_proved_json(&r.not_proved)), ("checkedWith", left_out_json(&r.not_proved)), ("testsNotProved", J::strs(&r.tests_not_proved))]);
     let of_one = |t: &rack_workflow::Tested| {
         let (ran, all) = (t.tests.len(), t.tests.len() + t.left_out);
         let count = if r.only.is_some() { format!("{ran} of {all}") } else { ran.to_string() };
@@ -601,7 +616,7 @@ fn lock(s: &Session, e: &Env, dir: &Path, opts: LockOptions) -> Result<Answer> {
         let digest = if s.verbose() { format!("  {}", p.sha256) } else { String::new() };
         text.push_str(&format!("{}@{}{digest}\n", p.name, p.version));
     }
-    let result = J::obj([("toolchain", J::str(&r.toolchain)), ("catalogSequence", J::Int(r.catalog_sequence)), ("cans", refs_json(&r.cans)), ("lockSha256", J::str(&r.lock_sha256)), ("notTaken", not_taken(&r.not_taken))]);
+    let result = J::obj([("toolchain", J::str(&r.toolchain)), ("catalogSequence", J::Int(r.catalog_sequence)), ("cans", refs_json(&r.cans)), ("lockSha256", J::str(&r.lock_sha256)), ("checkedWith", checked_with_json(&r.checked_with)), ("notTaken", not_taken(&r.not_taken))]);
     let a = Answer::did(result, format!("locked {} can(s) from catalog {} for toolchain {}", r.cans.len(), r.catalog_sequence, r.toolchain)).text(text);
     Ok(if s.verbose() { a.more(format!("rack.lock sha256 {}", r.lock_sha256)) } else { a })
 }
@@ -1109,7 +1124,7 @@ mod tests {
     fn a_build_without_a_librarys_proofs_says_so_and_what_to_do() {
         let of = |verdict, unchanged_since: Option<rack_schema::Time>| {
             let app = rack_workflow::Built { name: "app".into(), target: "//:app".into(), artifact_path: "/h/out/app".into(), unchanged_since, reach: None, verdict, over_foreign: false };
-            let wire = rack_workflow::NotProved { name: "wire".into(), version: "1.0.0".into(), platforms: vec!["linux-x86_64".into()], tests_alone: false };
+            let wire = rack_workflow::NotProved { name: "wire".into(), version: "1.0.0".into(), platforms: vec!["linux-x86_64".into()], tests_alone: false, checked_with: None };
             let a = built(&rack_workflow::BuildResult { workspace: false, built: vec![app], toolchain: "0.1.0".into(), proofs_checked: false, not_proved: vec![wire], tests_not_proved: vec![], results: None });
             assert_eq!(a.did.as_deref() == Some("built app: your own proofs are checked, not those of wire"), unchanged_since.is_none());
             (a.more, String::from_utf8(a.result.encode()).unwrap())

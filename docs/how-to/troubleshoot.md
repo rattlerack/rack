@@ -137,9 +137,9 @@ your versions and prints where they are. They are never cleared. Before you do, 
 ## RESOLUTION (exit 5)
 
 The graph cannot be resolved: a can or version does not exist, a minimum version is yanked or
-not checked with your toolchain, two cans need different major versions of a third, or the graph has a
+was checked only with a toolchain that was revoked since, two cans need different major versions of a third, or the graph has a
 cycle or passes 256 cans. The message names the can. Change the minimum (`rack update`), or
-choose a version `rack info NAME` lists as active for your toolchain.
+choose a version that `rack info NAME` lists as active.
 
 "NAME is the project itself: no can that it uses may need it": a can that you use needs a can with your project's name. Give your project another
 name, or do without that can.

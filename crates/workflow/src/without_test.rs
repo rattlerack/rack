@@ -18,15 +18,15 @@ const STEPS: [&str; 3] = ["contracts", "theorem", "typing"];
 
 /// One run of Bazel: its command line, and what the stage's packages say.
 #[derive(Clone, Debug)]
-struct Ran {
-    line: String,
+pub(crate) struct Ran {
+    pub line: String,
     build: String,
     /// The package that asks for the project's own proofs, where there is one.
     own: Option<String>,
 }
 
 #[derive(Clone, Default)]
-struct Played(Arc<Mutex<Vec<Ran>>>);
+pub(crate) struct Played(pub Arc<Mutex<Vec<Ran>>>);
 
 impl Confine for Played {
     fn run(&self, _: &Cancel, spec: &Spec) -> Result<RunResult> {
@@ -107,7 +107,7 @@ fn a_library_with_no_proofs_here_is_a_warning() {
     let (built, ran, said) = on(&p, |e| build(e, &p.dir, &Pick::Here, false).unwrap());
     assert_eq!(said.matches(WARNING).count(), 1, "{said}");
     assert!(said.contains("your own proofs checked, not those of wire"), "{said}");
-    assert_eq!(built.not_proved, [NotProved { name: "wire".into(), version: "1.0.0".into(), platforms: vec!["linux-x86_64".into()], tests_alone: false }]);
+    assert_eq!(built.not_proved, [NotProved { name: "wire".into(), version: "1.0.0".into(), platforms: vec!["linux-x86_64".into()], tests_alone: false, checked_with: None }]);
     assert!(!built.proofs_checked && built.built[0].verdict == Some(false) && built.built[0].reach.is_none(), "{built:?}");
     assert!(built.built[0].artifact_path.ends_with("out/app") && built.built[0].artifact_path.is_file(), "{built:?}");
     let [ran] = &ran[..] else { panic!("{ran:?}") };
@@ -243,7 +243,7 @@ fn a_program_whose_library_has_no_proofs_here_is_installed_with_a_warning() {
     let (r, ran, said) = with(InstallOptions::default());
     assert_eq!(said.matches(WARNING).count(), 1, "{said}");
     assert!(said.contains("your own proofs checked, not those of wire") && r.installed && !r.proved, "{r:?} {said}");
-    assert_eq!(r.not_proved, [NotProved { name: "wire".into(), version: "1.0.0".into(), platforms: vec!["linux-x86_64".into()], tests_alone: false }]);
+    assert_eq!(r.not_proved, [NotProved { name: "wire".into(), version: "1.0.0".into(), platforms: vec!["linux-x86_64".into()], tests_alone: false, checked_with: None }]);
     assert_eq!(ran.iter().map(|r| r.line.as_str()).collect::<Vec<_>>(), ["build --norun_validations //.rack/own:framed //:framed.unproved"]);
     assert!(r.command.ends_with("bin/framed") && r.command.is_file(), "{r:?}");
 
@@ -299,7 +299,7 @@ fn a_projects_program_is_installed_by_the_same_rule() {
 #[test]
 fn a_can_of_the_tests_with_no_proofs_here_costs_the_program_no_verdict() {
     let p = MacProject::of_tests("pub fn f() {}\n", &[]);
-    let of_tests = NotProved { name: "wire".into(), version: "1.0.0".into(), platforms: vec!["linux-x86_64".into()], tests_alone: true };
+    let of_tests = NotProved { name: "wire".into(), version: "1.0.0".into(), platforms: vec!["linux-x86_64".into()], tests_alone: true, checked_with: None };
     let warning = format!("{WARNING}. Only your tests use it");
     let (built, ran, said) = on(&p, |e| build(e, &p.dir, &Pick::Here, false).unwrap());
     assert_eq!(said.matches(&warning).count(), 1, "{said}");

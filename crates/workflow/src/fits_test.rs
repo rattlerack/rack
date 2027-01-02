@@ -1,0 +1,146 @@
+//! A can that the registry checked with another toolchain than the project's is taken, and said so: as news, in the same words whichever toolchain is
+//! newer, and with nothing called proved that was not. Bazel is played here, as in without_test.
+
+use std::path::{Path, PathBuf};
+
+use rack_bazel::Confine;
+use rack_failure::Code;
+use rack_registrytest::Library;
+use rack_schema::Status;
+
+use crate::without_test::{Played, Ran};
+use crate::workflow_test::{Fixture, want_code};
+use crate::*;
+
+const OLD: &str = "0.1.0";
+const NEW: &str = "0.9.0";
+
+fn library(name: &str, below: &[(&str, &str)], toolchains: &[&str]) -> Library {
+    Library::new(name, "1.0.0", below, "pub fn f() {}\n".into(), toolchains)
+}
+
+/// What a command gives, the runs of Bazel and what rack said.
+fn on<T>(f: &Fixture, run: impl Fn(&Env) -> T) -> (T, Vec<Ran>, String) {
+    f.progress.lock().unwrap().clear();
+    let played = Played::default();
+    let sandbox = || Ok(Box::new(played.clone()) as Box<dyn Confine>);
+    let result = run(&Env { sandbox: &sandbox, ..f.env() });
+    let ran = played.0.lock().unwrap().clone();
+    (result, ran, f.said())
+}
+
+/// A project for `running` that uses wire, which `checked` alone checked, and is locked.
+fn project(running: &str, checked: &str) -> (Fixture, PathBuf) {
+    let f = Fixture::with_two_that_take_results();
+    f.publish(&[library("wire", &[], &[checked])]);
+    let dir = f.project_with("app", "bin", running);
+    add(&f.env(), &dir, &["wire@1.0.0".into()], Table::Crate).unwrap();
+    lock(&f.env(), &dir, &LockOptions::default()).unwrap();
+    (f, dir)
+}
+
+fn note(running: &str, checked: &str) -> String {
+    format!("wire 1.0.0 was checked with toolchain {checked}, and you're running {running}\n")
+}
+
+fn wire(checked: &str) -> CheckedWith {
+    CheckedWith { name: "wire".into(), version: "1.0.0".into(), toolchain: checked.into() }
+}
+
+fn built_by(f: &Fixture, dir: &Path) -> (BuildResult, Vec<Ran>, String) {
+    on(f, |e| build(e, dir, &Pick::Here, false).unwrap())
+}
+
+#[test]
+fn a_can_that_another_toolchain_checked_is_taken_with_a_note() {
+    for (running, checked) in [(NEW, OLD), (OLD, NEW)] {
+        let f = Fixture::with_two_that_take_results();
+        f.publish(&[library("wire", &[], &[checked]), library("frame", &[("wire", "1.0.0")], &[checked])]);
+        let dir = f.project_with("app", "bin", running);
+        let note = note(running, checked);
+
+        let (added, _, said) = on(&f, |e| add(e, &dir, &["wire@1.0.0".into()], Table::Crate).unwrap());
+        assert_eq!((added.checked_with, said.matches(&note).count()), (vec![wire(checked)], 1), "{said}");
+        let (locked, _, said) = on(&f, |e| lock(e, &dir, &LockOptions::default()).unwrap());
+        assert_eq!((locked.checked_with, said.matches(&note).count()), (vec![wire(checked)], 1), "{said}");
+
+        for again in [false, true] {
+            let (built, ran, said) = built_by(&f, &dir);
+            // Nothing is called proved that was not, and it is no warning.
+            assert!(!built.proofs_checked && built.built[0].verdict == Some(false), "{built:?}");
+            assert_eq!(built.not_proved, [NotProved { name: "wire".into(), version: "1.0.0".into(), platforms: vec![], tests_alone: false, checked_with: Some(checked.into()) }]);
+            assert!(!said.contains("warning:"), "{said}");
+            assert_eq!((ran.len(), said.matches(&note).count()), if again { (0, 0) } else { (1, 1) }, "{said}");
+        }
+        let (tested, _, said) = on(&f, |e| test(e, &dir, &Pick::Here, false, None, false).unwrap());
+        assert!(tested.passed && tested.not_proved[0].checked_with.as_deref() == Some(checked) && said.matches(&note).count() == 1 && !said.contains("warning:"), "{said}");
+
+        // Those with the same story share a line.
+        let (added, _, said) = on(&f, |e| add(e, &dir, &["frame@1.0.0".into()], Table::Crate).unwrap());
+        assert_eq!(added.checked_with.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["frame"], "wire was there already");
+        assert!(said.contains(&format!("\nframe 1.0.0 was checked with toolchain {checked}, and you're running {running}\n")), "{said}");
+        let (_, _, said) = on(&f, |e| lock(e, &dir, &LockOptions::default()).unwrap());
+        assert!(said.contains(&format!("\n2 crates were checked with toolchain {checked}, and you're running {running}: frame, wire\n")), "{said}");
+    }
+}
+
+// What this computer proved with the project's toolchain is news no more, and what the registry checks with it later neither, with no new lock.
+#[test]
+fn the_note_goes_once_the_can_is_proved_with_the_projects_toolchain() {
+    for (running, checked) in [(NEW, OLD), (OLD, NEW)] {
+        let (f, dir) = project(running, checked);
+        built_by(&f, &dir);
+        let (verified, ran, said) = on(&f, |e| verify(e, &dir, &Pick::Here, false, None).unwrap());
+        assert!(verified.proofs_checked && ran[0].line == "build //:app //:app_test" && !said.contains("was checked with"), "{said}");
+        let report = std::fs::read_to_string(&verified.trust_report_path).unwrap();
+        assert!(report.contains(&format!("the registry has published no proof report for toolchain {running}, but for {checked}\n")), "{report}");
+        let (built, _, said) = built_by(&f, &dir);
+        assert!(built.proofs_checked && built.built[0].verdict == Some(true) && built.not_proved.is_empty() && !said.contains("was checked with"), "{built:?} {said}");
+        let (locked, _, said) = on(&f, |e| lock(e, &dir, &LockOptions::default()).unwrap());
+        assert!(locked.checked_with.is_empty() && !said.contains("was checked with"), "{said}");
+    }
+}
+
+#[test]
+fn the_registrys_own_check_with_the_projects_toolchain_ends_the_note_without_a_new_lock() {
+    let (f, dir) = project(NEW, OLD);
+    assert!(!built_by(&f, &dir).0.proofs_checked);
+    let before = std::fs::read(dir.join(rack_project::LOCK_FILE)).unwrap();
+    let cat = f.published(&[library("wire", &[], &[OLD])]);
+    let mut next = cat.next();
+    let of_both = rack_registrytest::publish(None, &[library("wire", &[], &[OLD, NEW])], cat.issued).unwrap().remove(0);
+    *next.cans.iter_mut().find(|c| c.name == "wire").unwrap() = of_both;
+    next.serve(&f.origin);
+    f.manager.catalog(&f.cancel, false).unwrap();
+    // Offline, since this registry has no results to give with the proofs.
+    let (built, ran, said) = on(&f, |e| build(e, &dir, &Pick::Here, true).unwrap());
+    assert!(built.proofs_checked && built.built[0].verdict == Some(true) && !said.contains("was checked with"), "{built:?} {said}");
+    assert_eq!(ran[0].line, "build //:app");
+    assert_eq!(std::fs::read(dir.join(rack_project::LOCK_FILE)).unwrap(), before);
+}
+
+// A toolchain that was revoked may have let through what it should not have: its check counts for nothing, by name.
+#[test]
+fn a_can_that_only_a_revoked_toolchain_checked_is_refused() {
+    let (f, dir) = project(NEW, OLD);
+    let mut next = f.published(&[library("wire", &[], &[OLD])]).next();
+    next.toolchains.iter_mut().find(|t| t.id == OLD).unwrap().status = Status::Revoked;
+    next.serve(&f.origin);
+    const WHY: &str = "wire@1.0.0 was checked only with toolchain 0.1.0, which was revoked since";
+    let other = f.project_with("other", "bin", NEW);
+    want_code("add", add(&f.env(), &other, &["wire@1.0.0".into()], Table::Crate), Code::Resolution, WHY);
+    want_code("lock", lock(&f.env(), &dir, &LockOptions::default()), Code::Resolution, "wire@1.0.0, which was checked only with toolchain 0.1.0, which was revoked since");
+}
+
+// The registry publishes no can over one that it did not check with the same toolchain, and the can's author hears it here first.
+#[test]
+fn a_can_is_not_prepared_over_one_that_another_toolchain_checked() {
+    for (running, checked) in [(NEW, OLD), (OLD, NEW)] {
+        let f = Fixture::with_two_that_take_results();
+        f.publish(&[library("wire", &[], &[checked])]);
+        let dir = f.project_with("demo_can", "lib", running);
+        add(&f.env(), &dir, &["wire@1.0.0".into()], Table::Crate).unwrap();
+        lock(&f.env(), &dir, &LockOptions::default()).unwrap();
+        want_code(running, can_prepare(&f.env(), &dir, &f.temp("prepared")), Code::Resolution, &format!("wire@1.0.0, which was not checked with toolchain {running} (but with {checked})"));
+    }
+}

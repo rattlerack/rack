@@ -22,10 +22,49 @@ pub struct NotProved {
     pub platforms: Vec<String>,
     /// Only the project's tests use it: what is built does not have it, and is proved without its proofs.
     pub tests_alone: bool,
+    /// The other toolchain that the registry checked it with, where it did not check it with the one that runs.
+    pub checked_with: Option<String>,
+}
+
+/// A can that the registry checked with another toolchain than the one that runs. That is news, and no reason for concern.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CheckedWith {
+    pub name: String,
+    pub version: String,
+    /// The nearest toolchain that it was checked with.
+    pub toolchain: String,
+}
+
+impl CheckedWith {
+    /// That of a can of the catalog, if it is one.
+    pub(crate) fn of(cat: &rack_trust::Catalog, r: &rack_schema::CanRecord, running: &rack_registry::Running) -> Option<CheckedWith> {
+        running.fit(cat, r).other().map(|t| CheckedWith { name: r.name.clone(), version: r.version.clone(), toolchain: t.to_string() })
+    }
+
+    /// What a person is told of such cans, with the toolchain that runs: a line for each toolchain that checked some of them.
+    pub fn notes(all: &[CheckedWith], running: &str) -> Vec<String> {
+        let mut by_toolchain: Vec<(&str, Vec<&CheckedWith>)> = vec![];
+        for can in all {
+            match by_toolchain.iter_mut().find(|(t, _)| *t == can.toolchain) {
+                Some((_, cans)) => cans.push(can),
+                None => by_toolchain.push((&can.toolchain, vec![can])),
+            }
+        }
+        let told = |(toolchain, cans): (&str, Vec<&CheckedWith>)| match cans[..] {
+            [can] => format!("{} {} was checked with toolchain {toolchain}, and you're running {running}", can.name, can.version),
+            _ => format!("{} crates were checked with toolchain {toolchain}, and you're running {running}: {}", cans.len(), cans.iter().map(|c| c.name.as_str()).collect::<Vec<_>>().join(", ")),
+        };
+        by_toolchain.into_iter().map(told).collect()
+    }
 }
 
 impl NotProved {
-    /// What a person is told of it, on `platform`.
+    /// It as a can that another toolchain checked, if it is one.
+    pub fn as_checked_with(&self) -> Option<CheckedWith> {
+        Some(CheckedWith { name: self.name.clone(), version: self.version.clone(), toolchain: self.checked_with.clone()? })
+    }
+
+    /// What a person is told of it, on `platform`, where the registry checked it with the toolchain that runs, but not there.
     pub fn warning(&self, platform: &str) -> String {
         let can = format!("{} {}", self.name, self.version);
         let tests = if self.tests_alone { ". Only your tests use it" } else { "" };
@@ -45,6 +84,14 @@ pub const PROVE_WHOLE: &str = "`rack verify` proves everything here, and then `r
 pub fn not_whole(program: &str, cans: &[NotProved], how: &str) -> String {
     let names: Vec<&str> = cans.iter().filter(|c| !c.tests_alone).map(|c| c.name.as_str()).collect();
     format!("{program} as a whole is not proved, since {} {} not: {how}", names.join(", "), if names.len() == 1 { "is" } else { "are" })
+}
+
+/// What a person is told of a build, by `how` and with the toolchain `running`, whose cans without proofs are all of those that another toolchain
+/// checked: that their proofs were no part of it, and what checks them. None where that is not all there is to say.
+pub fn no_part_of_it(cans: &[NotProved], running: &str, how: &str) -> Option<String> {
+    let names: Vec<&str> = cans.iter().filter(|c| !c.tests_alone).map(|c| c.name.as_str()).collect();
+    let all = cans.iter().filter(|c| !c.tests_alone).all(|c| c.checked_with.is_some());
+    (all && !names.is_empty()).then(|| format!("the proofs of {} were no part of it: {how} checks them with toolchain {running}", names.join(", ")))
 }
 
 /// Refuses a can of programs, unpacked in `dir`, where the source of one leaves this platform out.
@@ -175,7 +222,7 @@ mod tests {
 
     #[test]
     fn a_warning_says_where_a_library_is_proved() {
-        let on = |platforms: &[&str]| NotProved { name: "tincan".into(), version: "0.4.35".into(), platforms: platforms.iter().map(|p| p.to_string()).collect(), tests_alone: false };
+        let on = |platforms: &[&str]| NotProved { name: "tincan".into(), version: "0.4.35".into(), platforms: platforms.iter().map(|p| p.to_string()).collect(), tests_alone: false, checked_with: None };
         assert_eq!(on(&["linux-x86_64"]).warning("macos-arm64"), "tincan 0.4.35: proved on Linux, not yet on macOS");
         assert_eq!(on(&["macos-arm64"]).warning("linux-x86_64"), "tincan 0.4.35: proved on macOS, not yet on Linux");
         assert_eq!(on(&["linux-x86_64", "macos-arm64"]).warning("linux-arm64"), "tincan 0.4.35: proved on Linux and macOS, not yet on linux-arm64");
@@ -183,6 +230,20 @@ mod tests {
         let of_tests = |platforms: &[&str]| NotProved { tests_alone: true, ..on(platforms) }.warning("macos-arm64");
         assert_eq!(of_tests(&["linux-x86_64"]), "tincan 0.4.35: proved on Linux, not yet on macOS. Only your tests use it");
         assert_eq!(of_tests(&[]), "tincan 0.4.35: nobody has published a proof of it, for any platform. Only your tests use it");
+    }
+
+    #[test]
+    fn cans_that_another_toolchain_checked_share_a_note() {
+        let can = |name: &str, toolchain: &str| CheckedWith { name: name.into(), version: "0.5.92".into(), toolchain: toolchain.into() };
+        let notes = |all: &[CheckedWith], running: &str| CheckedWith::notes(all, running);
+        assert_eq!(notes(&[can("almanac", "0.33.440")], "0.40.2"), ["almanac 0.5.92 was checked with toolchain 0.33.440, and you're running 0.40.2"]);
+        // The same words whichever is newer.
+        assert_eq!(notes(&[can("almanac", "0.40.2")], "0.33.440"), ["almanac 0.5.92 was checked with toolchain 0.40.2, and you're running 0.33.440"]);
+        assert_eq!(
+            notes(&[can("almanac", "0.33.440"), can("tincan", "0.27.376"), can("basilisk", "0.33.440")], "0.40.2"),
+            ["2 crates were checked with toolchain 0.33.440, and you're running 0.40.2: almanac, basilisk", "tincan 0.5.92 was checked with toolchain 0.27.376, and you're running 0.40.2"]
+        );
+        assert!(notes(&[], "0.40.2").is_empty());
     }
 
     // What this computer proved of a can counts only for the very graph below it.

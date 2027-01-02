@@ -46,7 +46,7 @@ pub(crate) struct Fixture {
     pub origin: Origin,
     home: Home,
     /// What it serves.
-    catalog: Catalog,
+    pub(crate) catalog: Catalog,
     pub manager: Manager,
     pub cancel: Cancel,
     pub(crate) progress: Arc<Mutex<Vec<u8>>>,
@@ -82,6 +82,11 @@ impl Fixture {
         Fixture::made(Time::now().add(-60), &[], files, &["0.1.0", "0.9.0"])
     }
 
+    /// The fixture whose two toolchains both take proof results.
+    pub fn with_two_that_take_results() -> Fixture {
+        Fixture::made(Time::now().add(-60), &["--define=reuse=off"], &[], &["0.1.0", "0.9.0"])
+    }
+
     /// The fixture with a catalog issued at this time, whose toolchain 0.1.0 has these flags too.
     fn issued(issued: Time, flags: &[&str]) -> Fixture {
         Fixture::made(issued, flags, &[], &[])
@@ -104,7 +109,7 @@ impl Fixture {
                 syn.entries.remove("rattle/library/process/BUILD.bazel");
                 syn.entries.insert("rattle/bazel/rules.bzl".into(), Entry::file("\ndef rattle_library(name, deps = [], test_deps = [], **kwargs):\n    pass\n"));
             }
-            if id == "0.1.0" {
+            if id == "0.1.0" || with.contains(&id) {
                 syn.manifest.bazel.build_flags.extend(flags.iter().map(|f| f.to_string()));
             }
             if with.contains(&id) {
@@ -175,9 +180,15 @@ impl Fixture {
 
     /// Publishes these cans too, in a catalog after the one that was served.
     pub fn publish(&self, cans: &[rack_registrytest::Library]) {
+        self.published(cans);
+    }
+
+    /// The same, and the catalog that is served then.
+    pub fn published(&self, cans: &[rack_registrytest::Library]) -> Catalog {
         let mut next = self.catalog.next();
         next.cans.extend(rack_registrytest::publish(Some(&self.origin), cans, next.issued).unwrap());
         next.serve(&self.origin);
+        next
     }
 
     /// A Mac with nothing installed, and the catalog that is served from now on, whose list has Linux's file of
@@ -220,9 +231,14 @@ impl Fixture {
 
     /// A project of this kind made with the templates.
     pub fn project(&self, name: &str, kind: &str) -> PathBuf {
+        self.project_with(name, kind, "0.1.0")
+    }
+
+    /// The same, for this toolchain.
+    pub fn project_with(&self, name: &str, kind: &str, toolchain: &str) -> PathBuf {
         let parent = self.temp("projects");
         std::fs::create_dir_all(&parent).unwrap();
-        let dir = rack_project::init(&parent, name, kind, &generation_toolchain("0.1.0")).unwrap().path;
+        let dir = rack_project::init(&parent, name, kind, &generation_toolchain(toolchain)).unwrap().path;
         fill_in(&dir);
         dir
     }
@@ -256,7 +272,6 @@ fn test_add_and_remove() {
         ("yanked@1.0.0", Code::Yanked, "superseded"),
         ("revoked@1.0.0", Code::Revoked, "a defect"),
         ("base@1.3.0", Code::Resolution, "no release base@1.3.0"),
-        ("other_toolchain@1.0.0", Code::Resolution, "not checked with toolchain 0.1.0"),
         ("left", Code::InvalidArgument, "NAME@MINIMUM"),
         ("Left@1.0.0", Code::InvalidArgument, "NAME@MINIMUM"),
         ("left@1.0", Code::InvalidArgument, "NAME@MINIMUM"),

@@ -1,8 +1,7 @@
 //! rack search and rack info, on the verified catalog, and what there is to choose of it.
 
 use rack_failure::{Code, Error, Result};
-use rack_registry::{InfoResult, SearchResult};
-use rack_schema::version::{newest, update};
+use rack_registry::{Asker, InfoResult, Offered, Running, SearchResult, proposed, update};
 use rack_schema::{Need, Payload, Status, Version, compare_versions};
 use rack_terminal::{Choice, Paint, Style};
 use rack_trust::Catalog;
@@ -15,24 +14,28 @@ pub(crate) fn cans(p: &Payload) -> Vec<Choice> {
     rack_registry::latest_active(p).into_iter().map(|(name, r)| Choice { value: name.into(), what: format!("{}, {}", r.description, r.version) }).collect()
 }
 
-/// The active releases of a can that were checked with a toolchain. The first is what Cargo would take: the newest that is no pre-release,
-/// or where there is no other the newest pre-release; and for a dependency that is at `current`, the newest that an update takes. The others
-/// follow, releases before pre-releases, and the newer before the older.
-pub(crate) fn versions(p: &Payload, name: &str, toolchain: &str, current: Option<&str>) -> Vec<Choice> {
-    let mut all: Vec<&str> = p.cans.iter().filter(|r| r.name == name && r.state == Status::Active && r.supported_toolchains.iter().any(|s| s == toolchain)).map(|r| r.version.as_str()).collect();
+/// The active releases of a can that a project with this toolchain may take. The first is the one that is proposed: the newest that was checked with this
+/// toolchain or an older one, and a pre-release only where there is no other; and for a dependency that is at `current`, the newest such that
+/// an update takes. The others follow, releases before pre-releases, and the newer before the older. Each says with which toolchain it was
+/// checked, where that is another.
+pub(crate) fn versions(cat: &Catalog, name: &str, running: &Running, current: Option<&str>) -> Vec<Choice> {
+    let active = cat.parsed.cans.iter().filter(|r| r.name == name && r.state == Status::Active);
+    let mut all: Vec<Offered> = active.map(|r| Offered { version: &r.version, fit: running.fit(cat, r) }).filter(|o| Asker::User.takes(&o.fit)).collect();
     let release = |v: &str| Version::of(v).is_release();
-    all.sort_by(|a, b| release(b).cmp(&release(a)).then_with(|| compare_versions(b, a)));
-    let first = current.and_then(|c| update(c, all.iter().copied())).or_else(|| newest(all.iter().copied()));
-    if let Some(at) = first.and_then(|first| all.iter().position(|v| *v == first)) {
+    all.sort_by(|a, b| release(b.version).cmp(&release(a.version)).then_with(|| compare_versions(b.version, a.version)));
+    let first = current.and_then(|c| update(c, &all)).or_else(|| proposed(&all));
+    if let Some(at) = first.and_then(|first| all.iter().position(|o| o.version == first)) {
         all[..=at].rotate_right(1);
     }
-    let what = |i: usize, v: &str| match (i, release(v)) {
-        (0, true) => "the newest",
-        (0, false) => "the newest, a pre-release",
-        (_, true) => "",
-        (_, false) => "a pre-release",
+    let what = |i: usize, o: &Offered| {
+        // The one that is proposed need not be the newest of them all.
+        let passed = all.iter().any(|other| release(other.version) == release(o.version) && compare_versions(other.version, o.version).is_gt() && current.is_none_or(|c| Version::of(other.version).gives(&Version::of(c))));
+        let newest = (i == 0).then(|| if passed { format!("the newest that toolchain {} or an older one checked", running.toolchain) } else { "the newest".to_string() });
+        let kind = (!release(o.version)).then(|| "a pre-release".to_string());
+        let with = o.fit.other().map(|t| format!("checked with toolchain {t}"));
+        [newest, kind, with].into_iter().flatten().collect::<Vec<_>>().join(", ")
     };
-    all.iter().enumerate().map(|(i, v)| Choice { value: v.to_string(), what: what(i, v).into() }).collect()
+    all.iter().enumerate().map(|(i, o)| Choice { value: o.version.to_string(), what: what(i, o) }).collect()
 }
 
 /// The catalog a command shows, telling what one that is offline cannot know.

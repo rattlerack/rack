@@ -7,7 +7,7 @@ use std::time::Duration;
 use rack_bazel::{Confine, Limits};
 use rack_failure::{Code, Error, Result};
 use rack_project::{BUILD_FILE, Generated, GeneratedVerdict, LOCK_FILE, MANIFEST_FILE, MODULE_FILE, Member, NotTaken, Project, Workspace, member_path};
-use rack_registry::{Catalogs, Mode, Release};
+use rack_registry::{Catalogs, Mode, Release, Running};
 use rack_schema::{Lock, LockedCan, LockedMember, Manifest, CanRecord, ToolchainRecord};
 use rack_progress::Progress;
 use rack_toolchain::{Installed, Manager};
@@ -19,6 +19,7 @@ use crate::authored;
 use crate::pick::Open;
 use crate::asking::{Runs, asked, asked_or_kept};
 use crate::staged::Staged;
+use crate::without::CheckedWith;
 
 /// What the consumer commands run with: the user's toolchain store and trust state, the sandbox, and
 /// Bazel's sizing.
@@ -100,6 +101,8 @@ pub struct AddResult {
     /// The cans that this brings to the crate, or to its tests, those that the added ones need among them, by name and
     /// version. One that is there already, or is another member of the workspace, is not among them.
     pub brought: Vec<Brought>,
+    /// Those of them that the registry checked with another toolchain than the project's.
+    pub checked_with: Vec<CheckedWith>,
     pub lock_stale: bool,
 }
 
@@ -159,24 +162,17 @@ pub(crate) fn count_of(n: usize, what: &str) -> String {
     format!("{n} {what}{}", if n == 1 { "" } else { "s" })
 }
 
-/// Go's %v of a list of strings: [a b c].
-pub(crate) fn go_list(items: &[String]) -> String {
-    format!("[{}]", items.join(" "))
-}
-
-/// Checks that the release name@minimum exists, is active and was checked with the toolchain (rack add
+/// Checks that the release name@minimum exists, is active and was checked with a toolchain that lets a user's project take it (rack add
 /// and rack update).
-fn check_release(cat: &Catalog, name: &str, minimum: &str, toolchain_id: &str) -> Result<()> {
+fn check_release(cat: &Catalog, name: &str, minimum: &str, running: &Running) -> Result<()> {
     cat.use_can(name, minimum, Use::Fresh)?;
     let Some(r) = record_of(cat, name, minimum) else {
         return Err(Error::new(Code::Internal, format!("the catalog lists {name}@{minimum} twice over")));
     };
-    if r.supported_toolchains.iter().any(|id| id == toolchain_id) {
-        return Ok(());
+    match running.refuses(r, &running.fit(cat, r)) {
+        None => Ok(()),
+        Some(why) => Err(Error::new(Code::Resolution, format!("{name}@{minimum} {why}")).with("can", format!("{name}@{minimum}")).with("toolchain", running.toolchain)),
     }
-    Err(Error::new(Code::Resolution, format!("{name}@{minimum} was not checked with toolchain {toolchain_id} (it supports {})", go_list(&r.supported_toolchains)))
-        .with("can", format!("{name}@{minimum}"))
-        .with("toolchain", toolchain_id))
 }
 
 /// Whether the lock no longer matches the members' manifests.
@@ -246,13 +242,14 @@ pub enum Table {
 }
 
 /// Makes each name@minimum a direct dependency (rack add), all of them or none: the release must
-/// exist, be active and have been checked with the project's toolchain, or `name` be another member of
+/// exist and be active, or `name` be another member of
 /// the workspace, whose version gives it. The same minimum again changes nothing; another
 /// replaces it. `table` says who it is for. One for the tests alone is refused where the crate itself has it, and the other way
 /// round: which of the two it is is for the author to say. The build script's own table stands apart from both.
 pub fn add(e: &Env, dir: &Path, requirements: &[String], table: Table) -> Result<AddResult> {
     let cans = parse_requirements(requirements)?;
-    let mut brought = std::collections::BTreeMap::new();
+    let platform = e.manager.host.platform();
+    let (mut brought, mut checked_with) = (std::collections::BTreeMap::new(), vec![]);
     let stale = edit_manifests(e, dir, false, &mut |o, m| {
         let mut catalog = None;
         // A can that only a table beside the crate's own had is new to the crate itself.
@@ -283,7 +280,7 @@ pub fn add(e: &Env, dir: &Path, requirements: &[String], table: Table) -> Result
                     catalog = Some(e.manager.catalog(e.cancel, false)?);
                 }
                 let catalog = catalog.as_ref().expect("the catalog just read");
-                check_release(catalog, name, minimum, &m.toolchain)?;
+                check_release(catalog, name, minimum, &Running::for_user(&m.toolchain, &platform))?;
                 // The lock needs its source next, and only that says what kind of crate it is.
                 let r = record_of(catalog, name, minimum).expect("the release just checked");
                 match crate::program::can_kind(e, r, false) {
@@ -305,11 +302,14 @@ pub fn add(e: &Env, dir: &Path, requirements: &[String], table: Table) -> Result
         if let Some(cat) = &catalog {
             let there = reached(cat, before);
             brought.extend(reached(cat, own(m)).into_iter().filter(|(release, _)| !there.contains_key(release)));
+            let running = Running::for_user(&m.toolchain, &platform);
+            checked_with.extend(brought.keys().filter_map(|(name, version)| CheckedWith::of(cat, record_of(cat, name, version)?, &running)));
+            CheckedWith::notes(&checked_with, &m.toolchain).into_iter().for_each(|note| e.progress.note(note));
         }
         Ok(changed)
     })?;
     let brought = brought.into_iter().map(|((name, version), license)| Brought { name, version, license }).collect();
-    Ok(AddResult { cans, brought, lock_stale: stale })
+    Ok(AddResult { cans, brought, checked_with, lock_stale: stale })
 }
 
 /// Removes direct dependencies (rack remove), together, each from every table that has it; a missing one changes nothing. Transitive
@@ -376,6 +376,8 @@ pub struct LockResult {
     pub catalog_sequence: i64,
     pub cans: Vec<CanRef>,
     pub lock_sha256: String,
+    /// The cans that the registry checked with another toolchain than this one, and that this computer did not prove with it.
+    pub checked_with: Vec<CheckedWith>,
     /// What the build files that somebody edited by hand said, and those that rack wrote over them do not.
     pub not_taken: Vec<NotTaken>,
 }
@@ -409,7 +411,7 @@ fn lock_in(e: &Env, o: &Open, opts: &LockOptions) -> Result<LockResult> {
                         return Err(Error::new(Code::InvalidArgument, format!("{name} is not a direct dependency: add it with `rack add {name}@{minimum}`")));
                     }
                     if o.w.by_name(name).is_none() {
-                        check_release(&cat, name, minimum, &m.toolchain)?;
+                        check_release(&cat, name, minimum, &Running::for_user(&m.toolchain, &e.manager.host.platform()))?;
                     }
                     for cans in tables {
                         changed |= cans.insert(name.clone(), minimum.clone()).as_ref() != Some(minimum);
@@ -584,7 +586,12 @@ fn lock_with(e: &Env, p: &Project, w: &Workspace, cat: &Catalog, toolchain_recor
     files.insert(LOCK_FILE.into(), data);
     p.commit(&files)?;
     step.done(LOCK_FILE);
-    Ok(LockResult { toolchain: l.toolchain_id.clone(), catalog_sequence: l.catalog_sequence, cans: refs(&l.cans), lock_sha256: sha, not_taken })
+    let platform = e.manager.host.platform();
+    let running = Running::for_user(&l.toolchain_id, &platform);
+    let others = l.cans.iter().filter(|c| !crate::proofs::proved_here(e, &inst.record.archive_sha256, &c.name, &l.cans));
+    let checked_with: Vec<CheckedWith> = others.filter_map(|c| CheckedWith::of(cat, record_of(cat, &c.name, &c.version)?, &running)).collect();
+    CheckedWith::notes(&checked_with, &l.toolchain_id).into_iter().for_each(|note| e.progress.note(note));
+    Ok(LockResult { toolchain: l.toolchain_id.clone(), catalog_sequence: l.catalog_sequence, cans: refs(&l.cans), lock_sha256: sha, checked_with, not_taken })
 }
 
 /// What is said of a package whose code asks for a feature, by the first place that does, where its rack.toml names none: the compiler takes the
@@ -620,14 +627,17 @@ pub(crate) type Generate<'a> = &'a dyn Fn(&rack_project::CanCode, &BTreeMap<Stri
 pub(crate) fn resolve_lock(e: &Env, p: &Project, mut st: Staged, cat: &Catalog, toolchain_record: &ToolchainRecord, inst: &Installed, for_a_can: bool, generate: Generate) -> Result<Resolved> {
     let (roots, toolchain) = (st.roots(), st.workspace.toolchain().to_string());
     let catalogs = Catalogs { snapshot: &cat.parsed, latest: cat };
+    let platform = e.manager.host.platform();
+    // The registry publishes no can over one that it did not check with the same toolchain.
+    let running = if for_a_can { Running::for_registry(&toolchain) } else { Running::for_user(&toolchain, &platform) };
     let step = e.progress.begin("resolve");
-    let graph = rack_registry::select(&rack_registry::discover(catalogs, &toolchain, &roots, Mode::ForNewLock)?, &roots)?;
+    let graph = rack_registry::select(&rack_registry::discover(catalogs, &running, &roots, Mode::ForNewLock)?, &roots)?;
     step.done(count_of(graph.len(), "can"));
     let (held, cans) = fetch_and_check(e, p, cat, &graph, false)?;
     let locked = (|| {
         crate::links::check_owners(&st.workspace, &cans)?;
         // Which cans have foreign code, only their sources say, and a member's BUILD.bazel names them.
-        st.releases = frozen_releases(&rack_registry::discover(catalogs, &toolchain, &roots, Mode::ForFrozenLock)?);
+        st.releases = frozen_releases(&rack_registry::discover(catalogs, &running, &roots, Mode::ForFrozenLock)?);
         st.cas_dir = Some(held.dir.clone());
         let step = e.progress.begin("libraries");
         e.progress.working_on("asking the compiler which of Rattle's libraries each crate needs");
