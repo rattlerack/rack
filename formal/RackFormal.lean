@@ -12,6 +12,8 @@ import RackFormal.SelfUpdate
 import RackFormal.SelfUpdateLaws
 import RackFormal.Promotions
 import RackFormal.PromotionsLaws
+import RackFormal.Fits
+import RackFormal.FitsLaws
 import RackFormal.Check
 import RackFormal.CheckLaws
 import RackFormal.Workspace
