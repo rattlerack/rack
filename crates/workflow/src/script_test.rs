@@ -385,7 +385,7 @@ fn a_script_that_fails_stops_the_build_and_its_words_are_shown() {
         ("kill -KILL $$", "the build script of app was ended by signal 9", ""),
         ("echo no openssl; kill -ILL $$", "the build script of app panicked", "no openssl"),
         ("kill -TRAP $$", "the build script of app ran out of room", ""),
-        ("ln -s /etc/hostname \"$OUT_DIR/name\"", "left a link in OUT_DIR that leads out of it: name leads to /", ""),
+        ("ln -s /bin/sh \"$OUT_DIR/name\"", "left a link in OUT_DIR that leads out of it: name leads to /", ""),
         ("ln -s nowhere \"$OUT_DIR/name\"", "left a link in OUT_DIR that leads nowhere: name", ""),
         ("mkdir \"$OUT_DIR/in\"; ln -s .. \"$OUT_DIR/in/up\"", "left a link in OUT_DIR that leads to a folder that it lies in: in/up", ""),
         ("mkfifo \"$OUT_DIR/pipe\"", "left something in OUT_DIR that is no file: pipe", ""),
