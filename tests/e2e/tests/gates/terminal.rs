@@ -44,10 +44,13 @@ pub fn a_real_build_is_seen_told_and_cancelled() -> Outcome {
     a.cli(&rack, &work, 0, &["init", "seen", "--kind", "bin"]);
     let project = work.join("seen");
 
-    for (args, step) in [(&["lock"][..], "◐ resolve"), (&["check"], "◐ check"), (&["build"], " of "), (&["test"], " of ")] {
+    // A lock can be over before its steps are drawn.
+    for (args, step) in [(&["lock"][..], None), (&["check"], Some("◐ check")), (&["build"], Some(" of ")), (&["test"], Some(" of "))] {
         let began = Instant::now();
         let mut s = shown(&project, args);
-        s.sees_within(LONG, step).sees_within(LONG, "Ctrl-C cancel");
+        if let Some(step) = step {
+            s.sees_within(LONG, step).sees_within(LONG, "Ctrl-C cancel");
+        }
         let e = s.end_within(LONG);
         println!("rack {}: {:.0?}", args.join(" "), began.elapsed());
         assert!(e.code == 0 && e.given_back && e.screen.iter().any(|l| l.starts_with("✓ ")) && !e.screen.iter().any(|l| l.contains("Ctrl-C cancel")), "{args:?}: {e:?}");
