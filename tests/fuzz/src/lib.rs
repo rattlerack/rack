@@ -4,10 +4,12 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use rack_registrytest::{Catalog, Entry, REGISTRY_ID, SyntheticToolchain, digest, linux_file, pack, record, root, sign};
-use rack_schema::{Envelope, MACOS_ARM64, Manifest, Mode, PlatformFile, PlatformProof, Platforms, Status, Time, canonical, canonical_bytes, parse, parse_https_url, parse_release_url};
+use rack_registrytest::{Catalog, Entry, REGISTRY_ID, SyntheticToolchain, digest, linux_file, pack, promotions_after, record, root, sign};
+use rack_schema::{
+    Envelope, LINUX_X86_64, MACOS_ARM64, Manifest, Mode, PlatformFile, PlatformProof, Platforms, Promotion, Promotions, Status, Time, Value, canonical, canonical_bytes, m, parse, parse_https_url, parse_release_url,
+};
 use rack_transport::{Limits, extract};
-use rack_trust::Store;
+use rack_trust::{Client, Place, Store};
 
 /// When the envelope target's catalog was issued, and the time it is accepted at.
 const ISSUED: Time = Time::from_unix(1_797_811_200);
@@ -18,7 +20,7 @@ pub type Target = (&'static str, fn(&[u8]), Vec<Vec<u8>>);
 
 /// Every target.
 pub fn targets() -> Vec<Target> {
-    vec![("json", json, json_seeds()), ("tar", tar, tar_seeds()), ("envelope", envelope, envelope_seeds()), ("platforms", platforms, platforms_seeds()), ("uri", uri, uri_seeds()), ("manifest", manifest, manifest_seeds())]
+    vec![("json", json, json_seeds()), ("tar", tar, tar_seeds()), ("envelope", envelope, envelope_seeds()), ("platforms", platforms, platforms_seeds()), ("promotions", promotions, promotions_seeds()), ("uri", uri, uri_seeds()), ("manifest", manifest, manifest_seeds())]
 }
 
 /// Any input either fails to parse or has a canonical form that parses back to itself.
@@ -187,6 +189,147 @@ fn platforms_seeds() -> Vec<Vec<u8>> {
     [vec![served.to_vec(), payload, BESIDE.platforms_envelope()], encoded.to_vec()].concat()
 }
 
+/// The catalog that a promotion list is held to, with two toolchains.
+static LISTED: LazyLock<Catalog> = LazyLock::new(|| {
+    let toolchains = ["0.1.0", "0.2.0"].map(|id| {
+        let toolchain = SyntheticToolchain::new(id);
+        record(&toolchain.manifest, &toolchain.archive(), Status::Active, ISSUED)
+    });
+    Catalog { toolchains: toolchains.to_vec(), ..valid_catalog() }
+});
+
+/// The list that was taken before: one toolchain for Linux, taken back, and the other.
+static TAKEN: LazyLock<Promotions> = LazyLock::new(|| {
+    let mut list = LISTED.promotions(&[(LINUX_X86_64, "0.1.0", "0.1.0"), (LINUX_X86_64, "0.2.0", "0.1.0")]);
+    list.promotions[0] = list.promotions[0].take_back("it loses proofs").expect("a reason");
+    list
+});
+
+/// The files of a store that has taken [`LISTED`]: made once, since taking a catalog costs far more than an input's own decisions.
+static LISTED_STORE: LazyLock<Vec<(PathBuf, Vec<u8>)>> = LazyLock::new(|| {
+    let scratch = Scratch::new();
+    let store = Store { root: root(), dir: scratch.0.join("rattlerack"), lock_wait: rack_trust::DEFAULT_LOCK_WAIT };
+    store.accept(&LISTED.envelope(), Some(rack_trust::Lists { platforms: &LISTED.platforms_envelope(), cans: &LISTED.cans_envelope() }), NOW).expect("the target's catalog is taken");
+    let (mut folders, mut files) = (vec![store.dir], vec![]);
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                files.push((path.strip_prefix(&scratch.0).unwrap().to_path_buf(), std::fs::read(&path).unwrap()));
+            }
+        }
+    }
+    files
+});
+
+/// A store that trusts [`LISTED`], with the list that was taken before, if one was.
+fn listed_store(scratch: &Scratch, before: Option<&[u8]>) -> Store {
+    let store = Store { root: root(), dir: scratch.0.join("rattlerack"), lock_wait: rack_trust::DEFAULT_LOCK_WAIT };
+    for (file, bytes) in LISTED_STORE.iter() {
+        let file = scratch.0.join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, bytes).unwrap();
+    }
+    if let Some(before) = before {
+        std::fs::write(store.promotions_path(), before).unwrap();
+    }
+    store
+}
+
+/// A promotion list that parses, written anew, reads back as the same one, with what this rack does not know of it. No list is taken
+/// unless the trusted key signed it, for this registry, and it keeps what the one before it says; a refusal leaves that one in its place.
+/// Whatever is taken, no toolchain is promoted that this rack cannot use, that was taken back, or that has no file for this computer. The
+/// input is tried as the served file and as a payload that the trusted key signed, each as the first list and after another.
+pub fn promotions(data: &[u8]) {
+    if let Ok(list) = Promotions::parse(data) {
+        let written = canonical(&list.value()).expect("a parsed list encodes");
+        assert!(Promotions::parse(&written).as_ref() == Ok(&list), "a promotion list's round trip differs");
+    }
+    let (client, taken) = (Client::this(LINUX_X86_64), sign(payload_of(&TAKEN)));
+    for served in [data.to_vec(), sign(data.to_vec())] {
+        for before in [None, Some(taken.as_slice())] {
+            let scratch = Scratch::new();
+            let store = listed_store(&scratch, before);
+            let kept = || std::fs::read(store.promotions_path()).ok();
+            let Ok(promoted) = store.accept_promotions(&served, &client) else {
+                assert!(kept().as_deref() == before, "a refused promotion list changed what is kept");
+                continue;
+            };
+            let e = Envelope::parse(&served).expect("a list that was taken parses");
+            assert!(rack_trust::verify_signature(&root().public_key, &e.payload, &e.signature) && e.key_id == root().key_id(), "took a promotion list without a valid signature by the trusted key");
+            let list = Promotions::parse(&e.payload).expect("a list that was taken parses");
+            assert!(list.registry_id == REGISTRY_ID && list.catalog_sequence <= LISTED.sequence, "took a promotion list of another registry, or of a later catalog");
+            if before.is_some() {
+                holds_what_was_taken(&list);
+            }
+            if let Some(now) = promoted.current() {
+                assert!(now.platform == LINUX_X86_64 && now.taken_back.is_none() && client.lacks(now).is_none(), "promotes what this computer cannot use: {now:?}");
+                assert!(LISTED.toolchains.iter().any(|t| t.id == now.toolchain), "promotes a toolchain that the catalog does not list: {now:?}");
+                assert!(promoted.place(&now.toolchain) == Place::Promoted, "the promoted toolchain is not said to be: {now:?}");
+            }
+        }
+    }
+}
+
+/// The list is the one that was taken before, or a later one that has each of its promotions in its place, and restores none.
+fn holds_what_was_taken(list: &Promotions) {
+    if list.number == TAKEN.number {
+        assert!(payload_of(list) == payload_of(&TAKEN), "took another list of the same number");
+        return;
+    }
+    assert!(list.number > TAKEN.number, "took an older promotion list");
+    for (i, old) in TAKEN.promotions.iter().enumerate() {
+        let new = list.promotions.get(i).expect("a later list has each promotion");
+        let same = Promotion { taken_back: old.taken_back.clone(), others: old.others.clone(), ..new.clone() } == *old;
+        assert!(same && (old.taken_back.is_none() || new.taken_back == old.taken_back), "took a list that changes a promotion: {new:?}");
+    }
+}
+
+fn payload_of(list: &Promotions) -> Vec<u8> {
+    canonical(&list.value()).expect("a promotion list encodes")
+}
+
+/// The lists that the target takes after [`TAKEN`], or without it: what comes next, by what a later list may do.
+fn later_lists() -> Vec<Promotions> {
+    let next = promotions_after(&TAKEN);
+    let of = |platform: &str, toolchain: &str, rack: &str| Promotion::new(platform, toolchain, rack, ISSUED).expect("a seed promotion");
+    let (mut back, mut more, mut newer) = (next.clone(), next.clone(), next.clone());
+    back.promotions[1] = back.promotions[1].take_back("it is slow").expect("a reason");
+    more.promotions.push(of(LINUX_X86_64, "0.1.0", "0.1.0"));
+    more.promotions.push(Promotion { others: vec![m("seasons", Value::str("four"))], ..of("moon-riscv64", "9.0.0", "0.1.0") });
+    more.others = vec![m("seasons", Value::str("four"))];
+    newer.promotions.push(of(LINUX_X86_64, "0.1.0", "999.0.0"));
+    newer.promotions.push(Promotion { needs: vec!["feathers".into()], ..of(LINUX_X86_64, "0.2.0", "0.1.0") });
+    vec![next, back, more, newer]
+}
+
+/// Lists that the target takes in no case after [`TAKEN`]: each breaks one thing that a later list has to keep.
+fn refused_lists() -> Vec<Promotions> {
+    let next = promotions_after(&TAKEN);
+    let (mut restored, mut dropped, mut changed, mut unlisted) = (next.clone(), next.clone(), next.clone(), next.clone());
+    restored.promotions[0].taken_back = None;
+    dropped.promotions.pop();
+    changed.promotions[1].rack = "0.1.1".into();
+    unlisted.promotions.push(Promotion::new(LINUX_X86_64, "0.3.0", "0.1.0", ISSUED).expect("a seed promotion"));
+    let needs = Promotions { needs: vec!["feathers".into()], ..next.clone() };
+    let elsewhere = Promotions { registry_id: "00000000-0000-4000-8000-000000000000".into(), ..next.clone() };
+    let unchained = Promotions { previous_payload_sha256: Some("0".repeat(64)), ..next.clone() };
+    let same_number = Promotions { issued_at: NOW, ..TAKEN.clone() };
+    let later_catalog = Promotions { catalog_sequence: LISTED.sequence + 1, ..next };
+    vec![restored, dropped, changed, unlisted, needs, elsewhere, unchained, same_number, later_catalog]
+}
+
+fn promotions_seeds() -> Vec<Vec<u8>> {
+    let payloads: Vec<Vec<u8>> = [vec![TAKEN.clone()], later_lists(), refused_lists()].concat().iter().map(payload_of).collect();
+    let served: Vec<Vec<u8>> = payloads.iter().map(|p| sign(p.clone())).collect();
+    // A later list with the signature of the one before it.
+    let (one, other) = (Envelope::parse(&served[0]).expect("a seed parses"), Envelope::parse(&served[1]).expect("a seed parses"));
+    let mixed = canonical(&Envelope { signature: one.signature, ..other }.value()).expect("a seed encodes");
+    [payloads, served, vec![mixed]].concat()
+}
+
 /// An accepted URL is https, has a host, and carries no user information or fragment; a release
 /// URL also has no port and no query.
 pub fn uri(data: &[u8]) {
@@ -252,6 +395,30 @@ mod tests {
         let list = super::BESIDE.platforms_envelope();
         assert!(super::platforms_seeds().contains(&list));
         store.accept(&super::BESIDE.envelope(), Some(rack_trust::Lists { platforms: &list, cans: &super::BESIDE.cans_envelope() }), super::NOW).unwrap();
+    }
+
+    // The promotion lists' target starts from lists that are taken, first and after another, so its inputs reach every decision on one.
+    #[test]
+    fn the_seeds_of_the_promotion_lists_are_taken() {
+        let (seeds, client) = (super::promotions_seeds(), super::Client::this(super::LINUX_X86_64));
+        let taken = super::sign(super::payload_of(&super::TAKEN));
+        assert!(seeds.contains(&taken));
+        let scratch = super::Scratch::new();
+        let first = super::listed_store(&scratch, None);
+        first.accept_promotions(&taken, &client).unwrap();
+        assert_eq!(std::fs::read(first.promotions_path()).unwrap(), taken);
+        for list in super::later_lists() {
+            let served = super::sign(super::payload_of(&list));
+            assert!(seeds.contains(&served));
+            for before in [None, Some(taken.as_slice())] {
+                let scratch = super::Scratch::new();
+                super::listed_store(&scratch, before).accept_promotions(&served, &client).unwrap();
+            }
+        }
+        for list in super::refused_lists() {
+            let scratch = super::Scratch::new();
+            super::listed_store(&scratch, Some(&taken)).accept_promotions(&super::sign(super::payload_of(&list)), &client).unwrap_err();
+        }
     }
 
     // Each target holds of its seeds and of every input a past run failed on (regressions/TARGET/).
