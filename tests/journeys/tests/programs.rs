@@ -52,7 +52,7 @@ fn framed(version: &str) -> Vec<(String, String)> {
 }
 
 fn builds(e: &Ended) -> bool {
-    e.stderr.contains("[5/6] build")
+    e.stderr.contains("[6/7] build")
 }
 
 #[test]

@@ -220,7 +220,7 @@ fn a_download_says_how_far_it_is() {
     let e = s.end();
     assert!(e.code == 0 && e.screen[0].starts_with("✓ installed toolchain 0.2.0 · "), "{:?}", e.screen);
     let e = w.rack("", &["toolchain", "install", "0.2.0"]).terminals(false, false, false).run();
-    assert!(e.stderr.contains("[5/5] install  done: toolchain 0.2.0 was installed from this archive, and is whole"), "{}", e.stderr);
+    assert!(e.stderr.contains("[6/6] install  done: toolchain 0.2.0 was installed from this archive, and is whole"), "{}", e.stderr);
 }
 
 /// The line of a failure that says how to read its log.

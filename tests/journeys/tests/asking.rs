@@ -238,7 +238,7 @@ fn a_program_gives_a_command_as_json() {
         (e.code, last)
     };
     let (code, r) = run(&["--json", "--input", "-", "add"], r#"{"cans":["left@1.0.0","base@1.1.0"]}"#);
-    assert_eq!((code, &r["result"]), (0, &serde_json::json!({ "cans": [{ "name": "left", "minimum": "1.0.0", "license": "Apache-2.0" }, { "name": "base", "minimum": "1.1.0", "license": "Apache-2.0" }], "licencesThatAsk": [], "lockStale": true })));
+    assert_eq!((code, &r["result"]), (0, &serde_json::json!({ "cans": [{ "name": "left", "minimum": "1.0.0", "license": "Apache-2.0" }, { "name": "base", "minimum": "1.1.0", "license": "Apache-2.0" }], "checkedWith": [], "licencesThatAsk": [], "lockStale": true })));
     // All or none.
     let before = w.files("app");
     let (code, r) = run(&["--json", "--input", "-", "add"], r#"{"cans":["right@1.0.0","nothing@1.0.0"]}"#);

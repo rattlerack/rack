@@ -274,7 +274,7 @@ fn requirements(s: &Session, what: &str, none: &str, names: impl FnOnce(&Near) -
             continue;
         }
         let all = s.catalog().and_then(|c| {
-            let all: Vec<Choice> = versions(&c, r, &running, current.get(r.as_str()).map(String::as_str)).into_iter().map(|v| Choice { value: format!("{r}@{}", v.value), ..v }).collect();
+            let all: Vec<Choice> = versions(c, r, &running, current.get(r.as_str()).map(String::as_str)).into_iter().map(|v| Choice { value: format!("{r}@{}", v.value), ..v }).collect();
             // A can may have none but those of a later kind than this rack knows.
             match c.needs_later_rack(r, None).filter(|_| all.is_empty()) {
                 Some(e) => Err(e),
@@ -1106,7 +1106,7 @@ mod tests {
         let (did, more, json) = result(false, vec![of("wire", &["wire::adds"], 4)], Some("adds"));
         assert_eq!(did, "wire: 1 of 5 tests passed, every proof checked");
         assert_eq!(more, ["ran wire::adds", "4 other tests did not run: `rack test` runs them all"]);
-        assert_eq!(json, "{\"target\":\"//:wire_test\",\"tests\":[\"wire::adds\"],\"notRun\":4,\"unchangedSince\":null,\"passed\":true,\"only\":\"adds\",\"notProved\":[],\"testsNotProved\":[]}\n");
+        assert_eq!(json, "{\"target\":\"//:wire_test\",\"tests\":[\"wire::adds\"],\"notRun\":4,\"unchangedSince\":null,\"passed\":true,\"only\":\"adds\",\"notProved\":[],\"checkedWith\":[],\"testsNotProved\":[]}\n");
         let (did, more, _) = result(true, vec![of("wire", &["wire::adds"], 0), of("site", &[], 1)], Some("adds"));
         assert_eq!((did.as_str(), more.len()), ("wire: 1 of 1 test, site: 0 of 1 test passed, every proof checked", 2));
         let (did, more, json) = result(false, vec![of("wire", &["wire::adds", "wire::ends"], 0)], None);
@@ -1167,7 +1167,7 @@ mod tests {
         };
         let (more, json) = of(Some(false), None);
         assert_eq!(more, ["app as a whole is not proved, since those libraries are not: `rack verify` proves them here, and then `rack build` proves the whole"]);
-        assert!(json.contains("\"verdict\":false") && json.ends_with("\"proofsChecked\":false,\"proofResults\":null,\"notProved\":[{\"name\":\"wire\",\"version\":\"1.0.0\",\"provedOn\":[\"linux-x86_64\"]}],\"testsNotProved\":[]}\n"), "{json}");
+        assert!(json.contains("\"verdict\":false") && json.ends_with("\"proofsChecked\":false,\"proofResults\":null,\"notProved\":[{\"name\":\"wire\",\"version\":\"1.0.0\",\"provedOn\":[\"linux-x86_64\"]}],\"checkedWith\":[],\"testsNotProved\":[]}\n"), "{json}");
         // A build that does nothing has no line above that names them.
         let (more, _) = of(Some(false), Some(rack_schema::Time::from_unix(1_700_000_000)));
         assert_eq!(more, ["app as a whole is not proved, since wire is not: `rack verify` proves everything here, and then `rack build` proves the whole"]);
@@ -1218,11 +1218,11 @@ mod tests {
             assert_eq!(a.did.as_deref(), Some("built app, every proof checked"));
             String::from_utf8(a.result.encode()).unwrap()
         };
-        assert_eq!(json(None), "{\"target\":\"//:app\",\"artifactPath\":\"/h/out/app\",\"unchangedSince\":null,\"verdict\":true,\"toolchain\":\"0.1.0\",\"proofsChecked\":true,\"proofResults\":null,\"notProved\":[],\"testsNotProved\":[]}\n");
+        assert_eq!(json(None), "{\"target\":\"//:app\",\"artifactPath\":\"/h/out/app\",\"unchangedSince\":null,\"verdict\":true,\"toolchain\":\"0.1.0\",\"proofsChecked\":true,\"proofResults\":null,\"notProved\":[],\"checkedWith\":[],\"testsNotProved\":[]}\n");
         assert!(json(Some(r#"{"format": 1, "target": "aarch64-macos", "starts_threads": false, "notes": ["whole"]}"#)).contains("\"startsThreads\":false,\"notes\":[\"whole\"]},"));
         assert_eq!(
             json(Some(r#"{"format": 1, "target": "aarch64-macos", "starts_threads": true, "notes": ["whole"], "thread_notes": ["threads"]}"#)),
-            "{\"target\":\"//:app\",\"artifactPath\":\"/h/out/app\",\"unchangedSince\":null,\"verdict\":true,\"reach\":{\"target\":\"aarch64-macos\",\"startsThreads\":true,\"notes\":[\"whole\"],\"threadNotes\":[\"threads\"]},\"toolchain\":\"0.1.0\",\"proofsChecked\":true,\"proofResults\":null,\"notProved\":[],\"testsNotProved\":[]}\n"
+            "{\"target\":\"//:app\",\"artifactPath\":\"/h/out/app\",\"unchangedSince\":null,\"verdict\":true,\"reach\":{\"target\":\"aarch64-macos\",\"startsThreads\":true,\"notes\":[\"whole\"],\"threadNotes\":[\"threads\"]},\"toolchain\":\"0.1.0\",\"proofsChecked\":true,\"proofResults\":null,\"notProved\":[],\"checkedWith\":[],\"testsNotProved\":[]}\n"
         );
     }
 
