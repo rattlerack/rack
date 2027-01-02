@@ -176,6 +176,33 @@ fn news(index: &Index, seen: Option<Seen>) -> Result<Answer> {
     Ok(Answer::shows(J::sorted(vec![("cans".into(), J::Arr(out))]), lines.join("\n") + "\n"))
 }
 
+fn promoted_json(promoted: &[(String, String)]) -> J {
+    J::Arr(promoted.iter().map(|(platform, toolchain)| J::obj([("platform", J::str(platform)), ("toolchain", J::str(toolchain))])).collect())
+}
+
+fn promoted_lines(promoted: &[(String, String)]) -> Vec<String> {
+    promoted.iter().map(|(platform, toolchain)| format!("toolchain {toolchain} is promoted for {platform}")).collect()
+}
+
+/// Writes the payload of the next promotion list.
+fn promote(s: &State, opts: &Opts, first: bool, now: Time) -> Result<Answer> {
+    let (toolchain, platform, rack, reason) = (opts.text("toolchain"), opts.text("platform"), opts.text("rack"), opts.text("take-back"));
+    let wrong = |why: &str| Err(Error::new(Code::InvalidArgument, why));
+    let change = match (first, platform.is_empty(), rack.is_empty(), reason.is_empty()) {
+        (true, true, false, true) => rack_publish::PromotionChange::First { last: &toolchain, rack: &rack },
+        (true, ..) => return wrong("--first goes with --toolchain, the last one of the list, and --rack, the oldest rack that can use them, and with nothing else"),
+        (false, true, ..) => return wrong("--platform is missing: a toolchain is promoted for each platform by itself"),
+        (false, _, false, true) => rack_publish::PromotionChange::Promote { toolchain: &toolchain, platform: &platform, rack: &rack },
+        (false, _, true, false) => rack_publish::PromotionChange::TakeBack { toolchain: &toolchain, platform: &platform, reason: &reason },
+        (false, _, same, _) => return wrong(if same { "give --rack, the oldest rack that can use the toolchain, or --take-back and why" } else { "--rack and --take-back exclude each other" }),
+    };
+    let out = opts.path("out");
+    let made = rack_publish::make_promotions(s, &change, now, out)?;
+    let result = J::obj([("number", J::Int(made.number)), ("payloadPath", J::str(shown(out))), ("sha256", J::str(rack_project::sha256(&made.payload))), ("promoted", promoted_json(&made.promoted))]);
+    let a = Answer::did(result, format!("wrote the payload of promotion list {}", made.number)).made(vec![shown(out)]);
+    Ok(promoted_lines(&made.promoted).into_iter().fold(a, Answer::more).more("sign it offline"))
+}
+
 /// The result of a command that adds a ledger event.
 fn event_of(e: &LedgerEvent) -> Answer {
     let path = format!("{}/{}/{:06}.json", rack_publish::STATE_DIR, rack_publish::LEDGER_DIR, e.index);
@@ -242,6 +269,13 @@ fn run_registry(session: &Session, sub: &str, opts: &Opts) -> Result<Answer> {
                 0 => Answer::did(res, "recorded nothing: the registry has every yank, revocation and owner of the index"),
                 n => Answer::did(res, format!("recorded {n} ledger event{}", if n == 1 { "" } else { "s" })).made(paths).more("review and commit them"),
             });
+        }
+        "promote" => return promote(&s, opts, session.line.on("first"), now),
+        "check-promotions" => {
+            let promoted = rack_publish::promoted_now(&s)?;
+            let n = s.promotions.len();
+            let did = if n == 0 { "the registry has no promotion list yet".to_string() } else { format!("racks take the {n} signed promotion list{}, one after another", if n == 1 { "" } else { "s" }) };
+            return Ok(promoted_lines(&promoted).into_iter().fold(Answer::did(J::obj([("number", J::Int(n as i64)), ("promoted", promoted_json(&promoted))]), did), Answer::more));
         }
         "snapshot" => {
             let seq = opt("sequence").parse::<i64>().ok().filter(|n| *n >= 1).ok_or_else(|| {
@@ -494,7 +528,12 @@ fn sign(session: &Session, opts: &Opts, now: Time) -> Result<Answer> {
     let previous = opts.paths.contains_key("previous").then(|| opts.read("previous")).transpose()?;
     let envelope = if opts.paths.contains_key("catalog") {
         let catalog = opts.read("catalog")?;
-        if opts.paths.contains_key("platforms") {
+        if rack_schema::Promotions::is(&payload) {
+            if !opts.paths.contains_key("platforms") {
+                return Err(Error::new(Code::InvalidArgument, "a promotion list is signed with --platforms too, the signed platform list beside the catalog"));
+            }
+            rack_publish::sign_promotions(&payload, &key, (&catalog, &opts.read("platforms")?), previous.as_deref())?
+        } else if opts.paths.contains_key("platforms") {
             let list = rack_schema::Cans::parse(&payload).and_then(rack_schema::Cans::whole).map_err(|e| Error::wrap(Code::InvalidArgument, e, "the list of cans is invalid"))?;
             let review = signing_policy(session, &list.registry_id, &list.cans, &key.verifying_key().to_bytes())?;
             rack_publish::sign_cans(&payload, &key, (&catalog, &opts.read("platforms")?), previous.as_deref(), review)?

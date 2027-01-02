@@ -759,12 +759,12 @@ pub(crate) fn proofs(s: &Session, sub: &str) -> Result<Answer> {
 }
 
 /// A size for a person.
-fn size(bytes: u64) -> String {
+pub(crate) fn size(bytes: u64) -> String {
     if bytes < 1_000_000 { format!("{bytes} bytes") } else { format!("{:.1} MB", bytes as f64 / 1e6) }
 }
 
 /// Whose a project's folder in the cache is, for a person.
-fn whose(project: Option<&PathBuf>, folder: &Path) -> String {
+pub(crate) fn whose(project: Option<&PathBuf>, folder: &Path) -> String {
     project.map_or_else(|| format!("a project that {} does not name", folder.display()), |p| p.display().to_string())
 }
 

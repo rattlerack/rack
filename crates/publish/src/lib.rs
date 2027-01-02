@@ -12,6 +12,7 @@ mod ledger;
 mod platforms;
 mod policy;
 mod prepare;
+mod promotions;
 mod news;
 mod proof;
 mod proved;
@@ -28,6 +29,7 @@ pub use build::{CheckRequest, Proved, Prover, Tested, Tester, build, select_tool
 pub use flate::Deflater;
 pub use index::{CANS_DIR, Index, IndexSource, Indexed, Listing, RECIPES_DIR, RecipeFile, Refusal as IndexRefusal, Release as IndexRelease, Step, follow, plan};
 pub use ledger::{Dep, Event, Facts, Ledger, MAX_RELEASES, Owner, Refusal, describe, event_of, refusal_of, step};
+pub use promotions::{Change as PromotionChange, NextPromotions, PromotionEvent, PromotionRefusal, make_promotions, promoted_now, sign_promotions, step_promotions};
 pub use platforms::{PlatformEvent, PlatformFacts, PlatformRefusal, platform_event_of, step_platforms};
 pub use policy::*;
 pub use prepare::{Prepared, Project, Reader, Source, VERSION_FILE, allowances_remark, compare_with_commit, left_out, prepare, read_project, repository_root, require_committed, source_of, terms_of, write_prepared};
@@ -38,7 +40,7 @@ pub use proved::{Contracted, Derived, ProvedFacts, ProvedRefusal, TRUSTED, decid
 pub use recipe::{Name as CanFile, Origin, Packaged, Recipe, RecipeRefusal, given, package_head, take};
 pub use review::{CHANNEL, Candidate, Listed, TOOLCHAIN_PRODUCT, ToolchainSource, asset_url, no_test_dependencies, record_to_come, report_name, results_name, review};
 pub use snapshot::{CANS_FILE, Made, PAYLOAD_FILE, PLATFORMS_FILE, SEED_SIZE, envelope_size, make_snapshot, prepare_out, read_signing_key, sign, sign_cans, sign_platforms, snapshot_file, unwritable, write_new};
-pub use state::{CAN_LISTS_DIR, CONFIG_FILE, LEDGER_DIR, PLATFORMS_DIR, SNAPSHOTS_DIR, STATE_DIR, Snapshot, State, check_review_policy, create_file, init_state};
+pub use state::{CAN_LISTS_DIR, check_review_policy, CONFIG_FILE, create_file, init_state, LEDGER_DIR, PLATFORMS_DIR, PROMOTIONS_DIR, SignedPromotions, Snapshot, SNAPSHOTS_DIR, State, STATE_DIR};
 pub use targets::{LIBRARY_ROOTS, OtherTargets, other_targets, roots, target_of};
 pub use tree::{Compared, Difference, File, FileState, Git, NotHeld, Tree, clean_path, github_repository, read_dir, read_regular};
 
@@ -60,5 +62,7 @@ mod proved_test;
 mod recipe_test;
 #[cfg(test)]
 mod registry_test;
+#[cfg(test)]
+mod promotions_test;
 #[cfg(test)]
 mod seeds_test;

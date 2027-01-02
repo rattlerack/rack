@@ -156,6 +156,34 @@ impl Homes {
     }
 }
 
+/// What came of clearing what projects have of one toolchain.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ClearedWith {
+    pub bytes: u64,
+    /// The folders that stay, since a command is using the home they are in, with the project where its home names one.
+    pub held: Vec<(Option<PathBuf>, PathBuf)>,
+}
+
+impl Homes {
+    /// Clears what commands with `toolchain`, which is not the project's own, left in every home. A command that is using a home is not waited for.
+    pub fn clear_with(&self, toolchain: &str) -> Result<ClearedWith> {
+        let mut all = ClearedWith::default();
+        for kept in self.all()? {
+            let dir = kept.home.with(toolchain).dir;
+            if !is_folder(&dir) {
+                continue;
+            }
+            let Some(_lock) = try_lock(&kept.home.lock)? else {
+                all.held.push((kept.project, dir));
+                continue;
+            };
+            all.bytes += bytes_under(&dir).map_err(io_err("cannot measure", &dir))?;
+            remove_tree(&dir).map_err(io_err("cannot remove", &dir))?;
+        }
+        Ok(all)
+    }
+}
+
 /// The folders in `checks` that each hold what checks of one project or member keep, and when each was last written.
 fn units(checks: &Path) -> Result<Vec<(PathBuf, SystemTime)>> {
     if !is_folder(checks) {

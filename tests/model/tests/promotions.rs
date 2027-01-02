@@ -1,4 +1,4 @@
-//! rack's decisions about promotion lists (`rack_trust::decide_promotions`, `current`, `waits`, `place`, `by_number` and `withdrawn`) against
+//! rack's decisions about promotion lists (`rack_publish::step_promotions` for the registry's `apply`, and `rack_trust::decide_promotions`, `current`, `waits`, `place`, `by_number` and `withdrawn`) against
 //! the Lean model they follow (`formal/RackFormal/Promotions.lean`), run through the Rust package lungo generates from it: on 20,000 generated
 //! lists, drawn from a random source of fixed seed. The model is given fields that the client does not know, which rack leaves out.
 
@@ -269,4 +269,49 @@ fn model_agrees_on_generated_lists_and_on_what_they_promote() {
     }
     // The cases must reach every outcome, or they show little.
     assert!(taken > 0 && reasons.len() == 13 && places.len() == 5 && answers.len() == 6, "taken {taken}; refused by reason {reasons:?}; {} places; by number {answers:?}", places.len());
+}
+
+/// Sequences of promotions and of toolchains taken back, each from what the one before left: what the registry's step leaves, or why it is refused.
+#[test]
+fn model_agrees_on_the_registrys_step() {
+    use rack_publish::{PromotionEvent, PromotionRefusal, step_promotions};
+    let mut g = Gen(Pcg::new(3, 2));
+    let (mut done, mut refusals) = (0, HashSet::new());
+    for i in 0..4_000 {
+        let (at, there) = g.at_hand(&PromotionListing { number: 1, payload_hash: String::new(), previous_hash: None, catalog_sequence: 1, catalog_hash: String::new(), needs: vec![], entries: vec![] });
+        let mut all: Vec<PromotionFact> = vec![];
+        for _ in 0..6 {
+            let event = if g.mostly(3) {
+                let fresh = g.mostly(6);
+                let e = g.entry();
+                PromotionEvent::Promote(PromotionFact { taken_back: if fresh { None } else { Some("slow".into()) }, ..e })
+            } else {
+                PromotionEvent::TakeBack { platform: g.0.pick(&PLATFORMS).into(), toolchain: g.0.pick(&TOOLCHAINS).into(), reason: "wrong".into() }
+            };
+            let model = match &event {
+                PromotionEvent::Promote(e) => formal::Event::Promote { entry: entry(e) },
+                PromotionEvent::TakeBack { platform, toolchain, reason } => formal::Event::TakeBack { platform: platform.clone(), toolchain: toolchain.clone(), reason: reason.clone() },
+            };
+            let want = match formal::apply(snapshot(&at), files(&there), entries(&all), model) {
+                formal::Outcome::Ok { entries } => Ok(entries.0.into_iter().map(plain).collect::<Vec<_>>()),
+                formal::Outcome::Refused { reason } => Err(match reason {
+                    formal::Refusal::TakenBackAlready => PromotionRefusal::TakenBackAlready,
+                    formal::Refusal::FileUnusable => PromotionRefusal::FileUnusable,
+                    formal::Refusal::NotNewer => PromotionRefusal::NotNewer,
+                    formal::Refusal::NotPromoted => PromotionRefusal::NotPromoted,
+                    formal::Refusal::NoneBefore => PromotionRefusal::NoneBefore,
+                }),
+            };
+            let got = step_promotions(&at, &there, &all, &event);
+            assert_eq!(got.as_ref().map(|all| all.iter().map(|e| plain(entry(e))).collect::<Vec<_>>()).map_err(|why| *why), want, "case {i}: {event:?} after {all:?}, catalog {at:?}, files {there:?}");
+            match got {
+                Ok(next) => {
+                    all = next;
+                    done += 1;
+                }
+                Err(why) => drop(refusals.insert(why)),
+            }
+        }
+    }
+    assert!(done > 1000 && refusals.len() == 5, "{done} steps; refused {refusals:?}");
 }

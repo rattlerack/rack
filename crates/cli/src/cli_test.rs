@@ -332,7 +332,19 @@ fn test_toolchain_commands_json_and_exit_statuses() {
     assert!(out.contains("\"code\":\"INVALID_ARGUMENT\"") && out.contains("\"toolchain\":\"0.1.0\""), "remove default: {out}");
     let out = f.cli(0, &["--offline", "toolchain", "list"]);
     assert!(out.contains("\"default\":true") && !out.contains("available"), "offline list: {out}");
-    assert_eq!(f.cli(0, &["toolchain", "remove", "0.4.0"]), "{\"type\":\"result\",\"ok\":true,\"result\":{\"id\":\"0.4.0\",\"removed\":false}}");
+    // What commands with a toolchain made for a project goes with it, unless a command is using the project: then it is named, and goes when asked again.
+    let project = f.home.path().join("app");
+    std::fs::create_dir(&project).unwrap();
+    let home = f.home_of(&project);
+    home.make().unwrap();
+    std::fs::create_dir_all(home.at("with/0.4.0/out")).unwrap();
+    std::fs::write(home.at("with/0.4.0/out/app"), "built").unwrap();
+    let remove = || f.cli(0, &["toolchain", "remove", "0.4.0"]);
+    let answer = |bytes: u32, left: &str| format!("{{\"type\":\"result\",\"ok\":true,\"result\":{{\"id\":\"0.4.0\",\"removed\":false,\"clearedBytes\":{bytes},\"left\":[{left}]}}}}");
+    let used = rack_project::acquire(&home.dir.with_extension("lock"), None).unwrap();
+    assert_eq!(remove(), answer(0, &format!("\"{}\"", home.at("with/0.4.0").display())));
+    drop(used);
+    assert_eq!((remove(), remove()), (answer(5, ""), answer(0, "")));
     // The doctor's host checks fail here (no delegated cgroup), so it exits with 3 and names
     // each failed check.
     let out = f.cli(3, &["doctor"]);
@@ -704,6 +716,31 @@ fn registry_from_nothing_to_yank(review: ReviewPolicy) {
     };
     deploy();
     f.cli(0, &["toolchain", "install", "0.1.0"]);
+
+    // The registry's first promotion list, signed offline as the others, and then read as racks read it.
+    let promotions = repo.join(rack_publish::STATE_DIR).join(rack_publish::PROMOTIONS_DIR);
+    let (payload, signed) = (f.home.path().join("promotions.json").to_string_lossy().into_owned(), promotions.join("1.json").to_string_lossy().into_owned());
+    let promote = |want: i32, rest: &[&str]| f.cli(want, &[&["registry", "promote", "--repo", &repo_s, "--toolchain", "0.1.0", "--out", &payload], rest].concat());
+    assert!(f.cli(0, &["registry", "check-promotions", "--repo", &repo_s]).contains("{\"number\":0,\"promoted\":[]}"));
+    for (rest, says) in [
+        (&["--first"][..], "--first goes with --toolchain"),
+        (&["--first", "--rack", "0.1.0", "--platform", "linux-x86_64"], "--first goes with --toolchain"),
+        (&["--rack", "0.1.0"], "--platform is missing"),
+        (&["--platform", "linux-x86_64"], "give --rack, the oldest rack that can use the toolchain, or --take-back and why"),
+        (&["--platform", "linux-x86_64", "--rack", "0.1.0", "--take-back", "slow"], "--rack and --take-back exclude each other"),
+    ] {
+        assert!(promote(2, rest).contains(says), "{rest:?}");
+    }
+    assert!(promote(8, &["--platform", "linux-x86_64", "--rack", "0.1.0"]).contains("the registry has no promotion list yet"));
+    let linux = "\"promoted\":[{\"platform\":\"linux-x86_64\",\"toolchain\":\"0.1.0\"}]";
+    assert!(promote(0, &["--first", "--rack", "0.1.0"]).contains(linux));
+    std::fs::create_dir_all(&promotions).unwrap();
+    let of = |dir: &str| repo.join(rack_publish::STATE_DIR).join(dir).join("1.json").to_string_lossy().into_owned();
+    let (catalog, platforms) = (of(rack_publish::SNAPSHOTS_DIR), of(rack_publish::PLATFORMS_DIR));
+    let sign = ["registry", "sign", "--payload", &payload, "--catalog", &catalog, "--key", key_file.to_str().unwrap(), "--out", &signed];
+    assert!(f.cli(2, &sign).contains("a promotion list is signed with --platforms too"));
+    f.cli(0, &[&sign[..], &["--platforms", &platforms]].concat());
+    assert!(f.cli(0, &["registry", "check-promotions", "--repo", &repo_s]).contains(linux));
 
     // A library, in a repository of its own, that its owner lists in the index.
     let lib = rack_registrytest::Library { build_deps: Default::default(), more: Default::default(), given: vec![], large: false,

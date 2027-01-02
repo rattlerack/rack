@@ -98,6 +98,26 @@ fn what_a_command_uses_is_not_cleared_and_not_waited_for() {
     remove_tree(&at).unwrap();
 }
 
+// What was made with a toolchain goes from every home but one that a command is using, and nothing else of them does. Asked again, it goes there too.
+#[test]
+fn what_was_made_with_a_toolchain_is_cleared_from_every_home() {
+    let at = temp_dir("clear-with").canonicalize().unwrap();
+    let [(_, one), (used, held), (_, without)] = ["one", "held", "without"].map(|name| project(&at, name));
+    for home in [&one, &held] {
+        put(&home.at("with/0.2.0/out/app"), "built with 0.2.0");
+        put(&home.at("with/0.3.0/out/app"), "built with 0.3.0");
+    }
+    let p = Project::open(&used, &homes(&at), wait(SECOND)).unwrap();
+    let left = held.at("with/0.2.0");
+    assert_eq!(homes(&at).clear_with("0.2.0").unwrap(), ClearedWith { bytes: 16, held: vec![(Some(used.clone()), left.clone())] });
+    assert!(!one.at("with/0.2.0").exists() && left.exists());
+    p.close().unwrap();
+    assert_eq!(homes(&at).clear_with("0.2.0").unwrap(), ClearedWith { bytes: 16, held: vec![] });
+    assert_eq!(homes(&at).clear_with("0.2.0").unwrap(), ClearedWith::default());
+    assert!(!left.exists() && [&one, &held].iter().all(|h| h.at("with/0.3.0/out/app").exists()) && [&one, &held, &without].iter().all(|h| h.at("out/app").exists()));
+    remove_tree(&at).unwrap();
+}
+
 // A lock's file goes with the home. Who waited for it then takes the new one, and never two at once.
 #[test]
 fn a_command_that_waits_while_a_home_is_cleared_has_the_project_alone() {
