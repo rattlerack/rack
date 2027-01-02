@@ -1,6 +1,6 @@
-//! A project's resolution, builds and tests in the sandbox (sections 8.2, 8.3 and S05): Bazel
-//! resolves, builds and checks proofs; rack decides what Bazel may read and validates what it
-//! chose.
+//! A project's builds and tests in the sandbox (sections 8.2, 8.3 and S05): Bazel resolves, builds
+//! and checks proofs; rack decides what Bazel may read, and refuses a graph that is not the one it
+//! selects.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -1212,8 +1212,8 @@ pub struct Resolution {
     pub graph_json: Vec<u8>,
 }
 
-/// Has Bazel resolve the project's module graph from the staged registry, in the sandbox, and
-/// validates Bazel's selection against the releases ([`rack_registry::check_graph`]).
+/// Has Bazel resolve the project's module graph from the staged registry, in the sandbox, as every build
+/// does first, and holds it to what rack selects ([`rack_registry::check_graph`]).
 pub fn resolve(cancel: &Cancel, s: &dyn Confine, st: &Staged) -> Result<Resolution> {
     st.validate()?;
     let input = st.stage(s.root())?;

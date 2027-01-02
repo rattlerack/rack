@@ -141,6 +141,13 @@ not checked with your toolchain, two cans need different major versions of a thi
 cycle or passes 256 cans. The message names the can. Change the minimum (`rack update`), or
 choose a version `rack info NAME` lists as active for your toolchain.
 
+"NAME is the project itself: no can that it uses may need it": a can that you use needs a can with your project's name. Give your project another
+name, or do without that can.
+
+"Bazel resolves another graph than rack selects": the lock has one set of versions and the toolchain's Bazel works out another. Your project is not
+at fault, and no change to it puts this right. [Update rack](install-rack.md#update-and-remove). If the message stays, report it with your `rack.toml` and `rack.lock`; until
+then, another toolchain may do (`rack toolchain use`).
+
 "your project uses a can that does not support" your platform: the can's source names other platforms alone, and its proofs are not published for
 yours, so it [cannot be built](../explanation/trust-and-proofs.md#a-can-without-published-proofs). Use a version that names yours, or ask its author for one.
 

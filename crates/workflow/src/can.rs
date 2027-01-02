@@ -194,7 +194,7 @@ fn registry_staged(e: &Env, inst: &Installed, shared: Option<&Path>, req: &Check
     fs::create_dir_all(&state).map_err(|err| Error::wrap(Code::Io, err, format!("cannot make {}", state.display())))?;
     let cas = Cas::new(&req.cas);
     let mut cans = Cans::new();
-    // Of each can the greatest version that is asked for, as Bazel chooses too; its choice is held against this.
+    // Of each can the greatest version that is asked for. Bazel's graph is held against this.
     let mut graph: Vec<LockedCan> = vec![];
     for r in req.releases.iter().map(|r| &r.record) {
         let can = LockedCan { name: r.name.clone(), version: r.version.clone(), archive_sha256: r.archive.sha256.clone(), dependencies: r.dependencies.clone() };

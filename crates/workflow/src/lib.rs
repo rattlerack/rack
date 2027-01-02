@@ -1,8 +1,8 @@
 //! A project's resolution, builds and tests in the sandbox (specification sections 8.2, 8.3 and
 //! S05), and the consumer commands built on them: add, remove, toolchain use, lock, fetch, and the
 //! frozen build, test, verify, run and deps; rack can prepare; and the check rack registry
-//! build runs. Bazel resolves, builds and checks proofs; rack decides what Bazel may read and
-//! validates what it chose.
+//! build runs. Bazel resolves, builds and checks proofs; rack selects each can's
+//! version, decides what Bazel may read, and refuses another graph of Bazel's.
 
 mod archive;
 mod asking;

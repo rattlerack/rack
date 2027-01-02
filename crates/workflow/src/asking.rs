@@ -47,7 +47,7 @@ const ENDS: [&str; 2] = ["rti", "rtc"];
 pub(crate) enum Runs<'a> {
     /// The sandbox of a build, for which the toolchain was checked.
     In(&'a dyn Confine),
-    /// A sandbox that is made only if there is something to ask, for most crates name no library but std. `whole` says that the toolchain's files
+    /// A sandbox that is made only if there is something to ask, which there is not where no crate names a library but std. `whole` says that the toolchain's files
     /// were checked; else they are first, since the compiler reads and runs them.
     WhenNeeded { e: &'a Env<'a>, whole: bool },
 }

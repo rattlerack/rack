@@ -11,7 +11,7 @@
 | `crates/project` | Advisory transaction locks, atomic file replacement and private state directories; a project's rack.toml and rack.lock, its generated MODULE.bazel and BUILD.bazel with their seals, the freshness and regeneration decisions, all that can be said to Rattle's rules of a crate with what rack does of each, and what an author's own BUILD.bazel says beyond rack.toml, rack init, the skills of an AI agent that rack skills writes, and the project's transactions |
 | `crates/trust` | Signed catalog verification, the acceptance decision, the use policy, and the trust state |
 | `crates/transport` | HTTPS fetches under a host policy, the content-addressed archive cache with holds and pruning, and safe archive extraction |
-| `crates/registry` | The Bzlmod index registry of a catalog's releases, discovery under the use policy, the check of Bazel's module graph against minimal version selection, and search |
+| `crates/registry` | The Bzlmod index registry of a catalog's releases, discovery under the use policy, minimal version selection, the check that Bazel's module graph is the one selected, and search |
 | `crates/bazel` | What confines a command: on Linux the bubblewrap sandbox in a delegated cgroup, with its init and probe; on macOS the system's own sandbox, a disk image for its files, and a watch over the sandbox's processes. Bazel's build, test and module graph, run in it |
 | `crates/toolchain` | The toolchain store: install, use, default, remove and list, and rack doctor |
 | `crates/licenses` | The licences a can may be under, whether its licence files are their texts, and what a licence asks; `examples/spdx.rs` makes its table from SPDX's list |

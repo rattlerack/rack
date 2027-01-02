@@ -117,7 +117,7 @@ impl Version {
             if !p.bytes().all(|b| b.is_ascii_digit()) {
                 return Ok(Part::Word(p.into()));
             }
-            // Cargo takes a longer number there, and Bazel, which chooses the versions, takes none.
+            // Cargo takes a longer number there, and Bazel, which resolves every build's versions, takes none.
             let why = |e: String| if e.contains("is more than") { format!("{e}, the most that Bazel reads") } else { e };
             number(p, "pre-release number").map(Part::Number).map_err(why)
         };

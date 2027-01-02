@@ -90,6 +90,8 @@ fn check_graph_detects_violations() {
         let g = parse_graph(original.replace(old, new).as_bytes()).unwrap_or_else(|e| panic!("{name}: {e}"));
         let err = check_graph(&g, &d, &Roots::project("app", diamond()), upstream).unwrap_err();
         assert!(err.code == Code::Resolution && err.to_string().contains(mention), "{name}: {err}");
+        // It is nobody's who uses rack to put right, and `rack lock` would write the same lock again.
+        assert!(err.to_string().starts_with("Bazel resolves another graph than rack selects") && err.hinted().is_some_and(|h| h.contains("Update rack") && !h.contains("rack lock`")), "{name}: {err}");
     }
     // The manifest asks for something the graph does not hold.
     let g = parse_graph(original.as_bytes()).unwrap();
