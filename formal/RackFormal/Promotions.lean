@@ -5,27 +5,30 @@ SPDX-License-Identifier: Apache-2.0
 The promotion list of specification section 7.4: a signed list with a number of its own, which
 says for each platform which toolchains were promoted, one after another. It names a toolchain's
 file of the platform list and repeats nothing of it. `decide` is whether a client takes a list,
-`current` which toolchain is promoted for a computer, `waits` the one that a newer rack could use,
-`needs` which rack a toolchain asks for, and `apply` the registry's step for each event that changes
-the list. `act` and `tell` are what a command does about a promoted toolchain that is not the
-user's default. rack's crates/trust, crates/publish and crates/release follow these definitions; a
+`current` which toolchain is promoted for a computer, `waits` the one that only a newer rack could
+use, `place` what a toolchain is there, `byNumber` whether one that is asked for by its number may be
+used, `withdrawn` whether one gives way to another, and `apply` the registry's step for each event
+that changes the list. `act` and `tell` are what a command does about a promoted toolchain that is not
+the user's default. rack's crates/trust, crates/publish and crates/release follow these definitions; a
 defect is fixed here first.
 
-A rack reads of an entry that needs a later one its platform, toolchain, rack and whether it was
-taken back, and the digest of all else, so that any field may be new there. Times are seconds.
+A list grows without breaking a client that knows less. What the client does not know of it is in
+`other`, and is passed over. What it may not pass over has a name, which the list or the entry says
+that it `needs`. Times are seconds.
 -/
 import RackFormal.Platforms
 import RackFormal.SelfUpdate
 
 namespace Rack.Promotions
 
-open Rack.Catalog (Status Snapshot)
+open Rack.Catalog (Status Snapshot Use UseVerdict)
 open Rack.Platforms (File isFile fileUse)
 open Rack.Project (Version)
 open Rack.SelfUpdate (Setting allowed elapsed)
 
 /-- That a toolchain was promoted for a platform. -/
 structure Entry where
+  /-- Any name: one that a client does not know is another computer's. -/
   platform : String
   /-- The toolchain's id, as the catalog and the platform list have it. -/
   toolchain : String
@@ -33,10 +36,13 @@ structure Entry where
   number : Version
   /-- The oldest rack that can use it. -/
   rack : Version
-  /-- The digest of every field but the reason for which it was taken back. -/
-  immutable : String
+  promotedAt : Nat
+  /-- What a rack has to understand beyond the first form of an entry to use this one, by name. -/
+  needs : List String
   /-- Why it was taken back, if it was. -/
   takenBack : Option String
+  /-- The fields that the client does not know. -/
+  other : List (String × String)
   deriving DecidableEq, Repr
 
 /-- The parts of a promotion list the decision reads. `catalogSequence` and `catalogHash` are those of
@@ -47,7 +53,11 @@ structure Listing where
   previousHash : Option String
   catalogSequence : Nat
   catalogHash : String
+  /-- What a rack has to understand beyond the first form of a list to take this one, by name. -/
+  needs : List String
   entries : List Entry
+  /-- The fields that the client does not know. -/
+  other : List (String × String)
   deriving DecidableEq, Repr
 
 /-- A fetched promotion list, as facts about its envelope and payload. -/
@@ -58,16 +68,32 @@ structure Candidate where
   listing : Listing
   deriving DecidableEq, Repr
 
+/-- Who reads a list: a rack on a computer. -/
+structure Client where
+  platform : String
+  rack : Version
+  /-- The names that it understands where a list or an entry needs them. -/
+  understands : List String
+  deriving DecidableEq, Repr
+
+/-- Those of some names that a client does not understand. -/
+def unknown (c : Client) (needs : List String) : List String := needs.filter (!c.understands.contains ·)
+
+/-- Whether a client can use the toolchain of an entry. -/
+def usableBy (c : Client) (e : Entry) : Bool := e.rack.le c.rack && (unknown c e.needs).isEmpty
+
 /-- Why a promotion list is refused. -/
 inductive Reason where
   | wrongKey
   | badSignature
   | wrongRegistry
+  /-- It needs something that the client does not understand. -/
+  | needsNewerRack
   /-- It was made with a later catalog than the one at hand. -/
   | laterCatalog
   /-- It was made with another catalog of the number at hand. -/
   | otherCatalog
-  /-- It names a toolchain that the platform list has no file of for that platform. -/
+  /-- It names a toolchain for the client's platform that the platform list has no file of there. -/
   | unlistedFile
   | rollback
   | equivocation
@@ -83,9 +109,9 @@ inductive Verdict where
   | reject (reason : Reason)
   deriving DecidableEq, Repr
 
-/-- What, if anything, a newer list breaks of an entry. -/
+/-- What, if anything, a newer list breaks of an entry. A field that the client does not know may have come, gone or changed. -/
 def entryBreak (old new : Entry) : Option Reason :=
-  if { new with takenBack := old.takenBack } ≠ old then some .entryChanged
+  if { new with takenBack := old.takenBack, other := old.other } ≠ old then some .entryChanged
   else if old.takenBack ≠ none ∧ new.takenBack ≠ old.takenBack then some .entryRestored
   else none
 
@@ -103,13 +129,14 @@ def fileThere (files : List File) (e : Entry) : Bool := files.any (isFile e.tool
 
 /-- Whether a client takes a promotion list, with the catalog and the platform list it has accepted and against the newest
 promotion list it took before, if any. Checks run in this order, and the first that fails is the reason. -/
-def decide (prior : Option Listing) (catalog : Snapshot) (files : List File) (c : Candidate) : Verdict :=
+def decide (prior : Option Listing) (catalog : Snapshot) (files : List File) (client : Client) (c : Candidate) : Verdict :=
   if !c.keyMatches then .reject .wrongKey
   else if !c.signatureValid then .reject .badSignature
   else if !c.registryMatches then .reject .wrongRegistry
+  else if !(unknown client c.listing.needs).isEmpty then .reject .needsNewerRack
   else if catalog.sequence < c.listing.catalogSequence then .reject .laterCatalog
   else if c.listing.catalogSequence = catalog.sequence ∧ c.listing.catalogHash ≠ catalog.payloadHash then .reject .otherCatalog
-  else if !c.listing.entries.all (fileThere files) then .reject .unlistedFile
+  else if !c.listing.entries.all (fun e => e.platform != client.platform || fileThere files e) then .reject .unlistedFile
   else match prior with
     | none => .accept
     | some t =>
@@ -149,18 +176,63 @@ def standing (s : Snapshot) (files : List File) (platform : String) (entries : L
   lastWith (stands s files platform) entries
 
 /-- The toolchain that is promoted for a computer with this rack: the last that the rack can use. -/
-def current (s : Snapshot) (files : List File) (platform : String) (rack : Version) (entries : List Entry) : Option Entry :=
-  lastWith (fun e => stands s files platform e && e.rack.le rack) entries
+def current (s : Snapshot) (files : List File) (c : Client) (entries : List Entry) : Option Entry :=
+  lastWith (fun e => stands s files c.platform e && usableBy c e) entries
 
-/-- The promoted toolchain that this rack is too old for, if it is. -/
-def waits (s : Snapshot) (files : List File) (platform : String) (rack : Version) (entries : List Entry) : Option Entry :=
-  match standing s files platform entries with
+/-- The promoted toolchain that this rack cannot use, if it cannot. -/
+def waits (s : Snapshot) (files : List File) (c : Client) (entries : List Entry) : Option Entry :=
+  match standing s files c.platform entries with
   | none => none
-  | some e => if e.rack.le rack then none else some e
+  | some e => if usableBy c e then none else some e
 
-/-- The oldest rack that can use a toolchain on a platform, if it was ever promoted there. -/
-def needs (platform toolchain : String) (entries : List Entry) : Option Version :=
-  (lastWith (fun e => e.platform == platform && e.toolchain == toolchain) entries).map (·.rack)
+/-- The last promotion of a toolchain on a platform, which alone counts for it. -/
+def entryOf (platform toolchain : String) (entries : List Entry) : Option Entry :=
+  lastWith (fun e => e.platform == platform && e.toolchain == toolchain) entries
+
+/-- What a toolchain is for a computer. -/
+inductive Place where
+  | never
+  /-- The one that is promoted. -/
+  | promoted
+  /-- It was promoted, and another has its place. -/
+  | was
+  /-- It is the one that is promoted, and this rack cannot use it. -/
+  | waits
+  | takenBack (reason : String)
+  deriving DecidableEq, Repr
+
+def place (s : Snapshot) (files : List File) (c : Client) (entries : List Entry) (toolchain : String) : Place :=
+  match entryOf c.platform toolchain entries with
+  | none => .never
+  | some e =>
+    match e.takenBack with
+    | some reason => .takenBack reason
+    | none =>
+      if (current s files c entries).any (·.toolchain == toolchain) then .promoted
+      else if (waits s files c entries).any (·.toolchain == toolchain) then .waits
+      else .was
+
+/-- Whether a toolchain that is asked for by its number may be used. -/
+inductive ByNumber where
+  /-- As far as the catalog and the platform list let it. -/
+  | listed (verdict : UseVerdict)
+  /-- This rack cannot use it, as its promotion says. -/
+  | needsNewerRack (entry : Entry)
+  deriving DecidableEq, Repr
+
+/-- Any toolchain that is published may be asked for, promoted or not. Only a promotion says which rack one needs. -/
+def byNumber (s : Snapshot) (files : List File) (c : Client) (entries : List Entry) (toolchain : String) (use : Use) : ByNumber :=
+  let verdict := fileUse (statusOf s toolchain) (fileStatus files toolchain c.platform) use
+  if verdict = .allow ∨ verdict = .allowWithWarning then
+    match (entryOf c.platform toolchain entries).filter (!usableBy c ·) with
+    | some e => .needsNewerRack e
+    | none => .listed verdict
+  else .listed verdict
+
+/-- Whether a toolchain that somebody has as the default gives way to the one that is promoted, be that older: it was taken back, or
+could not be taken afresh. -/
+def withdrawn (s : Snapshot) (files : List File) (c : Client) (entries : List Entry) (toolchain : String) : Bool :=
+  (entryOf c.platform toolchain entries).any (·.takenBack.isSome) || byNumber s files c entries toolchain .fresh != .listed .allow
 
 /-! ## The registry's step -/
 
@@ -173,7 +245,6 @@ inductive Event where
 
 /-- Why an event is refused. -/
 inductive Refusal where
-  | platformUnknown
   /-- The new entry says that it was taken back. -/
   | takenBackAlready
   /-- The toolchain, or its file for the platform, is not there or not active. -/
@@ -200,11 +271,11 @@ def promotedAs (platform toolchain : String) (e : Entry) : Bool :=
 def withdraw (platform toolchain reason : String) (e : Entry) : Entry :=
   if promotedAs platform toolchain e then { e with takenBack := some reason } else e
 
-/-- The entries after an event, or why it is refused. `known` are the platforms that this registry publishes for. -/
-def apply (known : List String) (s : Snapshot) (files : List File) (entries : List Entry) : Event → Outcome
+/-- The entries after an event, or why it is refused. A platform that the registry does not publish for has no file, so nothing is
+promoted there. -/
+def apply (s : Snapshot) (files : List File) (entries : List Entry) : Event → Outcome
   | .promote e =>
-    if !known.contains e.platform then .refused .platformUnknown
-    else if e.takenBack ≠ none then .refused .takenBackAlready
+    if e.takenBack ≠ none then .refused .takenBackAlready
     else if !stands s files e.platform e then .refused .fileUnusable
     else match standing s files e.platform entries with
       | none => .ok (entries ++ [e])
@@ -231,20 +302,13 @@ inductive Moment where
 structure Here where
   /-- The user's default toolchain. -/
   own : Option Version
-  /-- It was taken back, or may not be used afresh. -/
+  /-- It gives way to the promoted one, as `withdrawn` says. -/
   withdrawn : Bool
   /-- The toolchain that is promoted for this computer. -/
   promoted : Option Version
   /-- The toolchain that the user was last asked about and did not want. -/
   declined : Option Version
   deriving DecidableEq, Repr
-
-/-- The toolchain to start from while a rack still names one itself: the promoted one, or the rack's own where that is newer and was
-not taken back. -/
-def withShipped (shipped : Version) (takenBack : Bool) (promoted : Option Version) : Option Version :=
-  match promoted with
-  | none => if takenBack then none else some shipped
-  | some p => if !takenBack && !shipped.le p then some shipped else some p
 
 /-- The promoted toolchain, where it is to take the place of the user's: it is newer, or the user's was withdrawn. -/
 def offered (h : Here) : Option Version :=
@@ -263,13 +327,15 @@ inductive Act where
   | ask (toolchain : Version)
   /-- Change nothing and say how to answer: nobody is there to be asked. -/
   | unanswered (toolchain : Version)
+  /-- Stop and say why: there is no promoted toolchain to take, and rack guesses none. -/
+  | stop
   deriving DecidableEq, Repr
 
 /-- What a command does, at a terminal or not, and with `--yes` or not. -/
 def act (m : Moment) (terminal yes : Bool) (h : Here) : Act :=
   match m, offered h with
   | .other, _ => .keep
-  | _, none => .keep
+  | _, none => if h.promoted.isNone && (m = .update || h.own.isNone) then .stop else .keep
   | .update, some p => if yes || h.own.isNone then .take p else if terminal then .ask p else .unanswered p
   | _, some p => if h.own.isNone then .take p else if terminal && h.declined ≠ some p then .ask p else .keep
 
