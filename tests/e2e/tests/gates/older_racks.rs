@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use rack_e2e::{Ran, Site, a_minute_ago, deploy, manifest_of, on_supported_host, public_origin, publish_toolchain, rack_under_test, text};
 use rack_registrytest::{Catalog, Library, Outcome, SyntheticToolchain, fixtures, publish};
@@ -191,6 +192,15 @@ pub fn older_racks_build_as_before() -> Outcome {
         let demo = place.work().join("demo");
         fs::write(demo.join("src/main.rt"), USER).unwrap();
         place.cli(rack, &demo, 0, &["add", "left@1.0.0"]);
+        // A rack may be too old for this toolchain, which the registry of today does not change. The newest of them has to build with it.
+        let tried = place.raw(rack, &demo, &["--json", "lock"]);
+        let builds = tried.code == 0 && place.raw(rack, &demo, &["--json", "build"]).code == 0;
+        if !builds && i + 1 < racks.len() {
+            println!("it builds nothing with toolchain {}, before the list too", manifest.id);
+            rack_project::remove_tree(&place.home).unwrap();
+            continue;
+        }
+        assert!(builds, "the newest of these racks builds nothing with toolchain {}: {tried:?}", manifest.id);
         let locked = place.cli(rack, &demo, 0, &["lock"]);
         assert_eq!((&locked["catalogSequence"], cans_of(&locked)), (&serde_json::json!(1), vec!["base@1.0.0".to_string(), "left@1.0.0".into()]));
 
@@ -233,6 +243,8 @@ fn said(place: &rack_e2e::Place, ran: &Ran) -> (i32, String) {
 
 // Released racks do the same, to the byte, with a registry that has the promotion list, a file for one more platform and a toolchain with facts.json as with one
 // that has none of these; and a newer rack's folder for another toolchain, in the home that the two share, is passed over and goes with the home.
+// An old rack may be unable to do some of it, on both alike; the last one given, the newest released, has to do all. What each can do goes to the file that
+// RACK_E2E_OLDER_DID names, a line for each rack, so that a later change for the worse is seen.
 pub fn older_racks_do_the_same_beside_what_is_new() -> Outcome {
     let racks = older_racks()?;
     if !on_supported_host() {
@@ -268,8 +280,10 @@ pub fn older_racks_do_the_same_beside_what_is_new() -> Outcome {
     };
     let latest = format!("{}/catalog/promotions/latest.json", rack_registrytest::ORIGIN);
     let site = Site::new("e2e-older-beside-new", &origin);
+    let mut did: Vec<String> = vec![];
     for (i, rack) in racks.iter().enumerate() {
-        let (mut answers, mut made) = (vec![], vec![]);
+        let (mut answers, mut projects) = (vec![], vec![]);
+        let newest = i + 1 == racks.len();
         for new in [false, true] {
             let (catalog, digest) = registry(new);
             deploy(&origin, &catalog);
@@ -282,7 +296,7 @@ pub fn older_racks_do_the_same_beside_what_is_new() -> Outcome {
             let place = site.place(&format!("rack-{i}-{}", if new { "b" } else { "a" }));
             let work = place.work();
             let demo = work.join("demo");
-            let mut told = vec![];
+            let (mut told, mut made) = (vec![], vec![]);
             let mut run = |dir: &Path, args: &[&str]| {
                 let line: Vec<&str> = ["--json"].into_iter().chain(args.iter().copied()).collect();
                 let (code, text) = said(&place, &place.raw(rack, dir, &line));
@@ -291,27 +305,42 @@ pub fn older_racks_do_the_same_beside_what_is_new() -> Outcome {
                 told.push((args.join(" "), code, text.replace(&digest, "DIGEST")));
                 code
             };
-            run(&work, &["--version"]);
             run(&work, &["search", ""]);
             run(&work, &["info", "left"]);
             run(&work, &["toolchain", "list"]);
             for id in ["0.0.1", &manifest.id] {
-                assert_eq!(run(&work, &["toolchain", "install", id]), 0, "toolchain {id} was not installed");
+                run(&work, &["toolchain", "install", id]);
             }
             run(&work, &["toolchain", "default", &manifest.id]);
             run(&work, &["toolchain", "list"]);
-            assert_eq!(run(&work, &["init", "demo", "--kind", "bin"]), 0);
-            fs::write(demo.join("src/main.rt"), USER).unwrap();
-            for args in [&["add", "left@1.0.0"][..], &["lock"], &["deps"], &["build"], &["test"]] {
-                assert_eq!(run(&demo, args), 0, "rack {args:?}");
+            let mut built = false;
+            if run(&work, &["init", "demo", "--kind", "bin"]) == 0 {
+                fs::write(demo.join("src/main.rt"), USER).unwrap();
+                for args in [&["add", "left@1.0.0"][..], &["lock"], &["deps"]] {
+                    run(&demo, args);
+                }
+                built = run(&demo, &["build"]) == 0;
+                run(&demo, &["test"]);
+                made.push(rack_e2e::files(&demo));
             }
-            run(&demo, &["toolchain", "use", "0.0.1"]);
-            run(&demo, &["toolchain", "use", &manifest.id]);
-            assert_eq!(run(&demo, &["lock"]), 0);
-            made.push(rack_e2e::files(&demo));
+            // A project without cans, since those of the fixture were checked with the real toolchain alone.
+            if run(&work, &["init", "moved", "--kind", "bin"]) == 0 {
+                let moved = work.join("moved");
+                for args in [&["lock"][..], &["toolchain", "use", "0.0.1"], &["toolchain", "use", &manifest.id], &["lock"]] {
+                    run(&moved, args);
+                }
+                made.push(rack_e2e::files(&moved));
+            }
+            if newest {
+                let failed: Vec<&String> = told.iter().filter(|(_, code, _)| *code != 0).map(|(line, ..)| line).collect();
+                assert!(failed.is_empty(), "the newest released rack fails at {failed:?}");
+            }
             answers.push(told);
+            projects.push(made);
             if new {
-                beside_another_toolchain(&place, rack, &demo);
+                if built {
+                    beside_another_toolchain(&place, rack, &demo);
+                }
                 assert_eq!(origin.hits(&latest), 0, "a rack from before the promotion list asked for it");
             }
             // Each has a toolchain of its own, of several gigabytes.
@@ -320,7 +349,18 @@ pub fn older_racks_do_the_same_beside_what_is_new() -> Outcome {
         for (before, after) in answers[0].iter().zip(&answers[1]) {
             assert_eq!(before, after, "the rack {} does another thing beside what is new", rack.display());
         }
-        assert_eq!(made[0], made[1], "the files of its project differ");
+        assert_eq!(projects[0], projects[1], "the files of its projects differ");
+        let version = Command::new(rack).arg("--version").output().unwrap();
+        let version = String::from_utf8(version.stdout).unwrap().trim().trim_start_matches("rack ").to_string();
+        // By the command alone: which toolchain and can it is given is the gate's affair.
+        let mut can: Vec<String> = answers[0].iter().filter(|(_, code, _)| *code == 0).map(|(line, ..)| line.split(' ').take(if line.starts_with("toolchain") { 2 } else { 1 }).collect::<Vec<_>>().join("-")).collect();
+        can.sort();
+        can.dedup();
+        did.push(format!("{version} {}", can.join(",")));
+    }
+    println!("{}", did.join("\n"));
+    if let Some(file) = std::env::var_os("RACK_E2E_OLDER_DID") {
+        fs::write(file, did.join("\n") + "\n").unwrap();
     }
     Ok(())
 }
