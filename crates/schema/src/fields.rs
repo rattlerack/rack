@@ -121,10 +121,15 @@ impl<'a> Object<'a> {
         }
     }
 
+    /// The members that no reader asked for.
+    pub fn unread(&self) -> impl Iterator<Item = &'a Member> {
+        self.members.iter().zip(&self.read).filter(|(_, read)| !**read).map(|(m, _)| m)
+    }
+
     /// Fails if the object has a member that no reader asked for.
     pub fn done(&self) -> Result<(), Error> {
-        match self.members.iter().zip(&self.read).find(|(_, read)| !**read) {
-            Some((m, _)) => Err(field_error(&join(&self.path, &m.name), UNKNOWN)),
+        match self.unread().next() {
+            Some(m) => Err(field_error(&join(&self.path, &m.name), UNKNOWN)),
             None => Ok(()),
         }
     }

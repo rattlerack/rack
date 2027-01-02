@@ -614,3 +614,66 @@ fn a_toolchain_is_given_and_refused_by_platform() {
     let e = cat(Active, vec![file(LINUX_X86_64, DIGEST_B)]).toolchain_file("0.1.0", LINUX_X86_64).unwrap_err();
     assert_eq!(e.code, Code::Integrity, "{e}");
 }
+
+// The newest promotion list is kept, and no older one takes its place. It is held to the catalog that is trusted now, whichever it was made with.
+#[test]
+fn the_newest_promotion_list_is_kept() {
+    use rack_schema::{Promotion, Promotions};
+    let s = new_store();
+    let c = first_catalog();
+    let sign = |p: &Promotions| signed(&rack_schema::canonical(&p.value()).unwrap(), &signing_key(), &key_id(&signing_key()));
+    let digest = |p: &Promotions| payload_hash(&rack_schema::canonical(&p.value()).unwrap());
+    let here = Client::this(LINUX_X86_64);
+    let one = Promotions {
+        needs: vec![],
+        registry_id: REGISTRY_ID.into(),
+        number: 1,
+        issued_at: ISSUED,
+        catalog_sequence: 1,
+        catalog_payload_sha256: payload_hash(&c.payload()),
+        promotions: vec![Promotion::new(LINUX_X86_64, "0.1.0", "0.1.0", ISSUED).unwrap()],
+        previous_payload_sha256: None,
+        others: vec![],
+    };
+    let two = Promotions { number: 2, previous_payload_sha256: Some(digest(&one)), ..one.clone() };
+    assert_eq!(s.accept_promotions(&sign(&one), &here).unwrap_err().code, Code::CacheMiss, "there is no catalog to hold it to");
+    assert!(!s.promotions_path().exists());
+
+    let list = list_of(&c, vec![file(LINUX_X86_64, DIGEST_A)], None);
+    with_list(&s, &c.envelope(), &signed_list(&list)).unwrap();
+    assert_eq!(s.promoted(&here).unwrap(), None);
+    s.accept_promotions(&sign(&one), &here).unwrap();
+    s.accept_promotions(&sign(&two), &here).unwrap();
+    assert_eq!(fs::read(s.promotions_path()).unwrap(), sign(&two));
+    let before = tree(&s.dir);
+    let forged = signed(&rack_schema::canonical(&two.value()).unwrap(), &other_key(), &key_id(&signing_key()));
+    for (what, envelope, code) in [("an older one", sign(&one), Code::Integrity), ("a forged one", forged, Code::Signature)] {
+        let e = s.accept_promotions(&envelope, &here).expect_err(what);
+        assert_eq!(e.code, code, "{what}: {e}");
+        assert_eq!(tree(&s.dir), before, "{what}: the state changed");
+    }
+    s.accept_promotions(&sign(&two), &here).unwrap();
+    assert_eq!(tree(&s.dir), before, "the same list again changed the state");
+
+    // A later catalog that yanks the toolchain leaves the list as it is, and nothing promoted.
+    let linux = |s: &Store| s.promoted(&here).unwrap().unwrap().current().map(|e| e.toolchain.clone());
+    assert_eq!(linux(&s).as_deref(), Some("0.1.0"));
+    let mut later = c.next();
+    later.toolchains[0].status = rack_schema::Status::Yanked;
+    let payload = rack_schema::canonical(&list.value()).unwrap();
+    with_list(&s, &later.envelope(), &signed_list(&list_of(&later, list.files.clone(), Some(payload_hash(&payload))))).unwrap();
+    assert_eq!(linux(&s), None);
+
+    // One that a newer rack took is no damage: whoever goes back to this rack is told to update, and not to remove it.
+    let newer = Promotions { number: 3, needs: vec!["feathers".into()], previous_payload_sha256: Some(digest(&two)), ..one.clone() };
+    let e = s.accept_promotions(&sign(&newer), &here).unwrap_err();
+    assert!(e.to_string().contains("(feathers): run `rack self update`"), "{e}");
+    assert_eq!(fs::read(s.promotions_path()).unwrap(), sign(&two), "the last one that was taken stays");
+    s.accept_promotions(&sign(&newer), &Client { understands: vec!["feathers".into()], ..here.clone() }).unwrap();
+    let e = s.promoted(&here).unwrap_err();
+    assert!(e.code == Code::Integrity && e.to_string().contains("rack self update") && !e.to_string().contains("remove"), "{e}");
+
+    fs::write(s.promotions_path(), "{}").unwrap();
+    let e = s.promoted(&here).unwrap_err();
+    assert!(e.code == Code::Io && e.to_string().contains("promotions.json"), "{e}");
+}
