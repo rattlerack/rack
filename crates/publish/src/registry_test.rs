@@ -865,7 +865,27 @@ fn test_publication_refuses_a_dependency_that_is_not_published() {
     let mut f = Fixture::new();
     let rel = f.submit_tree("tincan", "1.0.0", &[("hexbite", "1.0.0")], "alice");
     let id = f.toolchain.manifest.id.clone();
-    want_rule(f.review(&rel, &id), RULE_DEPENDENCY);
+    let e = f.review(&rel, &id).expect_err("nobody published hexbite");
+    assert_eq!((rule_of(&e), e.text("toolchain"), e.text("unchecked")), (RULE_DEPENDENCY.into(), None, None), "{e}");
+}
+
+// A version whose dependencies are published and were checked with another toolchain than the one it names is refused, and the refusal names each that is to
+// be checked with that one, also below the ones that it asks for.
+#[test]
+fn test_a_refusal_names_what_is_to_be_checked_with_the_toolchain_of_a_version() {
+    let mut f = Fixture::new();
+    for (name, deps) in [("hexbite", &[][..]), ("tincan", &[("hexbite", "1.0.0")][..])] {
+        let rel = f.submit_tree(name, "1.0.0", deps, "alice");
+        f.publish(&rel);
+    }
+    let (next, now) = (new_toolchain("0.2.0"), f.tick());
+    f.state.append(rack_schema::Change::AddToolchain(next.record.clone()), now).unwrap();
+    f.state.append(rack_schema::Change::AddFile(rack_schema::PlatformFile { toolchain: "0.2.0".into(), ..platform_file(rack_schema::LINUX_X86_64) }), now).unwrap();
+    let earlier = std::mem::replace(&mut f.reg.toolchain, next);
+    f.reg.earlier.push(earlier);
+    let rel = f.submit_tree("buzztail", "1.0.0", &[("tincan", "1.0.0")], "alice");
+    let e = f.review(&rel, "").expect_err("none was checked with the later toolchain");
+    assert_eq!((rule_of(&e), e.text("toolchain"), e.text("unchecked")), (RULE_DEPENDENCY.into(), Some("0.2.0"), Some("hexbite@1.0.0 tincan@1.0.0")), "{e}");
 }
 
 #[test]
