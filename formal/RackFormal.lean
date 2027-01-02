@@ -54,3 +54,5 @@ import RackFormal.Proved
 import RackFormal.ProvedLaws
 import RackFormal.BuildFile
 import RackFormal.BuildFileLaws
+import RackFormal.Selection
+import RackFormal.SelectionLaws
