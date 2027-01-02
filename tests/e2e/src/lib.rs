@@ -13,7 +13,8 @@
 //! | `RACK_E2E_RATTLE` | the folder `rattle` of the source that the toolchain is built from, which may be written in, for the gate that has Rattle check kept proof files again |
 //! | `RACK_E2E_ANTT_CORE` | the `antt-core` built from that source, for the same gate |
 //! | `RACK_E2E_RACK_BEFORE` | a rack from before programs were published, with the same trust root, for what it makes of a catalog with one |
-//! | `RACK_E2E_OLDER_RACKS` | racks of earlier releases, parted by colons, with the same trust root, for what they make of a registry with a list of cans |
+//! | `RACK_E2E_OLDER_RACKS` | racks of earlier releases, parted by colons, the newest last, with the same trust root, for what they make of a registry with a list of cans |
+//! | `RACK_E2E_OLDER_DID` | a file that a gate writes, with what each of those racks could do |
 //! | `RACK_E2E_LOCK` | a file that is locked while a rack runs in a scope of its own, where others build on the host too |
 //! | `RACK_E2E_SLICE` | a slice of systemd's for every rack that is started, for a limit on the memory of all together; without it, the user's own |
 //! | `XDG_RUNTIME_DIR` | the user's runtime folder, for the scopes `systemd-run --user` makes |
