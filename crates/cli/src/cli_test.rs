@@ -438,9 +438,9 @@ fn test_skills_command() {
     // Another toolchain, which the skills are not for, and one that has none.
     assert_eq!(answer(&old, 0, &["toolchain", "use", "0.3.58"])["result"]["skillsStale"], false);
     assert_eq!(answer(&old, 0, &["toolchain", "use", "0.1.0"])["result"]["skillsStale"], true);
-    assert!(answer(&old, 2, &["skills"])["error"]["message"].as_str().unwrap().contains("no skills for toolchain 0.1.0"));
+    assert!(answer(&old, 2, &["skills"])["error"]["message"].as_str().unwrap().contains("toolchain 0.1.0 brings no skill antt for an AI agent"));
     let e = answer(home, 2, &["init", "none", "--kind", "lib", "--toolchain", "0.1.0", "--skills"]);
-    assert!(e["error"]["message"].as_str().unwrap().contains("no skills for toolchain 0.1.0") && !home.join("none").exists(), "{e}");
+    assert!(e["error"]["message"].as_str().unwrap().contains("toolchain 0.1.0 brings no skill antt for an AI agent") && !home.join("none").exists(), "{e}");
 
     // A changed file stays, and a person is told what to do about it.
     let new = home.join("new");

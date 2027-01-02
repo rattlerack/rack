@@ -2,6 +2,7 @@
 //! install records under data/installs, and the default toolchain in config.json, changed under one
 //! transaction lock.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::os::unix::fs::PermissionsExt;
@@ -13,7 +14,7 @@ use rack_progress::Progress;
 use rack_failure::{Code, Error, Result};
 use rack_project::{Lock, TEMP_PREFIX};
 use rack_schema::names::ToolchainNames;
-use rack_schema::{Config, Install, ToolchainManifest, ToolchainRecord, Time};
+use rack_schema::{Config, Install, TOOLCHAIN_FACTS_NAME, ToolchainFacts, ToolchainManifest, ToolchainRecord, Time};
 use rack_transport::{Cancel, Cas, Policy};
 use rack_trust::{ByNumber, Catalog, Client, Kept, Place, Promoted, Root, Use};
 
@@ -27,6 +28,11 @@ pub const DEFAULT_LOCK_WAIT: Duration = Duration::from_secs(30 * 60);
 
 /// The step of an operation that installs the toolchain it needs ([`Manager::ensure_installed`]).
 pub const TOOLCHAIN_STEP: &str = "toolchain";
+
+/// The folder of a toolchain's skills for an AI agent, and the bounds on what is in it.
+const SKILLS_FOLDER: &str = "skills";
+const MAX_SKILL_FILES: usize = 64;
+const MAX_SKILL_BYTES: usize = 256 << 10;
 
 /// One user's toolchain store.
 pub struct Manager {
@@ -163,6 +169,23 @@ impl Installed {
         read_toolchain(&self.dir).map(|(_, inv)| inv).map_err(|e| broken(&self.id, e))
     }
 
+    /// The skills for an AI agent that the toolchain brings of Rattle and of AnTT, each file by its path below skills/. One from before they were in
+    /// the archive has none.
+    pub fn skills(&self) -> Result<BTreeMap<String, Vec<u8>>> {
+        let inv = self.inventory()?;
+        let paths: Vec<&String> = inv.keys().filter(|p| rack_project::BROUGHT_SKILLS.iter().any(|skill| p.starts_with(&format!("{SKILLS_FOLDER}/{skill}/")))).collect();
+        if paths.len() > MAX_SKILL_FILES {
+            return Err(broken(&self.id, integrity(format!("it has {} files of skills, more than {MAX_SKILL_FILES}", paths.len()))));
+        }
+        let read = |p: &&String| Ok((p[SKILLS_FOLDER.len() + 1..].to_string(), read_listed(&self.dir, &inv, p, MAX_SKILL_BYTES).map_err(|e| broken(&self.id, e))?));
+        paths.iter().map(read).collect()
+    }
+
+    /// Whether it brings them.
+    pub fn brings_skills(&self) -> bool {
+        rack_project::BROUGHT_SKILLS.iter().all(|skill| self.dir.join(SKILLS_FOLDER).join(skill).join("SKILL.md").is_file())
+    }
+
     /// Checks those files of the toolchain that an operation reads which runs nothing of it: its toolchain.json, from which its
     /// record and its names come, and its rules ([`Installed::names`]).
     pub fn verify_what_is_read(&self, cancel: &Cancel) -> Result<()> {
@@ -208,6 +231,34 @@ fn check_id(id: &str) -> Result<()> {
 }
 
 /// Reads a toolchain folder's toolchain.json and files.sha256.
+/// Checks that this rack understands all that a toolchain says that it needs, in its facts.json. One that has none needs nothing.
+fn check_facts(dir: &Path, inv: &Inventory, id: &str) -> Result<()> {
+    if !inv.contains_key(TOOLCHAIN_FACTS_NAME) {
+        return Ok(());
+    }
+    let data = read_listed(dir, inv, TOOLCHAIN_FACTS_NAME, rack_schema::MAX_TOOLCHAIN_FACTS_BYTES).map_err(|e| broken(id, e))?;
+    match ToolchainFacts::parse(&data) {
+        Ok(facts) if facts.toolchain == id => Ok(()),
+        Ok(facts) => Err(broken(id, integrity(format!("its {TOOLCHAIN_FACTS_NAME} is of toolchain {}", facts.toolchain)))),
+        Err(e @ rack_schema::Error::NeedsNewerRack(_)) => Err(Error::new(Code::ToolchainMissing, format!("toolchain {id} cannot be used by this rack: {e}")).with("toolchain", id)),
+        Err(e) => Err(broken(id, Error::wrap(Code::Integrity, e, format!("its {TOOLCHAIN_FACTS_NAME} is invalid")))),
+    }
+}
+
+/// A file of the toolchain in `dir`, no larger than `limit`, held to its digest in files.sha256.
+fn read_listed(dir: &Path, inv: &Inventory, rel: &str, limit: usize) -> Result<Vec<u8>> {
+    use std::io::Read;
+    let mut data = Vec::new();
+    fs::File::open(dir.join(rel)).and_then(|f| f.take(limit as u64 + 1).read_to_end(&mut data)).map_err(|e| Error::wrap(Code::Io, e, format!("cannot read the toolchain's {rel}")))?;
+    if data.len() > limit {
+        return Err(integrity(format!("the toolchain's {rel} has more than {limit} bytes")).with("file", rel));
+    }
+    if inv.get(rel).is_none_or(|want| *want != rack_project::sha256(&data)) {
+        return Err(integrity(format!("the toolchain's {rel} no longer matches files.sha256")).with("file", rel));
+    }
+    Ok(data)
+}
+
 fn read_toolchain(dir: &Path) -> Result<(ToolchainManifest, Inventory)> {
     let data = fs::read(dir.join(rack_schema::TOOLCHAIN_MANIFEST_NAME)).map_err(|e| integrity(format!("the toolchain has no readable toolchain.json: {e}")))?;
     let manifest = ToolchainManifest::parse(&data).map_err(|e| Error::wrap(Code::Integrity, e, "the toolchain's toolchain.json is invalid"))?;
@@ -714,6 +765,8 @@ impl Manager {
         manifest.match_record(record).map_err(|e| Error::wrap(Code::Integrity, e, format!("the toolchain archive's toolchain.json does not name the catalog's toolchain {}", record.id)))?;
         check_extracted(&inv, files)?;
         check_manifest(&manifest, &inv)?;
+        // Before anything of it runs: a toolchain that needs a newer rack is refused by that.
+        check_facts(stage, &inv, &record.id)?;
         Ok(manifest)
     }
 
@@ -753,6 +806,7 @@ impl Manager {
             return Err(broken(id, integrity(format!("its toolchain.json names toolchain {} for {}", manifest.id, manifest.target))));
         }
         check_manifest(&manifest, &inv).map_err(|e| broken(id, e))?;
+        check_facts(&dir, &inv, id)?;
         Ok((manifest, inv))
     }
 
