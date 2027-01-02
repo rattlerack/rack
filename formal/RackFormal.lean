@@ -10,6 +10,8 @@ import RackFormal.Project
 import RackFormal.ProjectLaws
 import RackFormal.SelfUpdate
 import RackFormal.SelfUpdateLaws
+import RackFormal.Promotions
+import RackFormal.PromotionsLaws
 import RackFormal.Check
 import RackFormal.CheckLaws
 import RackFormal.Workspace
