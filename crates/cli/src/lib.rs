@@ -316,8 +316,18 @@ fn toolchain_command(s: &Session, sub: &str) -> Result<Answer> {
         _ => {
             let id = s.choose("id", "a toolchain to remove", false, "no toolchain but the default is installed", || installed(s.manager()?, true))?;
             let res = s.manager()?.remove(ctx.cancel, &id)?;
+            // No command uses the toolchain any more, so what it made for projects that name another is of no use. Nothing else would clear it.
+            let with = s.manager()?.dirs.homes().clear_with(&res.id)?;
             let did = if res.removed { format!("removed toolchain {}", res.id) } else { format!("toolchain {} is not installed", res.id) };
-            Ok(Answer::did(J::obj([("id", J::str(&res.id)), ("removed", J::Bool(res.removed))]), did))
+            let result = J::obj([("id", J::str(&res.id)), ("removed", J::Bool(res.removed)), ("clearedBytes", J::Int(with.bytes as i64)), ("left", J::Arr(with.held.iter().map(|(_, dir)| J::str(dir.to_string_lossy())).collect()))]);
+            let mut a = Answer::did(result, did);
+            if with.bytes > 0 {
+                a = a.more(format!("cleared {} that projects with another toolchain had built and checked with it", project::size(with.bytes)));
+            }
+            Ok(with.held.iter().fold(a, |a, (of, dir)| {
+                let who = project::whose(of.as_ref(), dir);
+                a.more(format!("left what {who} has of it, since a command is using the project: `rack toolchain remove {}` again clears it", res.id))
+            }))
         }
     }
 }

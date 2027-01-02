@@ -19,11 +19,13 @@ The registry maintainer's commands.
   registry add-proof         record that a version's proofs passed on a platform
   registry snapshot          write the next catalog payload, its platform list and its
                              list of cans
+  registry promote           write the next promotion list's payload
+  registry check-promotions  read every signed promotion list as racks do
   registry reference         draw the reference and source pages of every release, for
                              the registry's site
   registry proved            say what is proved of a release, from its source, for its
                              page
-  registry sign              sign a payload, a platform list or a list of cans offline
+  registry sign              sign a payload or a list offline
   registry yank-toolchain    stop new use of a toolchain
   registry unyank-toolchain  restore a yanked toolchain
   registry revoke-toolchain  block every use of a toolchain, for good

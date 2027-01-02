@@ -101,6 +101,12 @@ impl Promotions {
         Promotions::read(data, UNDERSTANDS)
     }
 
+    /// Whether the document says that it is a promotion list, of whatever form.
+    pub fn is(data: &[u8]) -> bool {
+        let Ok(Value::Object(members)) = parse_growing(data, MAX_PAYLOAD_BYTES) else { return false };
+        members.iter().any(|m| m.name == "kind" && matches!(&m.value, Value::String(kind) if kind == KIND))
+    }
+
     /// Reads a list as a rack does that understands these names.
     pub fn read(data: &[u8], understands: &[&str]) -> Result<Promotions, Error> {
         let v = parse_growing(data, MAX_PAYLOAD_BYTES)?;

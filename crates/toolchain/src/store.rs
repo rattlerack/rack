@@ -230,7 +230,6 @@ fn check_id(id: &str) -> Result<()> {
     rack_schema::check_version_string(id).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{id:?} is not a toolchain id")))
 }
 
-/// Reads a toolchain folder's toolchain.json and files.sha256.
 /// Checks that this rack understands all that a toolchain says that it needs, in its facts.json. One that has none needs nothing.
 fn check_facts(dir: &Path, inv: &Inventory, id: &str) -> Result<()> {
     if !inv.contains_key(TOOLCHAIN_FACTS_NAME) {
@@ -259,6 +258,7 @@ fn read_listed(dir: &Path, inv: &Inventory, rel: &str, limit: usize) -> Result<V
     Ok(data)
 }
 
+/// Reads a toolchain folder's toolchain.json and files.sha256.
 fn read_toolchain(dir: &Path) -> Result<(ToolchainManifest, Inventory)> {
     let data = fs::read(dir.join(rack_schema::TOOLCHAIN_MANIFEST_NAME)).map_err(|e| integrity(format!("the toolchain has no readable toolchain.json: {e}")))?;
     let manifest = ToolchainManifest::parse(&data).map_err(|e| Error::wrap(Code::Integrity, e, "the toolchain's toolchain.json is invalid"))?;

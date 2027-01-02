@@ -586,7 +586,7 @@ installed from the same archive is checked again.",
         result: "{id}",
         ..PLAIN
     },
-    Command { name: "toolchain remove", params: &[TOOLCHAIN_ID], what: "remove an installed toolchain, unless it is the default or in use", result: "{id, removed}", ..PLAIN },
+    Command { name: "toolchain remove", params: &[TOOLCHAIN_ID], what: "remove an installed toolchain, unless it is the default or in use", result: "{id, removed, clearedBytes, left: [PATH]}", ..PLAIN },
     Command {
         name: "toolchain use",
         params: &[TOOLCHAIN_ID],
@@ -830,6 +830,31 @@ byte. The report must be of the published version and the platform's toolchain."
         ..PLAIN
     },
     Command {
+        name: "registry promote",
+        flags: &[
+            REPO,
+            flag("toolchain", "ID", true, "the toolchain; with --first, the last one of the list"),
+            flag("platform", "PLATFORM", false, "the platform that it is promoted or taken back for"),
+            flag("rack", "VERSION", false, "the oldest rack that can use it"),
+            flag("take-back", "TEXT", false, "take it back instead, and why, for users to read"),
+            switch("first", "make the first list, of every active toolchain up to this one"),
+            flag("out", "FILE", true, "where the payload goes"),
+        ],
+        what: "write the next promotion list's payload",
+        more: "The list has the newest signed one's entries, and one more, or one that is taken back.
+It is made with the newest signed catalog, and read as every rack reads it before it is
+written. Nothing is written that racks would refuse.",
+        result: "{number, payloadPath, sha256, promoted: [{platform, toolchain}]}",
+        ..PLAIN
+    },
+    Command {
+        name: "registry check-promotions",
+        flags: &[REPO],
+        what: "read every signed promotion list as racks do",
+        result: "{number, promoted: [{platform, toolchain}]}",
+        ..PLAIN
+    },
+    Command {
         name: "registry reference",
         flags: &[
             flag("payload", "FILE", true, "a catalog's payload"),
@@ -870,11 +895,11 @@ rack cannot settle, such as a macro that writes functions. It runs nothing of th
             flag("payload", "FILE", true, "the payload to sign"),
             flag("key", "FILE", true, "the signing key, which only its owner may read"),
             flag("previous", "FILE", false, "the signed snapshot or list it follows; needed after the first"),
-            flag("catalog", "FILE", false, "for a list, the signed snapshot it stands beside"),
-            flag("platforms", "FILE", false, "for a list of cans, the signed platform list too"),
+            flag("catalog", "FILE", false, "for a list, the signed snapshot it was made with"),
+            flag("platforms", "FILE", false, "for a list of cans or of promotions, the signed platform list too"),
             flag("out", "FILE", true, "the signed snapshot, a new file"),
         ],
-        what: "sign a payload, a platform list or a list of cans offline",
+        what: "sign a payload or a list offline",
         result: "{path, sha256}",
         ..PLAIN
     },

@@ -174,7 +174,7 @@ fn check_platforms(list: &[u8], registry_matches: bool, catalog: &Facts, prior: 
 }
 
 /// Opens a signed document that the registry's key signed, for its payload.
-fn opened(public: &[u8; 32], what: &'static str, envelope: &[u8]) -> Result<Vec<u8>> {
+pub(crate) fn opened(public: &[u8; 32], what: &'static str, envelope: &[u8]) -> Result<Vec<u8>> {
     let env = Envelope::parse(envelope).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("{what} is invalid")))?;
     if env.key_id != payload_hash(public) || !verify_signature(public, &env.payload, &env.signature) {
         return Err(Error::new(Code::Signature, format!("{what} is not signed with this key")));
@@ -182,12 +182,12 @@ fn opened(public: &[u8; 32], what: &'static str, envelope: &[u8]) -> Result<Vec<
     Ok(env.payload)
 }
 
-fn invalid(what: &'static str) -> impl FnOnce(rack_schema::Error) -> Error {
+pub(crate) fn invalid(what: &'static str) -> impl FnOnce(rack_schema::Error) -> Error {
     move |e| Error::wrap(Code::InvalidArgument, e, what)
 }
 
 /// The signed snapshot that a list stands beside, and its facts.
-fn beside(public: &[u8; 32], catalog: &[u8]) -> Result<(Payload, Facts)> {
+pub(crate) fn beside(public: &[u8; 32], catalog: &[u8]) -> Result<(Payload, Facts)> {
     let payload = opened(public, "the catalog", catalog)?;
     let p = Payload::parse(&payload).map_err(invalid("the catalog's payload is invalid"))?;
     let facts = snapshot_of(&p, &payload).map_err(|e| Error::wrap(Code::Internal, e, "cannot compute the catalog's facts"))?;
@@ -195,7 +195,7 @@ fn beside(public: &[u8; 32], catalog: &[u8]) -> Result<(Payload, Facts)> {
 }
 
 /// Refuses a list that names one before it when none is given, or none when one is.
-fn check_follows(what: &str, names: bool, given: bool) -> Result<()> {
+pub(crate) fn check_follows(what: &str, names: bool, given: bool) -> Result<()> {
     if names == given {
         return Ok(());
     }
@@ -203,7 +203,7 @@ fn check_follows(what: &str, names: bool, given: bool) -> Result<()> {
     Err(Error::new(Code::InvalidArgument, why))
 }
 
-fn signed(payload: &[u8], key: &SigningKey) -> Result<Vec<u8>> {
+pub(crate) fn signed(payload: &[u8], key: &SigningKey) -> Result<Vec<u8>> {
     let env = Envelope { key_id: payload_hash(&key.verifying_key().to_bytes()), payload: payload.to_vec(), signature: key.sign(payload).to_bytes().to_vec() };
     rack_schema::canonical(&env.value()).map_err(|e| Error::wrap(Code::Internal, e, "cannot encode the envelope"))
 }

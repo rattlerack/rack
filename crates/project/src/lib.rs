@@ -54,7 +54,7 @@ pub use attributes::{ATTRIBUTES, Attribute, Rule, Unsaid};
 pub use authored::{BUILD_FILES, NotTaken, Unsettled, not_taken, settled, unreadable};
 pub use bins::{BINS, Bin, BinsRefusal, chosen, decide_bins, started};
 pub use built::{BuiltAction, BuiltFacts, Ended, Need, RecordKind, RecordPlace, RecordStep, Tests, Work, WorkWhy, after, decide_built};
-pub use clear::{Cleared, Kept, Unfinished, bytes_under};
+pub use clear::{Cleared, ClearedWith, Kept, Unfinished, bytes_under};
 pub use clearing::{Asker, Change, Checks, Clear, ClearAction, GRACE, HomeFacts, StaysWhy, checks_kept, decide_clear};
 pub use check::{Answer, CheckFacts, CheckPlan, Of, PartAction, PartFacts, Reason, Said, decide_check, decide_part, goes_on, say};
 pub use dependencies::{Label, label};

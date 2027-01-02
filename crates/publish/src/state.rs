@@ -9,8 +9,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use rack_failure::{Code, Error, Result};
-use rack_schema::{Cans, Change, Envelope, LedgerEvent, Payload, Platforms, RegistryConfig, ReviewPolicy, Time, Value, format_time};
-use rack_trust::{Candidate, CansListing, PlatformListing, Root, accept_cans, accept_platforms, Snapshot as Facts, Verdict, decide, snapshot_of, verify_signature};
+use rack_schema::{Cans, Change, Envelope, LedgerEvent, Payload, Platforms, Promotions, RegistryConfig, ReviewPolicy, Time, Value, format_time};
+use rack_trust::{Candidate, CansListing, PlatformListing, PromotionListing, Root, accept_cans, accept_platforms, Snapshot as Facts, Verdict, decide, promotion_listing_of, snapshot_of, verify_signature};
 
 use crate::ledger::Ledger;
 use crate::policy::{RULE_REVIEW, policy_error};
@@ -24,6 +24,16 @@ pub const SNAPSHOTS_DIR: &str = "snapshots";
 pub const PLATFORMS_DIR: &str = "platforms";
 /// The signed lists of cans, in the same way.
 pub const CAN_LISTS_DIR: &str = "cans";
+
+/// The signed promotion lists, which have numbers of their own.
+pub const PROMOTIONS_DIR: &str = "promotions";
+
+/// A signed promotion list, and its facts.
+#[derive(Debug, Clone)]
+pub struct SignedPromotions {
+    pub parsed: Promotions,
+    pub listing: PromotionListing,
+}
 
 /// A signed snapshot of the catalog state: its envelope's bytes, its payload's bytes, and the
 /// parsed payload.
@@ -48,6 +58,8 @@ pub struct State {
     pub events: Vec<LedgerEvent>,
     pub ledger: Ledger,
     pub snapshots: Vec<Snapshot>,
+    /// The signed promotion lists, each verified and accepted after the one before it, as racks on every platform do.
+    pub promotions: Vec<SignedPromotions>,
     last_hash: Option<String>,
     /// The digests of the records of the catalog, the platform list and the list of cans after each prefix of the ledger's
     /// events, from none, which each signed snapshot and its lists must match in turn.
@@ -152,9 +164,10 @@ impl State {
         })?;
         let config = RegistryConfig::parse(&data).map_err(|e| Error::wrap(Code::Integrity, e, format!("{STATE_DIR}/{CONFIG_FILE} is invalid")))?;
         let ledger = Ledger { review_optional: config.review == ReviewPolicy::Optional, ..Ledger::default() };
-        let mut s = State { repo: repo.to_path_buf(), config, events: vec![], ledger, snapshots: vec![], last_hash: None, prefixes: vec![] };
+        let mut s = State { repo: repo.to_path_buf(), config, events: vec![], ledger, snapshots: vec![], promotions: vec![], last_hash: None, prefixes: vec![] };
         s.read_ledger()?;
         s.read_snapshots()?;
+        s.read_promotions()?;
         Ok(s)
     }
 
@@ -251,6 +264,26 @@ impl State {
         }
         if let Some(name) = cans_beside.first() {
             return Err(integrity(format!("the signed list of cans {name} stands beside no signed snapshot")));
+        }
+        Ok(())
+    }
+
+    fn read_promotions(&mut self) -> Result<()> {
+        let (dir, root) = (self.dir().join(PROMOTIONS_DIR), self.root());
+        for (i, name) in numbered(&dir, snapshot_number)?.into_iter().enumerate() {
+            let invalid = |e: Error| Error::wrap(Code::Integrity, e, format!("signed promotion list {name} is not valid"));
+            let data = fs::read(dir.join(&name)).map_err(|e| Error::wrap(Code::Io, e, format!("cannot read {PROMOTIONS_DIR}/{name}")))?;
+            let env = Envelope::parse(&data).map_err(|e| invalid(integrity(e.to_string())))?;
+            if env.key_id != root.key_id() || !verify_signature(&root.public_key, &env.payload, &env.signature) {
+                return Err(invalid(integrity("its signature does not verify with the registry's key")));
+            }
+            let parsed = Promotions::parse(&env.payload).map_err(|e| invalid(integrity(e.to_string())))?;
+            if parsed.registry_id != self.config.registry_id || parsed.number != i as i64 + 1 {
+                return Err(invalid(integrity(format!("it is list {} of registry {}", parsed.number, parsed.registry_id))));
+            }
+            let listing = promotion_listing_of(&parsed, &env.payload);
+            crate::promotions::taken_everywhere(self, &listing, self.promotions.last().map(|p| &p.listing)).map_err(invalid)?;
+            self.promotions.push(SignedPromotions { parsed, listing });
         }
         Ok(())
     }
