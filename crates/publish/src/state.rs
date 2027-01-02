@@ -278,8 +278,11 @@ impl State {
                 return Err(invalid(integrity("its signature does not verify with the registry's key")));
             }
             let parsed = Promotions::parse(&env.payload).map_err(|e| invalid(integrity(e.to_string())))?;
-            if parsed.registry_id != self.config.registry_id || parsed.number != i as i64 + 1 {
-                return Err(invalid(integrity(format!("it is list {} of registry {}", parsed.number, parsed.registry_id))));
+            if parsed.registry_id != self.config.registry_id {
+                return Err(invalid(integrity(format!("it is of registry {}, and this is {}", parsed.registry_id, self.config.registry_id))));
+            }
+            if parsed.number != i as i64 + 1 {
+                return Err(invalid(integrity(format!("it says that it is list {}, and list {} comes here", parsed.number, i + 1))));
             }
             let listing = promotion_listing_of(&parsed, &env.payload);
             crate::promotions::taken_everywhere(self, &listing, self.promotions.last().map(|p| &p.listing)).map_err(invalid)?;

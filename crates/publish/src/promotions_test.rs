@@ -174,8 +174,8 @@ fn a_list_that_is_not_this_registrys_is_found() {
         change(&mut list);
         signed(&f, &rack_schema::canonical(&list.value()).unwrap())
     };
-    refused(with(|l| (l.number, l.previous_payload_sha256) = (2, Some("0".repeat(64)))), "it is list 2 of registry");
-    refused(with(|l| l.registry_id = "00000000-0000-4000-8000-000000000000".into()), "it is list 1 of registry 00000000-0000-4000-8000-000000000000");
+    refused(with(|l| (l.number, l.previous_payload_sha256) = (2, Some("0".repeat(64)))), "it says that it is list 2, and list 1 comes here");
+    refused(with(|l| l.registry_id = "00000000-0000-4000-8000-000000000000".into()), &format!("it is of registry 00000000-0000-4000-8000-000000000000, and this is {}", f.state.config.registry_id));
 }
 
 // The command that signs reads the list as racks do, so it signs none that they would refuse, nor one that is not the next of this registry.
