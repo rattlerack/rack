@@ -156,7 +156,15 @@ fn selection_model_agrees() {
                 _ => r.pick(&["1.0.0", "1.1.0", "1.2.0", "1.9.0", "1.10.0"]).to_string(),
             }
         };
-        let asks = |r: &mut Pcg, names: &[&str], own: &str, one_in: i64| -> Asks { names.iter().filter(|n| **n != own).filter_map(|n| (r.int_n(one_in as _) == 0).then(|| (n.to_string(), version(r)))).collect() };
+        let asks = |r: &mut Pcg, names: &[&str], own: &str, one_in: i64| -> Asks {
+            let mut out = Asks::new();
+            for n in names.iter().filter(|n| **n != own) {
+                if r.int_n(one_in as _) == 0 {
+                    out.insert(n.to_string(), version(r));
+                }
+            }
+            out
+        };
         let members = r.int_n(2) == 0;
         let near: Vec<&str> = CANS.iter().chain(&MEMBERS).copied().collect();
         // Where circles are not looked for, a can asks only for later ones.

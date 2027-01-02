@@ -275,8 +275,13 @@ fn bazel_selects_what_rack_does() -> Outcome {
         for can in 0..5 {
             for version in DRAWN {
                 // Only the last can of each is asked for in its pre-release, and by all who ask: who names none takes none.
-                let needs = (can + 1..5).filter_map(|n| (draw(2) == 0).then(|| (n, draw(3)))).collect::<Vec<_>>();
-                let needs = needs.into_iter().map(|(n, v)| (name(graph, n), if n == 4 { DRAWN[3] } else { DRAWN[v] }.to_string())).collect();
+                let mut needs = BTreeMap::new();
+                for n in can + 1..5 {
+                    if draw(2) == 0 {
+                        let asked = DRAWN[draw(3)];
+                        needs.insert(name(graph, n), if n == 4 { DRAWN[3] } else { asked }.to_string());
+                    }
+                }
                 drawn.push(CanRecord { name: name(graph, can), version: version.into(), dependencies: needs, ..any.clone() });
             }
         }
