@@ -1486,6 +1486,7 @@ fn a_program_calls_the_c_that_its_build_script_compiled() -> Outcome {
         progress: Default::default(),
         lock_wait: Duration::from_secs(10),
         downloads: None,
+        with: None,
         cancel: &cancel,
     };
     let dir = rack_project::init(home.path(), "app", "bin", &manifest).unwrap().path;
@@ -1493,7 +1494,7 @@ fn a_program_calls_the_c_that_its_build_script_compiled() -> Outcome {
         fs::write(dir.join(file), text).unwrap();
     }
     let here = rack_workflow::Pick::Here;
-    rack_workflow::lock(&e, &dir, &rack_workflow::LockOptions { regenerate: false, update: vec![] }).unwrap();
+    rack_workflow::lock(&e, &dir, &rack_workflow::LockOptions { regenerate: false, update: vec![], offline: false }).unwrap();
     rack_workflow::check(&e, &dir, &here, false, None).unwrap();
     let built = rack_workflow::build(&e, &dir, &here, false).unwrap();
     assert!(built.proofs_checked, "{built:?}");
@@ -1647,6 +1648,7 @@ fn at_the_registry(script: &dyn Fn(&Path, &Path, &Path) -> String) -> Result<Vec
         progress: Default::default(),
         lock_wait: Duration::from_secs(10),
         downloads: None,
+        with: None,
         cancel: &cancel,
     };
     let inst = manager.use_toolchain(&cancel, "0.1.0").unwrap();

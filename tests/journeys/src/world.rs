@@ -20,6 +20,8 @@ use crate::terminal::Cmd;
 /// The registry, served by the process that holds it: the same bytes for the same time of issue.
 pub struct Registry {
     pub origin: Origin,
+    /// The first promotion list, by which the installed toolchain is the promoted one.
+    promotions: rack_schema::Promotions,
     catalog: Catalog,
 }
 
@@ -54,16 +56,15 @@ impl Registry {
         }
         cat.cans = rack_registrytest::publish(Some(&origin), &fixtures("0.1.0", "0.2.0"), issued).unwrap();
         cat.serve(&origin);
-        // The installed toolchain is the promoted one.
-        rack_registrytest::serve_promotions(&origin, &cat.promotions(&[(rack_schema::LINUX_X86_64, "0.1.0", "0.1.0")]));
-        Registry { origin, catalog: cat }
+        let promotions = cat.promotions(&[(rack_schema::LINUX_X86_64, "0.1.0", "0.1.0")]);
+        rack_registrytest::serve_promotions(&origin, &promotions);
+        Registry { origin, promotions, catalog: cat }
     }
 
     /// Promotes this toolchain after the one that is installed.
     pub fn promote(&self, toolchain: &str) {
-        let of = |toolchain: &str| self.catalog.promotions(&[(rack_schema::LINUX_X86_64, toolchain, "0.1.0")]);
-        let mut list = rack_registrytest::promotions_after(&of("0.1.0"));
-        list.promotions.extend(of(toolchain).promotions);
+        let mut list = rack_registrytest::promotions_after(&self.promotions);
+        list.promotions.extend(self.catalog.promotions(&[(rack_schema::LINUX_X86_64, toolchain, "0.1.0")]).promotions);
         rack_registrytest::serve_promotions(&self.origin, &list);
     }
 
@@ -230,9 +231,10 @@ impl World {
             progress: Progress::default(),
             lock_wait: Duration::from_secs(5),
             downloads: None,
+            with: None,
             cancel,
         };
-        rack_workflow::lock(&e, &self.at(project), &LockOptions { regenerate: false, update: vec![] }).unwrap_or_else(|e| panic!("lock {project}: {e}"));
+        rack_workflow::lock(&e, &self.at(project), &LockOptions { regenerate: false, update: vec![], offline: false }).unwrap_or_else(|e| panic!("lock {project}: {e}"));
     }
 
     /// Changes a file of the world as an author does who saves another text: an empty line comes at its end.

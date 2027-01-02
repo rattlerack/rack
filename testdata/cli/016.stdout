@@ -1,4 +1,4 @@
-Usage: rack run [--member MEMBER] [--bin NAME] [-- ARGUMENTS...]
+Usage: rack run [--member MEMBER] [--bin NAME] [--toolchain ID] [-- ARGUMENTS...]
 
 Run the program, built first if anything changed.
 
@@ -12,5 +12,7 @@ its build is confined.
 
   --member MEMBER  only the workspace's member of this name
   --bin NAME       only the program of this name, of a package that has several
+  --toolchain ID   with this published toolchain, promoted or not; the project stays as
+                   it is
 
 Every command also takes the flags that `rack --help` lists; this one not --json.

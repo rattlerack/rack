@@ -188,3 +188,85 @@ fn a_program_is_built_with_a_promoted_toolchain_or_the_one_that_is_named() {
     std::fs::remove_file(bare.manager.dirs.cache.join("promotions.json")).unwrap();
     want_code("no list", on(&bare, |e| install(e, "lone", None, None, InstallOptions::default())).0, Code::Network, "rack does not know which toolchains are promoted for this computer");
 }
+
+/// Every file of a project, with its bytes.
+fn files_of(dir: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    let mut all = std::collections::BTreeMap::new();
+    for e in std::fs::read_dir(dir).unwrap() {
+        let path = e.unwrap().path();
+        if path.is_dir() { all.extend(files_of(&path)) } else { all.insert(path.clone(), std::fs::read(&path).unwrap()); }
+    }
+    all
+}
+
+// One command runs with another published toolchain, promoted or not, newer or older: the project, its lock and its last build are byte for byte
+// what they were, and what is built lies apart.
+#[test]
+fn a_command_with_another_toolchain_leaves_the_project_as_it_is() {
+    for (own, other) in [(OLD, NEW), (NEW, OLD)] {
+        let f = Fixture::with_two_that_take_results();
+        f.publish(&[library("wire", &[], &[own])]);
+        let dir = f.project_with("app", "bin", own);
+        add(&f.env(), &dir, &["wire@1.0.0".into()], Table::Crate).unwrap();
+        lock(&f.env(), &dir, &LockOptions::default()).unwrap();
+        let built = built_by(&f, &dir).0;
+        let out = || std::fs::read(&built.built[0].artifact_path).unwrap();
+        let (files, program) = (files_of(&dir), out());
+        let with = |run: &dyn Fn(&Env) -> String| on(&f, |e| run(&Env { with: Some(other), progress: e.progress.clone(), ..*e }));
+
+        let apart = |path: &Path| path.to_string_lossy().contains(&format!("/with/{other}/"));
+        let (said_toolchain, ran, said) = with(&|e| {
+            let r = build(e, &dir, &Pick::Here, false).unwrap();
+            assert!(apart(&r.built[0].artifact_path) && r.built[0].artifact_path.is_file(), "{r:?}");
+            r.toolchain
+        });
+        assert_eq!((said_toolchain.as_str(), ran.len()), (other, 1));
+        assert!(said.contains(&format!("\nwire 1.0.0 was checked with toolchain {own}, and you're running {other}\n")), "{said}");
+        assert_eq!(said.contains(&format!("toolchain {other} was never promoted\n")), other == NEW, "{said}");
+        let (_, ran, _) = with(&|e| format!("{:?}", test(e, &dir, &Pick::Here, false, None, false).unwrap().passed));
+        assert_eq!(ran.len(), 1);
+        let (_, ran, said) = with(&|e| {
+            let r = verify(e, &dir, &Pick::Here, false, None).unwrap();
+            assert!(apart(&r.trust_report_path) && r.toolchain == other, "{r:?}");
+            r.toolchain
+        });
+        assert!(ran.len() == 1 && !said.contains("was checked with"), "{said}");
+        let (started, _, _) = with(&|e| {
+            let at = std::cell::RefCell::new(PathBuf::new());
+            run(e, &dir, &Pick::Here, false, &|program| {
+                at.replace(program.into());
+                Ok(())
+            })
+            .unwrap();
+            at.take().to_string_lossy().into_owned()
+        });
+        assert!(apart(Path::new(&started)), "{started}");
+        // Nothing has changed, so what it made is used again, offline too.
+        let (_, ran, _) = on(&f, |e| build(&Env { with: Some(other), progress: e.progress.clone(), ..*e }, &dir, &Pick::Here, true).unwrap());
+        assert!(ran.is_empty(), "{ran:?}");
+
+        assert_eq!(files_of(&dir), files, "the project's files");
+        assert_eq!(out(), program, "its last build");
+        let (again, ran, _) = built_by(&f, &dir);
+        assert!(ran.is_empty() && again.toolchain == own, "its own build is on record still: {again:?}");
+
+        // Its lock is made again once rack.toml says something else.
+        assert!(remove(&f.env(), &dir, &["wire".into()]).unwrap().lock_stale);
+        let (_, ran, said) = with(&|e| build(e, &dir, &Pick::Here, false).unwrap().toolchain);
+        assert!(ran.len() == 1 && said.contains("0 cans checked") && !said.contains("was checked with"), "{said}");
+    }
+}
+
+#[test]
+fn a_command_with_another_toolchain_needs_no_lock_and_takes_none_that_is_refused() {
+    let f = Fixture::with_two_that_take_results();
+    let dir = f.project("app", "bin");
+    let build_with = |toolchain: &'static str, offline: bool| on(&f, |e| build(&Env { with: Some(toolchain), progress: e.progress.clone(), ..*e }, &dir, &Pick::Here, offline));
+    want_code("offline, one that is not there", build_with(NEW, true).0, Code::ToolchainMissing, "toolchain 0.9.0 is not installed, and --offline keeps rack off the network");
+    assert!(build_with(NEW, false).0.unwrap().toolchain == NEW && !dir.join(rack_project::LOCK_FILE).exists());
+    want_code("one that is not published", build_with("0.5.0", false).0, Code::ToolchainMissing, "the catalog lists no toolchain 0.5.0");
+    let mut next = f.catalog.next();
+    next.toolchains.iter_mut().find(|t| t.id == NEW).unwrap().status = Status::Revoked;
+    next.serve(&f.origin);
+    want_code("revoked", build_with(NEW, false).0, Code::Revoked, "toolchain 0.9.0 is revoked");
+}

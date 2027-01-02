@@ -1,4 +1,4 @@
-Usage: rack test [NAME] [--member MEMBER] [--bin NAME] [--all] [--again]
+Usage: rack test [NAME] [--member MEMBER] [--bin NAME] [--all] [--again] [--toolchain ID]
 
 Run the tests from the lock.
 
@@ -19,5 +19,7 @@ no test has the name.
   --bin NAME       only the program of this name, of a package that has several
   --all            every member of the workspace, each after those it depends on
   --again          run the tests even where nothing has changed since they passed
+  --toolchain ID   with this published toolchain, promoted or not; the project stays as
+                   it is
 
 Every command also takes the flags that `rack --help` lists.

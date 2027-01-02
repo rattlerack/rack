@@ -126,8 +126,10 @@ impl Homes {
     pub fn trim_checks(&self, budget: impl FnOnce(u64) -> Result<u64>) -> Result<Vec<(PathBuf, u64)>> {
         let mut all = vec![];
         for kept in self.all()? {
-            for (dir, used) in units(&kept.home.at(CHECKS))? {
-                all.push((kept.home.clone(), bytes_under(&dir).map_err(io_err("cannot measure", &dir))?, dir, used));
+            for checks in kept.home.each(CHECKS)? {
+                for (dir, used) in units(&checks)? {
+                    all.push((kept.home.clone(), bytes_under(&dir).map_err(io_err("cannot measure", &dir))?, dir, used));
+                }
             }
         }
         let budget = budget(all.iter().map(|(_, size, ..)| size).sum())?;

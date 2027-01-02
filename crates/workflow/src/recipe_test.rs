@@ -269,7 +269,7 @@ fn a_lock_tells_what_goes_with_a_build_file_that_was_edited_by_hand() {
     let build = dir.join("BUILD.bazel");
     let own = std::fs::read_to_string(&build).unwrap();
     std::fs::write(&build, own.replace("    const_eval = True,\n)", "    const_eval = True,\n    processor = \"x86-64-v3\",\n    sliced = True,\n)")).unwrap();
-    let lock = |regenerate| with(&f, "", |e| lock(e, &dir, &LockOptions { regenerate, update: vec![] })).0;
+    let lock = |regenerate| with(&f, "", |e| lock(e, &dir, &LockOptions { regenerate, update: vec![], offline: false })).0;
     let e = lock(false).unwrap_err();
     assert_eq!((e.code, e.text("files"), e.text("attributes")), (Code::InvalidManifest, Some("BUILD.bazel"), Some("processor,sliced")));
     let (first, rest) = e.message.split_once('\n').unwrap();

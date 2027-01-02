@@ -496,7 +496,7 @@ fn alone(e: &Env, p: &Project, top: &Path, (manifest, text): (&Manifest, &[u8]),
     st.top = top.to_path_buf();
     let step = e.progress.begin("resolve");
     e.progress.working_on(format!("{} from the registry alone, as its can will be", manifest.name));
-    let Resolved { lock: l, held, generated, cans } = resolve_lock(e, p, st.clone(), cat, record, inst, true, generate)?;
+    let Resolved { lock: l, held, generated, cans } = resolve_lock(e, p, st.clone(), cat, record, inst, (true, false), generate)?;
     let as_can = as_built(&alone, top);
     if let (Ok((built, _)), Some(g)) = (&as_can, generated.iter().find(|g| g.build.as_deref() != Some(&g.want_build))) {
         let told = built.code(top, &foreign_code_of(&cans)).and_then(|code| other(&code[&manifest.name].1, &g.want_build));

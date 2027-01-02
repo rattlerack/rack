@@ -1,4 +1,4 @@
-Usage: rack build [--member MEMBER] [--bin NAME] [--all]
+Usage: rack build [--member MEMBER] [--bin NAME] [--all] [--toolchain ID]
 
 Build from the lock.
 
@@ -18,5 +18,7 @@ rack says so. rack never locks again on its own: a stale lock fails with status 
   --member MEMBER  only the workspace's member of this name
   --bin NAME       only the program of this name, of a package that has several
   --all            every member of the workspace, each after those it depends on
+  --toolchain ID   with this published toolchain, promoted or not; the project stays as
+                   it is
 
 Every command also takes the flags that `rack --help` lists.

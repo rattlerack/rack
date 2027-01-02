@@ -611,3 +611,29 @@ fn the_first_project_fetches_the_toolchain_that_rack_ships_with() {
     assert!(std::fs::read_to_string(w.at("home/.config/rattlerack/config.json")).unwrap().contains("0.1.0"), "it is not the default");
     assert!(!run(&["init", "next", "--kind", "lib"]).stderr.contains("fetching it from"));
 }
+
+// Each command that takes another toolchain runs with it and leaves the project as it was, its last build among it.
+#[test]
+fn a_command_runs_with_another_toolchain_and_changes_nothing_here() {
+    let w = world("with-another");
+    let run = |args: &[&str]| w.rack("app", args).terminals(false, false, false).run();
+    assert_eq!(run(&["build"]).code, 0);
+    let own = run(&["path"]).stdout;
+    let before = w.files("app");
+    for args in [&["check"][..], &["build"], &["test"], &["verify"]] {
+        let e = run(&[&["--json"], args, &["--toolchain", "0.2.0"]].concat());
+        assert_eq!(e.code, 0, "{args:?}: {e:?}");
+        // The answer of rack test names no toolchain.
+        assert_eq!(e.stdout.contains(r#""toolchain":"0.2.0""#), args != ["test"], "{args:?}: {e:?}");
+        assert!(e.stdout.contains("toolchain 0.2.0 was never promoted"), "{args:?}: {e:?}");
+    }
+    let e = run(&["run", "--toolchain", "0.2.0", "--", "once", "there"]);
+    assert!(e.code == 0 && e.stdout == "hello there\n", "{e:?}");
+    assert!(w.files("app") == before, "the project changed");
+    assert_eq!(run(&["path"]).stdout, own);
+    assert!(!own.contains("/with/") && run(&["build"]).stderr.contains("has not changed since"));
+    for (args, says) in [(&["build", "--toolchain", "newest"][..], "is not a toolchain id"), (&["build", "--toolchain", "9.9.9"], "the catalog lists no toolchain 9.9.9"), (&["lock", "--toolchain", "0.2.0"], "--toolchain")] {
+        let e = run(args);
+        assert!(e.code != 0 && e.stderr.contains(says), "{args:?}: {e:?}");
+    }
+}

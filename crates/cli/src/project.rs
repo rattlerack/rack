@@ -42,6 +42,15 @@ pub(crate) fn workflow_env<'a>(ctx: &'a Context, m: &'a Manager) -> Result<Env<'
     env_within(ctx, m, rack_bazel::NO_LIMITS, None)
 }
 
+/// The same for a command that may be given another toolchain than the project's, by --toolchain.
+fn env_of_line<'a>(s: &'a Session, m: &'a Manager) -> Result<Env<'a>> {
+    let with = s.line.one("toolchain");
+    if let Some(id) = with {
+        rack_schema::check_version_string(id).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("--toolchain {} is not a toolchain id", rack_publish::go_quote(id))))?;
+    }
+    Ok(Env { with, ..workflow_env(s.ctx, m)? })
+}
+
 /// What the registry's builds and tests of a can run with, and `rack can prepare` before them: the registry's limits.
 pub(crate) fn registry_env<'a>(ctx: &'a Context, m: &'a Manager) -> Result<Env<'a>> {
     env_within(ctx, m, rack_bazel::REGISTRY_LIMITS, Some(rack_bazel::REGISTRY_PLANNED_MEMORY))
@@ -58,6 +67,7 @@ fn env_within<'a>(ctx: &'a Context, m: &'a Manager, limits: rack_bazel::Limits, 
         progress: m.progress.clone(),
         lock_wait: m.lock_wait,
         downloads: None,
+        with: None,
         cancel: ctx.cancel,
     })
 }
@@ -285,7 +295,7 @@ pub(crate) fn run(s: &Session) -> Result<i32> {
     let (ctx, m) = (s.ctx, s.manager()?);
     let dir = ctx.cwd()?;
     let pick = program(s, &dir)?;
-    rack_workflow::run(&workflow_env(ctx, m)?, &dir, &pick, s.global.offline, &|program| {
+    rack_workflow::run(&env_of_line(s, m)?, &dir, &pick, s.global.offline, &|program| {
         // rack becomes the program, as a shell's exec does: the terminal, the folder, the variables and the status are its own.
         let e = std::process::Command::new(program).args(&s.line.rest).env_remove(rack_bazel::SCOPED).exec();
         Err(Error::wrap(Code::Io, e, format!("cannot start {}", program.display())))
@@ -368,7 +378,7 @@ pub(crate) fn project_command(s: &Session) -> Result<Answer> {
         _ => line.all("cans").to_vec(),
     };
     let m = s.manager()?;
-    let e = workflow_env(ctx, m)?;
+    let e = env_of_line(s, m)?;
     match line.command.name {
         "add" => {
             let table = match (line.on("build"), line.on("test")) {
@@ -407,8 +417,8 @@ pub(crate) fn project_command(s: &Session) -> Result<Answer> {
             }
             Ok(stale_note(Answer::did(one_or_all(&r.cans, of, r.lock_stale), did.join("; ")), r.lock_stale))
         }
-        "update" => lock(s, &e, &dir, LockOptions { regenerate: false, update: asked }),
-        "lock" => lock(s, &e, &dir, LockOptions { regenerate: line.on("regenerate"), update: vec![] }),
+        "update" => lock(s, &e, &dir, LockOptions { regenerate: false, update: asked, offline: false }),
+        "lock" => lock(s, &e, &dir, LockOptions { regenerate: line.on("regenerate"), update: vec![], offline: false }),
         "deps" => rack_workflow::deps(&e, &dir).map(|r| deps(s, &r)),
         "fetch" => rack_workflow::fetch(&e, &dir).map(|r| {
             let result = J::obj([("toolchain", J::str(&r.toolchain)), ("cans", refs_json(&r.cans)), ("prepared", J::Bool(r.prepared))]);

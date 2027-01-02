@@ -20,7 +20,7 @@ const STEPS: [&str; 3] = ["contracts", "theorem", "typing"];
 #[derive(Clone, Debug)]
 pub(crate) struct Ran {
     pub line: String,
-    build: String,
+    pub build: String,
     /// The package that asks for the project's own proofs, where there is one.
     own: Option<String>,
 }

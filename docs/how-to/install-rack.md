@@ -98,8 +98,9 @@ rack looks for a newer release about once a day and tells you of it. It installs
 `sudo apt update && sudo apt install --only-upgrade rack`, or, if you downloaded rack, `rack self update`. With Homebrew it is
 `brew update && brew upgrade rack`. Your toolchains and projects stay as they are.
 
-A newer toolchain comes by itself, without a new rack: rack tells you of it, and `rack toolchain update` installs it for your new projects. To move a project to it, run
-`rack toolchain use ID` and `rack lock` in its folder. To go back, name the one before the same way. `rack toolchain list` shows both, and if a toolchain needs a newer
+A newer toolchain comes by itself, without a new rack: rack tells you of it, and `rack toolchain update` installs it for your new projects. To see first what it makes of a project, run
+[`rack test --toolchain ID`](../reference/cli.md#with-another-toolchain) in its folder, which changes nothing there. To move the project, run
+`rack toolchain use ID` and `rack lock`. To go back, name the one before the same way. `rack toolchain list` shows both, and if a toolchain needs a newer
 rack, rack says which. An older rack may lack what is new in a toolchain: an editor can then [show no types](use-an-editor.md#when-nothing-is-shown).
 
 To remove rack, run `rack self uninstall`, which removes its toolchains, cache and settings from your home folder. If apt installed rack, run

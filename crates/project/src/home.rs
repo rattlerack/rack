@@ -32,6 +32,9 @@ pub(crate) const OPEN: &str = "open.lock";
 /// In the folder there of one server of AnTT, held by that.
 pub const HELD: &str = "held.lock";
 
+/// The folder of a home with what commands with another toolchain than the project's made, each toolchain's in one of its own.
+const WITH: &str = "with";
+
 /// The bound on each of the two files.
 const LIMIT: u64 = 1 << 20;
 /// How much of a project's folder's name the name of its home has: a file system's limit leaves room for the rest.
@@ -144,6 +147,23 @@ impl Home {
     pub(crate) fn within(dir: &Path) -> Home {
         let state = dir.join(STATE_DIR);
         Home { project: dir.into(), lock: state.join("project.lock"), replaced: state.join("replaced"), dir: state, within: true }
+    }
+
+    /// The home of what is made with another toolchain than the project's: in this one, with which it goes, and held by the same lock.
+    pub(crate) fn with(&self, toolchain: &str) -> Home {
+        Home { dir: self.dir.join(WITH).join(toolchain), ..self.clone() }
+    }
+
+    /// The folders `rel` of the home that are there: its own, and those of what was made with other toolchains.
+    pub fn each(&self, rel: &str) -> Result<Vec<PathBuf>> {
+        let with = self.dir.join(WITH);
+        let mut all = vec![self.at(rel)];
+        if crate::folders::is_folder(&with) {
+            for e in fs::read_dir(&with).map_err(io_err("cannot read", &with))? {
+                all.push(e.map_err(io_err("cannot read", &with))?.path().join(rel));
+            }
+        }
+        Ok(all)
     }
 
     /// The real path of the project's folder.

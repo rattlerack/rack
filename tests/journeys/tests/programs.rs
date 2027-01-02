@@ -191,16 +191,19 @@ fn a_project_installs_its_own_program_and_without_network_what_is_cached() {
     assert!(builds(&e), "{e:?}");
 }
 
-// The registry may check a version with a later toolchain than its author chose: that one builds it, and is installed for it.
+// lone was checked with both toolchains, and the older one is promoted: that one builds it. The newer one does so by its number, and by itself once it is
+// promoted. What is installed runs without the toolchain that made it.
 #[test]
-fn the_newest_toolchain_that_checked_a_program_builds_it() {
-    let w = world("install-toolchain");
+fn the_newest_promoted_toolchain_that_checked_a_program_builds_it() {
+    let w = world("newest-toolchain");
     let toolchain = w.at("home/.local/share/rattlerack/toolchains/0.2.0");
-    assert!(!toolchain.exists());
-    let r = result(&good(at(&w, 2, &["--json", "install", "lone"])));
-    assert!(r["toolchain"] == "0.2.0" && toolchain.exists(), "{r}");
+    let install = |args: &[&str], promoted: Option<&str>| result(&good(at(&w, 2, &[&["--json", "install"], args].concat()).env("RACK_WORLD_PROMOTED", promoted)));
+    assert!(install(&["lone"], None)["toolchain"] == "0.1.0" && !toolchain.exists());
+    let r = install(&["lone", "--toolchain", "0.2.0"], None);
+    assert!(r["toolchain"] == "0.2.0" && r["installed"] == true && toolchain.exists(), "{r}");
     assert_eq!(answers(&w, "lone").as_deref(), Some("hello there\n"));
-    // The program needs its toolchain no more.
+    good(at(&w, 2, &["uninstall", "lone"]));
+    assert_eq!(install(&["lone"], Some("0.2.0"))["toolchain"], "0.2.0");
     good(at(&w, 2, &["toolchain", "remove", "0.2.0"]));
     assert_eq!(answers(&w, "lone").as_deref(), Some("hello there\n"));
 }

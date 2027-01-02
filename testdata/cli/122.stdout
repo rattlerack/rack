@@ -1,4 +1,4 @@
-Usage: rack check [NAME] [--member MEMBER] [--bin NAME] [--all]
+Usage: rack check [NAME] [--member MEMBER] [--bin NAME] [--all] [--toolchain ID]
 
 Check the code quickly while you edit it.
 
@@ -10,5 +10,7 @@ nothing and runs no test, and its pass is not a build's.
   --member MEMBER  only the workspace's member of this name
   --bin NAME       only the program of this name, of a package that has several
   --all            every member of the workspace, each after those it depends on
+  --toolchain ID   with this published toolchain, promoted or not; the project stays as
+                   it is
 
 Every command also takes the flags that `rack --help` lists.

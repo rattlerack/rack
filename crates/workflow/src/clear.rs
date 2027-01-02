@@ -53,8 +53,8 @@ pub fn cache_list(m: &rack_toolchain::Manager) -> Result<Listing> {
     let of = |k: Kept| {
         Ok(Listed {
             there: k.is_there(),
-            built_bytes: measured(&k.home.at(OUT))?,
-            checks_bytes: measured(&k.home.at("check"))?,
+            built_bytes: k.home.each(OUT)?.iter().map(|dir| measured(dir)).sum::<Result<_>>()?,
+            checks_bytes: k.home.each("check")?.iter().map(|dir| measured(dir)).sum::<Result<_>>()?,
             bytes: measured(&k.home.dir)?,
             folder: k.home.dir,
             project: k.project,
