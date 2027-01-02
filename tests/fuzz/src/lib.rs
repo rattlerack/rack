@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
+use rack_failure::Code;
 use rack_registrytest::{Catalog, Entry, REGISTRY_ID, SyntheticToolchain, digest, linux_file, pack, promotions_after, record, root, sign};
 use rack_schema::{
     Envelope, LINUX_X86_64, MACOS_ARM64, Manifest, Mode, PlatformFile, PlatformProof, Platforms, Promotion, Promotions, Status, Time, Value, canonical, canonical_bytes, m, parse, parse_https_url, parse_release_url,
@@ -228,14 +229,20 @@ static LISTED_STORE: LazyLock<Vec<(PathBuf, Vec<u8>)>> = LazyLock::new(|| {
 fn listed_store(scratch: &Scratch, before: Option<&[u8]>) -> Store {
     let store = Store { root: root(), dir: scratch.0.join("rattlerack"), lock_wait: rack_trust::DEFAULT_LOCK_WAIT };
     for (file, bytes) in LISTED_STORE.iter() {
-        let file = scratch.0.join(file);
-        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(file, bytes).unwrap();
+        write_private(&scratch.0.join(file), bytes);
     }
     if let Some(before) = before {
-        std::fs::write(store.promotions_path(), before).unwrap();
+        write_private(&store.promotions_path(), before);
     }
     store
+}
+
+/// A file for its owner alone, in folders that are so too, whatever the umask: rack takes no store that others may write.
+fn write_private(file: &Path, bytes: &[u8]) {
+    use std::io::Write;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(file.parent().unwrap()).unwrap();
+    std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(file).unwrap().write_all(bytes).unwrap();
 }
 
 /// A promotion list that parses, written anew, reads back as the same one, with what this rack does not know of it. No list is taken
@@ -253,9 +260,14 @@ pub fn promotions(data: &[u8]) {
             let scratch = Scratch::new();
             let store = listed_store(&scratch, before);
             let kept = || std::fs::read(store.promotions_path()).ok();
-            let Ok(promoted) = store.accept_promotions(&served, &client) else {
-                assert!(kept().as_deref() == before, "a refused promotion list changed what is kept");
-                continue;
+            let promoted = match store.accept_promotions(&served, &client) {
+                Ok(promoted) => promoted,
+                Err(e) => {
+                    // A store that rack cannot use refuses every list, and then this would hold of anything.
+                    assert!(e.code != Code::Io, "the list was not decided on: {e}");
+                    assert!(kept().as_deref() == before, "a refused promotion list changed what is kept");
+                    continue;
+                }
             };
             let e = Envelope::parse(&served).expect("a list that was taken parses");
             assert!(rack_trust::verify_signature(&root().public_key, &e.payload, &e.signature) && e.key_id == root().key_id(), "took a promotion list without a valid signature by the trusted key");

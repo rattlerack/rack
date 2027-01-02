@@ -12,6 +12,7 @@ repository = "https://github.com/rattlerack/rack"
 publish = false
 
 [dependencies]
+rack-failure = { path = "../../crates/failure" }
 rack-schema = { path = "../../crates/schema" }
 rack-transport = { path = "../../crates/transport" }
 rack-trust = { path = "../../crates/trust" }
