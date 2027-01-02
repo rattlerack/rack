@@ -17,7 +17,8 @@ use rack_trust::{Catalog, Use};
 use crate::archive::{Cans, check_can_archive, foreign_code_of};
 use crate::authored;
 use crate::pick::Open;
-use crate::staged::{Staged, resolve, same_graph};
+use crate::asking::Runs;
+use crate::staged::Staged;
 
 /// What the consumer commands run with: the user's toolchain store and trust state, the sandbox, and
 /// Bazel's sizing.
@@ -380,11 +381,11 @@ pub struct LockResult {
 }
 
 /// Resolves the graph of the project, or of all the members of its workspace together, from the
-/// latest authenticated catalog through Bazel and writes rack.lock with the generated files
-/// (section 8.2): the requested releases are discovered and checked, Bazel's MVS selects, the
-/// selection is validated, the selected archives are fetched and checked, resolution runs again on
-/// the frozen inputs and must agree, and only then are the lock and generated files committed
-/// together. Any failure leaves the files as they were.
+/// latest authenticated catalog and writes rack.lock with the generated files (section 8.2): the requested
+/// releases are discovered and checked, the cans are selected, their archives are fetched and checked, and
+/// only then are the lock and generated files committed together. Any failure leaves the files as they
+/// were. It starts nothing of the toolchain but the compiler, where that has to say which libraries a
+/// crate needs; every build has Bazel resolve the graph, and refuses one that is not the lock's.
 pub fn lock(e: &Env, dir: &Path, opts: &LockOptions) -> Result<LockResult> {
     let o = e.open(dir)?;
     let result = lock_in(e, &o, opts);
@@ -420,7 +421,12 @@ fn lock_in(e: &Env, o: &Open, opts: &LockOptions) -> Result<LockResult> {
         )?;
     }
     let_proofs_know_constants(e, o, &mut w, &mut files)?;
-    let (toolchain_record, inst) = lockable_toolchain(e, &cat, w.toolchain(), false)?;
+    // Nothing of it runs, unless the compiler has to be asked: then it is checked whole first.
+    let (toolchain_record, inst) = toolchain_for_lock(e, &cat, w.toolchain(), false, &|| {
+        let inst = e.manager.hold_toolchain(w.toolchain())?;
+        inst.verify_what_is_read(e.cancel)?;
+        Ok(inst)
+    })?;
     let result = lock_with(e, &o.p, &w, &cat, &toolchain_record, &inst, opts, files);
     inst.release()?;
     result
@@ -456,12 +462,18 @@ fn let_proofs_know_constants(e: &Env, o: &Open, w: &mut Workspace, files: &mut B
     Ok(())
 }
 
-/// The toolchain a new lock is made with: active in the catalog, and installed from its archive, now if it was not.
+/// The toolchain that a new lock is made with and what it locks is then built with: active in the catalog, installed from its
+/// archive, now if it was not, and checked whole.
 pub(crate) fn lockable_toolchain(e: &Env, cat: &Catalog, id: &str, offline: bool) -> Result<(ToolchainRecord, Installed)> {
+    toolchain_for_lock(e, cat, id, offline, &|| e.manager.use_toolchain(e.cancel, id))
+}
+
+/// The same, held and checked as `take` does.
+fn toolchain_for_lock(e: &Env, cat: &Catalog, id: &str, offline: bool, take: &dyn Fn() -> Result<Installed>) -> Result<(ToolchainRecord, Installed)> {
     cat.use_toolchain(id, &e.manager.host.platform(), Use::Fresh)?;
     let record = toolchain_record_of(cat, id).cloned().ok_or_else(|| Error::new(Code::Internal, format!("the catalog lists no toolchain {id}")))?;
     e.manager.ensure_installed(e.cancel, id, None, offline)?;
-    let inst = e.manager.use_toolchain(e.cancel, id)?;
+    let inst = take()?;
     let checked = archive_here(e, cat, id, &record.archive.sha256).and_then(|listed| {
         if inst.record.archive_sha256 == listed {
             return Ok(());
@@ -560,7 +572,7 @@ fn lock_with(e: &Env, p: &Project, w: &Workspace, cat: &Catalog, toolchain_recor
         }
     }
     let st = e.staged(p, w, w.order.clone(), inst, vec![], files.clone());
-    let resolved = resolve_lock(e, p, st, cat, toolchain_record, inst, &|cans, given| p.read_generated(&Workspace { asked: given.clone(), ..w.clone() }, &inst.manifest, Some(cans)))?;
+    let resolved = resolve_lock(e, p, st, cat, toolchain_record, inst, false, &|cans, given| p.read_generated(&Workspace { asked: given.clone(), ..w.clone() }, &inst.manifest, Some(cans)))?;
     let l = resolved.lock;
     resolved.held.release();
     for g in &resolved.generated {
@@ -601,19 +613,16 @@ pub(crate) struct Resolved {
 /// Gives the members' generated files, by the foreign code of the cans below them and what the compiler asked that each crate is given.
 pub(crate) type Generate<'a> = &'a dyn Fn(&rack_project::CanCode, &BTreeMap<String, rack_project::Given>) -> Result<Vec<Generated>>;
 
-/// Resolves what `st` stages from the latest catalog, fetches and checks the archives selected,
-/// resolves again from the frozen inputs, as every later build does, and returns the lock with the
-/// archives held. `generated` are the members' generated files.
-pub(crate) fn resolve_lock(e: &Env, p: &Project, mut st: Staged, cat: &Catalog, toolchain_record: &ToolchainRecord, inst: &Installed, generate: Generate) -> Result<Resolved> {
+/// Resolves what `st` stages from the latest catalog, fetches and checks the archives selected, and returns the lock with
+/// the archives held. `whole` says that the toolchain's files were checked. `generate` gives the members' generated files.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn resolve_lock(e: &Env, p: &Project, mut st: Staged, cat: &Catalog, toolchain_record: &ToolchainRecord, inst: &Installed, whole: bool, generate: Generate) -> Result<Resolved> {
     let (roots, toolchain) = (st.roots(), st.workspace.toolchain().to_string());
     let catalogs = Catalogs { snapshot: &cat.parsed, latest: cat };
-    st.releases = rack_registry::discover(catalogs, &toolchain, &roots, Mode::ForNewLock)?.exposed(cat);
-    let s = (e.sandbox)()?;
     let step = e.progress.begin("resolve");
-    e.progress.working_on("having Bazel choose each can's version");
-    let first = resolve(e.cancel, &*s, &st)?;
-    step.done(count_of(first.graph.len(), "can"));
-    let (held, cans) = fetch_and_check(e, p, cat, &first.graph, false)?;
+    let graph = rack_registry::select(&rack_registry::discover(catalogs, &toolchain, &roots, Mode::ForNewLock)?, &roots)?;
+    step.done(count_of(graph.len(), "can"));
+    let (held, cans) = fetch_and_check(e, p, cat, &graph, false)?;
     let locked = (|| {
         crate::links::check_owners(&st.workspace, &cans)?;
         // Which cans have foreign code, only their sources say, and a member's BUILD.bazel names them.
@@ -621,7 +630,7 @@ pub(crate) fn resolve_lock(e: &Env, p: &Project, mut st: Staged, cat: &Catalog, 
         st.cas_dir = Some(held.dir.clone());
         let step = e.progress.begin("libraries");
         e.progress.working_on("asking the compiler which of Rattle's libraries each crate needs");
-        let found = crate::asking::asked(e.cancel, &*s, &Staged { expect: Some(first.graph.clone()), ..st.clone() }, &st.workspace.unrolled(&st.top)?, inst, &first.graph, &cans)?;
+        let found = crate::asking::asked(e.cancel, Runs::WhenNeeded { e, whole }, &Staged { expect: Some(graph.clone()), ..st.clone() }, &st.workspace.unrolled(&st.top)?, inst, &graph, &cans)?;
         step.done(crate::asking::told(&found));
         for (name, why) in &found.unfinished {
             e.progress.note(format!("{name} does not compile yet, so it keeps the libraries that it had, with those asked for so far. Run `rack lock` again once it compiles. The compiler says: {why}"));
@@ -633,16 +642,6 @@ pub(crate) fn resolve_lock(e: &Env, p: &Project, mut st: Staged, cat: &Catalog, 
             e.progress.note(format!("{} may need more of Rattle's library than std, and toolchain {} cannot say what: if a build does not find a name such as `alloc`, select a newer one with `rack toolchain use`", found.unasked.join(", "), inst.id));
         }
         let generated = generate(&foreign_code_of(&cans), &found.given)?;
-        for g in &generated {
-            st.overrides.insert(member_path(&g.folder, BUILD_FILE), g.want_build.clone());
-        }
-        let step = e.progress.begin("check the graph");
-        e.progress.working_on("having Bazel choose again, from what the lock pins");
-        let again = resolve(e.cancel, &*s, &st)?;
-        if !same_graph(&first.graph, &again.graph) {
-            return Err(Error::new(Code::Resolution, "Bazel resolved the frozen inputs to another graph than the first resolution"));
-        }
-        step.done("");
         let members = st.workspace.members.iter().zip(&generated).map(|(m, g)| {
             Ok(LockedMember {
                 folder: m.folder.clone(),
@@ -661,7 +660,7 @@ pub(crate) fn resolve_lock(e: &Env, p: &Project, mut st: Staged, cat: &Catalog, 
             toolchain_id: toolchain.clone(),
             toolchain_archive_sha256: toolchain_record.archive.sha256.clone(),
             bazel_version: inst.manifest.bazel_version.clone(),
-            cans: first.graph.clone(),
+            cans: graph.clone(),
             upstream_inputs_sha256: locked_inputs(e, cat, inst)?,
         }, generated))
     })();

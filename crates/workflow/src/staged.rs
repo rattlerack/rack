@@ -1304,9 +1304,9 @@ pub fn check_staged(cancel: &Cancel, s: &dyn Confine, st: &Staged, export_dir: &
     st.run(cancel, s, export_dir, RunKind::Check)
 }
 
-/// The refusal of a graph that is not the lock's.
-fn other_graph(graph: &[LockedCan], expect: &[LockedCan]) -> Error {
-    Error::new(Code::StaleLock, format!("Bazel resolves the frozen inputs to {}, not the graph rack.lock pins ({}): run `rack lock`", graph_text(graph), graph_text(expect)))
+/// The refusal of a lock that has another graph than rack selects, and Bazel resolves, from what the project asks for.
+pub(crate) fn other_graph(graph: &[LockedCan], expect: &[LockedCan]) -> Error {
+    Error::new(Code::StaleLock, format!("the project resolves to {}, not to the graph of rack.lock ({}): run `rack lock`, which writes it anew", graph_text(graph), graph_text(expect)))
 }
 
 pub(crate) fn graph_text(g: &[LockedCan]) -> String {

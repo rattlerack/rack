@@ -321,9 +321,10 @@ fn test_add_for_the_tests() {
     want_code("the tests' own among the others", add(&e, &dir, &["base@1.0.0".into()], Table::Crate), Code::InvalidArgument, "base is in rack.toml's [test-dependencies] already");
     want_code("another among the tests'", add(&e, &dir, &["left@1.0.0".into()], Table::Tests), Code::InvalidArgument, "left is in rack.toml's [dependencies] already");
     want_code("a release that is not there", add(&e, &dir, &["base@1.3.0".into()], Table::Tests), Code::Resolution, "no release base@1.3.0");
-    // An update finds it, and goes on to the resolution, which needs a sandbox and changes nothing here.
+    // An update finds it, and locks.
     let update = |r: &str| lock(&e, &dir, &LockOptions { regenerate: false, update: vec![r.into()] });
-    want_code("an update of the tests' own", update("base@1.2.0"), Code::UnsupportedHost, "");
+    assert_eq!(update("base@1.2.0").unwrap().cans.iter().map(|c| format!("{}@{}", c.name, c.version)).collect::<Vec<_>>(), ["base@1.2.0", "left@1.0.0"]);
+    assert_eq!(tables(), (vec!["left".to_string()], vec!["base@1.2.0".to_string()]));
     want_code("an update of none", update("right@1.0.0"), Code::InvalidArgument, "right is not a direct dependency");
     assert_eq!(remove(&e, &dir, &["base".into()]).unwrap().cans, [("base".to_string(), true)]);
     assert_eq!(tables(), (vec!["left".to_string()], vec![]));
@@ -344,7 +345,7 @@ fn test_add_for_the_build_script() {
     assert_eq!(tables(), ["base@1.2.0", "base@1.0.0 left@1.0.0"]);
     want_code("a release that is not there", add(&e, &dir, &["base@1.3.0".into()], Table::Build), Code::Resolution, "no release base@1.3.0");
     let update = lock(&e, &dir, &LockOptions { regenerate: false, update: vec!["left@1.0.0".into()] });
-    want_code("an update of the script's own", update, Code::UnsupportedHost, "");
+    assert_eq!(update.unwrap().cans.iter().map(|c| format!("{}@{}", c.name, c.version)).collect::<Vec<_>>(), ["base@1.2.0", "left@1.0.0"]);
     assert_eq!(remove(&e, &dir, &["base".into()]).unwrap().cans, [("base".to_string(), true)]);
     assert_eq!(tables(), ["", "left@1.0.0"]);
 }
@@ -368,10 +369,10 @@ fn test_a_lock_for_tests_needs_a_toolchain_that_can_leave_them_out() {
         if kind == "lib" {
             want_code("a toolchain that cannot", old, Code::InvalidManifest, "rack.toml: [test-dependencies] needs a toolchain that can leave a crate's tests out, and 0.9.0 cannot");
         } else {
-            want_code("a program", old, Code::UnsupportedHost, "");
+            old.expect("a program");
         }
-        want_code("without the table", set("0.9.0", &[]), Code::UnsupportedHost, "");
-        want_code("a toolchain that can", set("0.1.0", &[("base", "1.0.0")]), Code::UnsupportedHost, "");
+        set("0.9.0", &[]).expect("without the table");
+        set("0.1.0", &[("base", "1.0.0")]).expect("a toolchain that can");
     }
 }
 
@@ -480,13 +481,17 @@ fn test_lock_refuses_hand_edits_and_leaves_files_on_failure() {
     let edited = [original.as_slice(), b"bazel_dep(name = \"rules_go\", version = \"0.50.0\")\n"].concat();
     std::fs::write(&module, &edited).unwrap();
     let snapshot = || -> BTreeMap<&str, Option<Vec<u8>>> { rack_project::TRANSACTED.iter().map(|n| (*n, std::fs::read(dir.join(n)).ok())).collect() };
-    let before = snapshot();
     let err = lock(&e, &dir, &LockOptions::default()).unwrap_err();
     assert_eq!(err.text("files"), Some("MODULE.bazel"), "{err}");
     want_code::<()>("a hand edit", Err(err), Code::InvalidManifest, "MODULE.bazel was edited by hand");
-    // With --regenerate the lock goes on, keeps a copy, and here fails at the sandbox: nothing
+    // With --regenerate the lock goes on, keeps a copy, and here fails at a release that is not there: nothing
     // is written.
-    want_code("no sandbox", lock(&e, &dir, &LockOptions { regenerate: true, update: vec![] }), Code::UnsupportedHost, "");
+    let manifest = dir.join(rack_project::MANIFEST_FILE);
+    let (had, before) = (std::fs::read_to_string(&manifest).unwrap(), {
+        std::fs::write(&manifest, std::fs::read_to_string(&manifest).unwrap().replace("left = \"1.0.0\"", "left = \"9.0.0\"")).unwrap();
+        snapshot()
+    });
+    want_code("a release that is not there", lock(&e, &dir, &LockOptions { regenerate: true, update: vec![] }), Code::Resolution, "rack.toml asks for left@9.0.0");
     let backups: Vec<PathBuf> = std::fs::read_dir(f.manager.dirs.homes().of(&dir).unwrap().replaced)
         .unwrap()
         .map(|e| e.unwrap().path())
@@ -495,6 +500,7 @@ fn test_lock_refuses_hand_edits_and_leaves_files_on_failure() {
     assert_eq!(backups.len(), 1, "backups {backups:?}");
     assert_eq!(std::fs::read(&backups[0]).unwrap(), edited, "the backup is not the hand-edited file");
     assert_eq!(snapshot(), before, "a failed lock changed the project's files");
+    std::fs::write(&manifest, had).unwrap();
     // An update to a minimum that does not exist, or of a can that is not a dependency,
     // leaves rack.toml as it was.
     std::fs::write(&module, &original).unwrap();
@@ -545,8 +551,8 @@ fn test_fetch_takes_a_can_from_the_registrys_own_host() {
     p.close().unwrap();
 }
 
-/// Writes the lock rack lock writes from the fixture's catalog, so that the frozen checks pass in a test with no sandbox: for a
-/// project with no dependency, or whose graph asks for one version of each can, which is then the one that Bazel would choose.
+/// Writes the lock rack lock writes from the fixture's catalog, so that the frozen checks pass in a test that has no sandbox to ask the compiler in: for a
+/// project with no dependency, or whose graph asks for one version of each can, which is then the one that is selected.
 pub(crate) fn lock_by_hand(f: &Fixture, dir: &Path) {
     let m = rack_project::read_manifest(dir).unwrap();
     let cat = f.manager.catalog(&f.cancel, false).unwrap();
@@ -585,6 +591,46 @@ pub(crate) fn lock_by_hand(f: &Fixture, dir: &Path) {
     p.commit(&[(rack_project::LOCK_FILE.to_string(), rack_project::encode_lock(&l).unwrap())].into()).unwrap();
     p.close().unwrap();
     inst.release().unwrap();
+}
+
+// A lock has the whole graph, and is the same each time. Nothing is started for it: this host has no sandbox.
+#[test]
+fn a_lock_selects_the_cans_and_starts_nothing() {
+    let f = Fixture::new();
+    let (e, dir) = (f.env(), f.project("app", "bin"));
+    add(&e, &dir, &["left@1.0.0".into(), "right@1.0.0".into()], Table::Crate).unwrap();
+    let r = lock(&e, &dir, &LockOptions::default()).unwrap();
+    assert_eq!(r.cans.iter().map(|c| rack_registry::key(&c.name, &c.version)).collect::<Vec<_>>(), ["base@1.1.0", "left@1.0.0", "right@1.0.0"]);
+    let files = || rack_project::TRANSACTED.map(|n| std::fs::read(dir.join(n)).ok());
+    let first = files();
+    lock(&e, &dir, &LockOptions::default()).unwrap();
+    assert_eq!(files(), first);
+    want_code("a build, which has Bazel resolve the graph", build(&e, &dir, &Pick::Here, false), Code::UnsupportedHost, "no sandbox in this test");
+    // What keeps a graph from being selected is said of the lock, and nothing is written.
+    add(&e, &dir, &["cycle_a@1.0.0".into()], Table::Crate).unwrap();
+    want_code("a circle", lock(&e, &dir, &LockOptions::default()), Code::Resolution, "cycle: rack.toml → cycle_a@1.0.0 → cycle_b@1.0.0 → cycle_a@1.0.0");
+    assert_eq!(files()[1..], first[1..]);
+}
+
+// S04: a lock runs nothing of the toolchain, so it checks the files that it reads and no other. A build checks them all.
+#[test]
+fn a_lock_checks_what_it_reads_of_the_toolchain() {
+    use std::os::unix::fs::PermissionsExt;
+    let f = Fixture::new();
+    let (e, dir) = (f.env(), f.project("app", "bin"));
+    let toolchain = f.manager.dirs.toolchain("0.1.0");
+    let rules = rack_schema::names::rules_file(&f.manager.use_toolchain(&f.cancel, "0.1.0").unwrap().manifest.bazel);
+    for (name, more, read) in [("LICENSE", "changed\n", false), (rules.as_str(), "# changed\n", true), (rack_schema::TOOLCHAIN_MANIFEST_NAME, " ", true)] {
+        let file = toolchain.join(name);
+        let own = std::fs::read(&file).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        std::fs::write(&file, [own.as_slice(), more.as_bytes()].concat()).unwrap();
+        let locked = lock(&e, &dir, &LockOptions::default());
+        if read { want_code(name, locked, Code::Integrity, "run `rack toolchain install 0.1.0`") } else { locked.map(drop).unwrap() }
+        if !read { want_code(name, build(&e, &dir, &Pick::Here, false), Code::Integrity, "damaged") }
+        std::fs::write(&file, own).unwrap();
+        lock(&e, &dir, &LockOptions::default()).unwrap();
+    }
 }
 
 // One rack.lock serves every platform: it names Linux's file, and a Mac takes its own by the platform list. A lock
@@ -980,7 +1026,9 @@ fn test_an_old_catalog_warns_and_stops_nothing() {
             run("check", &|| check(&e, &lib, &Pick::Here, offline, None).map(drop));
             run("run", &|| crate::run(&e, &bin, &Pick::Here, offline, &|_| Ok(())));
             if !offline {
-                run("lock", &|| lock(&e, &bin, &LockOptions::default()).map(drop));
+                f.manager.told_old.store(false, std::sync::atomic::Ordering::Relaxed);
+                lock(&e, &bin, &LockOptions::default()).unwrap();
+                said("lock");
                 run("can prepare", &|| can_prepare(&e, &lib, &out).map(drop));
             }
         }

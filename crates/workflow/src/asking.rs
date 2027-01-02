@@ -43,8 +43,17 @@ const SAID: &str = "said";
 /// The end of the name of an interface, and that of what other crates' code needs of the crate.
 const ENDS: [&str; 2] = ["rti", "rtc"];
 
+/// What the compiler runs in.
+pub(crate) enum Runs<'a> {
+    /// The sandbox of a build, for which the toolchain was checked.
+    In(&'a dyn Confine),
+    /// A sandbox that is made only if there is something to ask, for most crates name no library but std. `whole` says that the toolchain's files
+    /// were checked; else they are first, since the compiler reads and runs them.
+    WhenNeeded { e: &'a Env<'a>, whole: bool },
+}
+
 /// Asks for each member of this workspace, which `st` stages and which is unrolled. `graph` are the cans below them, whose archives `st` can unpack.
-pub(crate) fn asked(cancel: &Cancel, s: &dyn Confine, st: &Staged, workspace: &Workspace, inst: &Installed, graph: &[LockedCan], cans: &Cans) -> Result<Found> {
+pub(crate) fn asked(cancel: &Cancel, runs: Runs, st: &Staged, workspace: &Workspace, inst: &Installed, graph: &[LockedCan], cans: &Cans) -> Result<Found> {
     let mut crates = Vec::new();
     for name in &workspace.order {
         let m = workspace.by_name(name).expect("the order holds the members' names");
@@ -81,6 +90,17 @@ pub(crate) fn asked(cancel: &Cancel, s: &dyn Confine, st: &Staged, workspace: &W
         unpack()?;
         let Some(library) = Library::of(st, inst)? else {
             return keep(&crates, inst, &mut found);
+        };
+        let made;
+        let s = match runs {
+            Runs::In(s) => s,
+            Runs::WhenNeeded { e, whole } => {
+                if !whole {
+                    inst.verify(cancel)?;
+                }
+                made = (e.sandbox)()?;
+                &*made
+            }
         };
         let mut run = Run { cancel, s, st, library: &library, cans, temp: &temp, runs: 0, made: BTreeSet::new() };
         run.interfaces_of(graph, cans)?;
@@ -152,7 +172,7 @@ pub(crate) fn after_scripts(e: &Env, s: &dyn Confine, st: &Staged, inst: &Instal
         None => {
             let step = e.progress.begin("libraries");
             e.progress.working_on("asking the compiler which of Rattle's libraries each crate needs, with what the build scripts wrote");
-            let found = asked(e.cancel, s, st, &st.workspace, inst, st.expect.as_deref().unwrap_or_default(), &st.cans)?;
+            let found = asked(e.cancel, Runs::In(s), st, &st.workspace, inst, st.expect.as_deref().unwrap_or_default(), &st.cans)?;
             step.done(told(&found));
             // What does not compile is told by the build.
             if found.unfinished.is_empty() && found.waiting.is_empty() {
@@ -177,7 +197,7 @@ fn not_on_record(st: &Staged, given: &BTreeMap<String, Given>) -> BTreeMap<Strin
 pub(crate) fn asked_now(e: &Env, s: &dyn Confine, st: &Staged, inst: &Installed) -> Result<BTreeMap<String, Given>> {
     let step = e.progress.begin("libraries");
     e.progress.working_on("asking the compiler which of Rattle's libraries each crate needs");
-    let found = asked(e.cancel, s, st, &st.workspace, inst, st.expect.as_deref().unwrap_or_default(), &st.cans)?;
+    let found = asked(e.cancel, Runs::In(s), st, &st.workspace, inst, st.expect.as_deref().unwrap_or_default(), &st.cans)?;
     step.done(told(&found));
     Ok(not_on_record(st, &found.given))
 }

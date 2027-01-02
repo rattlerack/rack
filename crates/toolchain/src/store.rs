@@ -137,6 +137,13 @@ impl Installed {
         read_toolchain(&self.dir).map(|(_, inv)| inv).map_err(|e| broken(&self.id, e))
     }
 
+    /// Checks those files of the toolchain that an operation reads which runs nothing of it: its toolchain.json, from which its
+    /// record and its names come, and its rules ([`Installed::names`]).
+    pub fn verify_what_is_read(&self, cancel: &Cancel) -> Result<()> {
+        let files = [rack_schema::TOOLCHAIN_MANIFEST_NAME.to_string(), rack_schema::names::rules_file(&self.manifest.bazel)];
+        crate::inventory::verify_files(cancel, &self.inventory()?, &self.dir, &files).map_err(|e| broken(&self.id, e))
+    }
+
     /// Checks every file of the toolchain, as [`Manager::use_toolchain`] does.
     pub fn verify(&self, cancel: &Cancel) -> Result<()> {
         verify_tree(cancel, &self.inventory()?, &self.dir, &self.progress).map_err(|e| broken(&self.id, e))
@@ -660,8 +667,9 @@ impl Manager {
         self.hold(id, |id| self.verify_installed(cancel, id))
     }
 
-    /// Holds an installed toolchain as [`Manager::use_toolchain`] does, without checking its files: only rack
-    /// check takes one so, and checks each file that it reads (S04).
+    /// Holds an installed toolchain as [`Manager::use_toolchain`] does, without checking its files: whoever takes one so
+    /// checks each file that it reads, and the whole of it before anything of it runs (S04). Only the trial of rack check runs
+    /// what it has checked file by file.
     pub fn hold_toolchain(&self, id: &str) -> Result<Installed> {
         self.hold(id, |id| self.read_installed(id).map(|(manifest, _)| manifest))
     }

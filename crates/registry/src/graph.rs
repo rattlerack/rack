@@ -168,7 +168,8 @@ fn is_can(module: &str) -> bool {
 pub type Upstream<'a> = &'a dyn Fn(&str, &str) -> bool;
 
 fn bad(msg: String) -> Error {
-    Error::new(Code::Resolution, format!("Bazel's graph violates rack's policy: {msg}"))
+    Error::new(Code::Resolution, format!("Bazel resolves another graph than rack selects: {msg}"))
+        .hint("no change to the project puts this right: rack and the toolchain's Bazel have to agree. Take the newest rack with `rack self update`, and if this stays, report it with rack.toml and rack.lock. Until then another toolchain may do: `rack toolchain use`")
 }
 
 /// Go's %v of a list of strings: `[a b c]`.

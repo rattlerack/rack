@@ -172,6 +172,26 @@ fn a_crate_is_given_what_the_compiler_asks_for_and_no_more() {
     assert!(a.s.read("BUILD.bazel").unwrap().contains("library/alloc"));
 }
 
+// The compiler reads and runs the toolchain, so a lock that has to ask it checks all of that first. One that does not has no need to.
+#[test]
+fn a_damaged_toolchain_is_asked_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+    let a = Asks::new();
+    let compiler = a.s.f.manager.dirs.toolchain("0.1.0").join("bin/rattle");
+    let own = fs::read(&compiler).unwrap();
+    fs::set_permissions(&compiler, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(&compiler, [own.as_slice(), b"# changed\n"].concat()).unwrap();
+    a.s.write("src/part.rt", "use std::fs;\n");
+    assert_eq!(a.lock(), 0);
+    a.s.write("src/part.rt", "use alloc::vec::Vec;\n");
+    let (r, runs) = a.on(|e, dir| lock(e, dir, &LockOptions::default()));
+    want_code("a changed compiler", r, Code::Integrity, "bin/rattle no longer matches");
+    assert_eq!(runs, 0);
+    fs::write(&compiler, own).unwrap();
+    a.lock();
+    assert_eq!(a.given(), of(&["alloc"], &[]));
+}
+
 // The crates below are compiled first, each with what its own BUILD.bazel gives it, and are read where they were made.
 #[test]
 fn the_interfaces_of_the_cans_below_are_made_first() {

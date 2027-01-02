@@ -173,6 +173,14 @@ fn listed_files<'a>(inv: &'a Inventory, root: &Path) -> Result<Vec<(String, &'a 
     Ok(files)
 }
 
+/// Checks these files of an installed toolchain against its inventory, which has to list each.
+pub(crate) fn verify_files(cancel: &Cancel, inv: &Inventory, root: &Path, files: &[String]) -> Result<()> {
+    files.iter().try_for_each(|rel| {
+        let want = inv.get(rel).ok_or_else(|| integrity(format!("the toolchain's files.sha256 does not list {rel}")).with("file", rel))?;
+        check_file(cancel, root, rel, want)
+    })
+}
+
 /// Checks that a file of the toolchain has this digest.
 fn check_file(cancel: &Cancel, root: &Path, rel: &str, want: &str) -> Result<()> {
     let path = root.join(rel);

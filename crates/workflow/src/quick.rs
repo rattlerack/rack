@@ -22,7 +22,7 @@ use rack_transport::Cancel;
 
 use crate::kept::{Part, why};
 use crate::proofs::Reusing;
-use crate::staged::{Staged, graph_text, same_graph};
+use crate::staged::{Staged, other_graph, same_graph};
 
 /// The folder of a project that is the root module in the sandbox, beside the folders of the modules that its trial reads, as
 /// Bazel lays them out.
@@ -515,7 +515,7 @@ impl<'a> Quick<'a> {
                 if let Some(expect) = &self.st.expect
                     && !same_graph(&graph, expect)
                 {
-                    return Err(Error::new(Code::StaleLock, format!("Bazel resolves the frozen inputs to {}, not the graph rack.lock pins ({}): run `rack lock`", graph_text(&graph), graph_text(expect))));
+                    return Err(other_graph(&graph, expect));
                 }
                 let sources = temp.join("sources");
                 self.st.copy_sources(self.st.member(&self.st.targets[0]), &sources)?;

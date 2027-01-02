@@ -394,7 +394,7 @@ cannot, and whoever uses the crate neither fetches nor proves them.",
         name: "update",
         confines: true,
         params: &[CANS],
-        steps: &["catalog", "resolve", "cans", "libraries", "check the graph", "write"],
+        steps: &["catalog", "resolve", "cans", "libraries", "write"],
         what: "change direct dependencies' least versions, and lock",
         more: "The manifest and the lock are changed together, or neither.",
         result: "as lock",
@@ -404,10 +404,10 @@ cannot, and whoever uses the crate neither fetches nor proves them.",
         name: "lock",
         confines: true,
         flags: &[switch("regenerate", "replace generated files edited by hand, keeping a copy of each")],
-        steps: &["catalog", "resolve", "cans", "libraries", "check the graph", "write"],
+        steps: &["catalog", "resolve", "cans", "libraries", "write"],
         what: "resolve the graph and write rack.lock",
-        more: "Has Bazel choose each can's version from the signed catalog, and writes rack.lock and the
-generated MODULE.bazel and BUILD.bazel, together or not at all.
+        more: "Takes of each can the largest version that is asked for, from the signed catalog, and
+writes rack.lock and the generated MODULE.bazel and BUILD.bazel, together or not at all.
 
 A BUILD.bazel that was edited by hand is not replaced: rack names what it says that rack
 does not take over, with what to do about each. With --regenerate it is replaced, and the
