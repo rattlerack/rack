@@ -38,6 +38,7 @@ struct Left {
     name: String,
     version: String,
     platforms: Vec<String>,
+    checked_with: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -83,7 +84,7 @@ pub fn hand_over(to: &mut dyn Write, r: &InstallResult) -> Result<()> {
         version: r.version.clone(),
         toolchain: r.toolchain.clone(),
         proved: r.proved,
-        not_proved: r.not_proved.iter().map(|c| Left { name: c.name.clone(), version: c.version.clone(), platforms: c.platforms.clone() }).collect(),
+        not_proved: r.not_proved.iter().map(|c| Left { name: c.name.clone(), version: c.version.clone(), platforms: c.platforms.clone(), checked_with: c.checked_with.clone() }).collect(),
         foreign: r.foreign.clone(),
         results: r.results.map(|c| (c.proved, c.taken, c.imported, c.published)),
         record: r.parcel.as_ref().map(|p| p.record.clone()),
@@ -188,7 +189,7 @@ pub fn take_over(e: &Env, from: &mut dyn Read) -> std::result::Result<InstallRes
         installed: false,
         replaced: None,
         proved: head.proved,
-        not_proved: head.not_proved.into_iter().map(|c| NotProved { name: c.name, version: c.version, platforms: c.platforms, tests_alone: false }).collect(),
+        not_proved: head.not_proved.into_iter().map(|c| NotProved { name: c.name, version: c.version, platforms: c.platforms, tests_alone: false, checked_with: c.checked_with }).collect(),
         foreign: head.foreign,
         results: head.results.map(|(proved, taken, imported, published)| Counts { proved, taken, imported, published }),
         parcel,

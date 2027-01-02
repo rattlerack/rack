@@ -160,12 +160,6 @@ pub fn newest<'a>(all: impl Iterator<Item = &'a str> + Clone) -> Option<&'a str>
     largest(true).or_else(|| largest(false))
 }
 
-/// What an update takes for a dependency that is at `current`: the newest that gives it.
-pub fn update<'a>(current: &str, all: impl Iterator<Item = &'a str> + Clone) -> Option<&'a str> {
-    let current = Version::of(current);
-    newest(all.filter(|v| Version::of(v).gives(&current)))
-}
-
 /// A version without its build metadata, as a request names it and as Bazel does.
 pub fn bare(version: &str) -> &str {
     version.split('+').next().unwrap_or_default()
@@ -257,9 +251,9 @@ mod tests {
         }
     }
 
-    // `cargo add NAME` and `cargo update` of cargo 1.100.1, with these versions in the registry.
+    // `cargo add NAME` of cargo 1.100.1, with these versions in the registry.
     #[test]
-    fn the_newest_and_the_update_are_those_that_cargo_takes() {
+    fn the_newest_is_the_one_that_cargo_takes() {
         for (all, cargo_add) in [
             (&["0.1.0-preview.9", "0.1.0-preview.23"][..], "0.1.0-preview.23"),
             (&["1.0.0", "1.1.0-rc.1"], "1.0.0"),
@@ -269,14 +263,5 @@ mod tests {
             assert_eq!(newest(all.iter().copied()), Some(cargo_add), "{all:?}");
         }
         assert_eq!(newest(std::iter::empty()), None);
-        for (current, all, cargo_update) in [
-            ("0.1.0-preview.9", &["0.1.0-preview.9", "0.1.0-preview.23"][..], "0.1.0-preview.23"),
-            ("0.1.0-preview.23", &["0.1.0-preview.23", "0.1.0", "0.2.0-rc.1"], "0.1.0"),
-            ("1.2.0-rc.1", &["1.2.0-rc.1", "1.2.0-rc.2", "1.2.1-rc.1", "1.3.0-rc.1"], "1.2.0-rc.2"),
-            ("1.1.0-rc.1", &["1.0.0", "1.1.0-rc.1"], "1.1.0-rc.1"),
-            ("1.0.0", &["1.0.0", "1.1.0-rc.1"], "1.0.0"),
-        ] {
-            assert_eq!(update(current, all.iter().copied()), Some(cargo_update), "from {current} among {all:?}");
-        }
     }
 }

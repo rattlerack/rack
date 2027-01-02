@@ -7,7 +7,7 @@ use rack_model::project as formal;
 use rack_project::{GeneratedState, GeneratedVerdict, LockFacts, LockVerdict, MemberFacts};
 use rack_registry::Request;
 use rack_schema::Version;
-use rack_schema::version::{newest, update};
+use rack_schema::version::newest;
 
 mod go_rand;
 mod versions;
@@ -123,7 +123,6 @@ fn version_model_agrees() {
                 let some = [a, b, c];
                 let model = || some.iter().map(|v| model_of(v)).collect::<List<_>>();
                 assert_eq!(read(newest(some.iter().copied())), formal::newest(model()), "{some:?}");
-                assert_eq!(read(update(a, some[1..].iter().copied())), formal::update(model_of(a), some[1..].iter().map(|v| model_of(v)).collect()), "from {a}: {b}, {c}");
             }
         }
     }

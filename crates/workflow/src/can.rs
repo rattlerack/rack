@@ -421,7 +421,11 @@ pub fn can_prepare(e: &Env, dir: &Path, out: &Path) -> Result<Prepared> {
         let pr = prepare(e, dir, &Pick::Here, false)?;
         let c = Candidate { st: frozen_staged(e, &pr), lock_bytes: pr.lock_bytes.clone(), held: None };
         let snapshot = pr.snapshot.as_ref().expect("a prepared project holds its snapshot");
-        let result = can_prepare_with(e, &pr.p, &pr.w.members[0], pr.inst(), snapshot, out, false, None, || Ok(c));
+        // The project may use a can that another toolchain checked, and the registry publishes none over such a one.
+        let latest = pr.latest.as_ref().expect("a prepared project holds the latest catalog");
+        let strict = rack_registry::Running::for_registry(&pr.l.toolchain_id);
+        let taken = rack_registry::discover(Catalogs { snapshot: &snapshot.parsed, latest }, &strict, &crate::staged::roots(&pr.w), Mode::ForFrozenLock);
+        let result = taken.and_then(|_| can_prepare_with(e, &pr.p, &pr.w.members[0], pr.inst(), snapshot, out, false, None, || Ok(c)));
         pr.close()?;
         return result.map(|made| made.prepared);
     }
@@ -504,7 +508,7 @@ fn alone(e: &Env, p: &Project, top: &Path, (manifest, text): (&Manifest, &[u8]),
     step.done("from the registry alone, as the can will be");
     (st.workspace, st.targets) = as_can?;
     let roots = st.roots();
-    let frozen = rack_registry::discover(Catalogs { snapshot: &cat.parsed, latest: cat }, &l.toolchain_id, &roots, Mode::ForFrozenLock)?;
+    let frozen = rack_registry::discover(Catalogs { snapshot: &cat.parsed, latest: cat }, &rack_registry::Running::for_registry(&l.toolchain_id), &roots, Mode::ForFrozenLock)?;
     st.releases = frozen_releases(&frozen);
     st.cas_dir = Some(held.dir.clone());
     st.expect = Some(l.cans.clone());

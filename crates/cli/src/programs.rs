@@ -130,6 +130,7 @@ fn installed(s: &Session, r: &InstallResult, given: Option<&str>, leave: Option<
         ("replaced", J::opt(&r.replaced)),
         ("proofsChecked", J::Bool(r.not_proved.is_empty())),
         ("notProved", crate::project::not_proved_json(&r.not_proved)),
+        ("checkedWith", crate::project::left_out_json(&r.not_proved)),
         ("provedHere", J::Bool(r.proved)),
         ("foreign", J::strs(&r.foreign)),
         ("system", J::Bool(s.line.on("system"))),
@@ -149,7 +150,8 @@ fn installed(s: &Session, r: &InstallResult, given: Option<&str>, leave: Option<
         a
     } else {
         let verified = Given { verify: true, force: false, ..Given::to(s.line) }.command(&of);
-        a.more(rack_workflow::not_whole(&r.name, &r.not_proved, &format!("`{verified}` proves everything here, and installs it so")))
+        let said = rack_workflow::no_part_of_it(&r.not_proved, &r.toolchain, &format!("`{verified}`"));
+        a.more(said.unwrap_or_else(|| rack_workflow::not_whole(&r.name, &r.not_proved, &format!("`{verified}` proves everything here, and installs it so"))))
     };
     let a = if r.foreign.is_empty() { a } else { a.more(not_rattles(&r.foreign)) };
     let a = profile.iter().fold(a, |a, p| a.more(format!("AppArmor lets it make user namespaces, by {}, which goes with it", p.file.display())));

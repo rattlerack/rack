@@ -188,11 +188,6 @@ def newest (vs : List Version) : Option Version :=
   | some v => some v
   | none => largest vs
 
-/-- What an update takes for a dependency that is at `current`: the newest that
-gives it, `current` itself among them. -/
-def update (current : Version) (vs : List Version) : Option Version :=
-  newest (vs.filter (·.gives current))
-
 /-- One minimum version that a manifest or a release asks for. -/
 structure Request where
   name : String

@@ -3,7 +3,7 @@ Copyright 2026 RattleRack contributors
 SPDX-License-Identifier: Apache-2.0
 
 What the decisions about a release that was checked with another toolchain guarantee, proved, and registered
-with lungo as claims about `fit`, `taken` and `proposed`.
+with lungo as claims about `fit`, `taken`, `proposed` and `update`.
 -/
 import Lungo
 import RackFormal.Fits
@@ -12,7 +12,7 @@ import RackFormal.ProjectLaws
 namespace Rack.Fits
 
 open Rack.Catalog (Status)
-open Rack.Project (Version largest largest_mem largest_none largest_largest)
+open Rack.Project (Version largest largest_mem largest_none largest_largest gives_what_is_asked)
 
 theorem mem_counted {cs : List Check} {v : Version} : v ∈ counted cs ↔ ∃ c ∈ cs, c.toolchain = v ∧ c.state ≠ .revoked := by
   induction cs with
@@ -274,5 +274,26 @@ theorem proposed_the_likely : ProposesTheLikely proposed := by
     | true =>
       have hm : o ∈ (eligible running rs).filter (likely running) := List.mem_filter.mpr ⟨ho, hl⟩
       rw [List.map_eq_nil_iff.mp (largest_none hn)] at hm; cases hm
+
+/-- An update never goes back, nor to another major version; it takes a pre-release only from one of the same three numbers, and only
+while no release that may be taken gives what is there. -/
+@[lungo_spec "lungo.state"]
+def UpdatesForward (f : Version → Version → List Release → Option Version) : Prop :=
+  ∀ current running rs v, f current running rs = some v →
+    (∃ r ∈ rs, r.version = v ∧ taken .user (fit running r.checks) = true) ∧ v.gives current = true ∧
+      (v.isRelease = false → current.isRelease = false ∧
+        ∀ r ∈ rs, r.version.gives current = true → taken .user (fit running r.checks) = true → r.version.isRelease = false)
+
+@[lungo_claim "lungo.law" subject update spec UpdatesForward]
+theorem update_goes_forward : UpdatesForward update := by
+  intro current running rs v h
+  obtain ⟨r, hr, he, ht⟩ := (proposed_what_may_be_taken running _).1 v h
+  obtain ⟨hr, hg⟩ := List.mem_filter.mp hr
+  have given : v.gives current = true := by simpa [he] using hg
+  refine ⟨⟨r, hr, he, ht⟩, given, fun p => ⟨?_, fun o ho hog hot => ?_⟩⟩
+  · have q : v.pre ≠ [] := by intro e; simp [Version.isRelease, e] at p
+    have := (((gives_what_is_asked v current).mp given).2.2 q).1
+    simpa [Version.isRelease] using this
+  · exact proposed_releases_first running _ v h p o (List.mem_filter.mpr ⟨ho, by simpa using hog⟩) hot
 
 end Rack.Fits

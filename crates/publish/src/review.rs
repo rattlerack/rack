@@ -5,7 +5,7 @@ use std::path::Path;
 
 use rack_failure::{Code, Error, Result};
 use rack_project::MANIFEST_FILE;
-use rack_registry::{Catalogs, Mode, Release, Roots};
+use rack_registry::{Catalogs, Mode, Release, Roots, Running};
 use rack_schema::names::ToolchainNames;
 use rack_schema::{CanKind, Archive, CanRecord, Change, Manifest, ReadFrom, Review, ToolchainManifest, Status, Time, address_part};
 use rack_trust::Catalog;
@@ -153,7 +153,7 @@ impl State {
     pub(crate) fn discover(&self, m: &Manifest, toolchain: &str, now: Time) -> Result<Vec<Release>> {
         let payload = self.ledger.whole(&self.config.registry_id, 1, now);
         let cat = Catalog { envelope: vec![], payload: vec![], parsed: payload, platforms: None, later: vec![] };
-        let found = rack_registry::discover(Catalogs { snapshot: &cat.parsed, latest: &cat }, toolchain, &Roots::project(&m.name, m.asks(ReadFrom::Folder)), Mode::ForNewLock)
+        let found = rack_registry::discover(Catalogs { snapshot: &cat.parsed, latest: &cat }, &Running::for_registry(toolchain), &Roots::project(&m.name, m.asks(ReadFrom::Folder)), Mode::ForNewLock)
             .map_err(|e| Error::wrap(Code::Policy, e, format!("the dependencies of {}@{} cannot be resolved from the ledger", m.name, m.version)).with("rule", RULE_DEPENDENCY))?;
         Ok(found.exposed(&cat))
     }

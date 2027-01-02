@@ -4,7 +4,7 @@ SPDX-License-Identifier: Apache-2.0
 
 What it means for a release that the registry checked it with other toolchains than the one that runs
 (specification sections 7.4, 8.2 and 8.3): `fit`, with which one it was checked; `taken`, whether it is used;
-and `proposed`, which version is offered where none is named. rack's crates/registry follows these
+and `proposed` and `update`, which version is offered where none is named. rack's crates/registry follows these
 definitions; a defect is fixed here first.
 
 No answer here says that a release is proved with the toolchain that runs. `Rack.Proofs.library` decides what
@@ -96,5 +96,9 @@ def proposed (running : Version) (rs : List Release) : Option Version :=
   match largest (((eligible running rs).filter (likely running)).map (·.version)) with
   | some v => some v
   | none => largest ((eligible running rs).map (·.version))
+
+/-- What an update proposes for a dependency that is at `current`: one that gives it, `current` itself among them. -/
+def update (current running : Version) (rs : List Release) : Option Version :=
+  proposed running (rs.filter (·.version.gives current))
 
 end Rack.Fits

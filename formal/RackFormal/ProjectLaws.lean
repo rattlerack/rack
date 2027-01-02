@@ -580,28 +580,6 @@ def TakesReleasesFirst (f : List Version → Option Version) : Prop :=
 theorem newest_takes_releases_first : TakesReleasesFirst newest :=
   fun _ => ⟨newest_none, fun _ h => ⟨newest_mem h, newest_latest h⟩⟩
 
-/-- An update never goes back, nor to another major version; it takes a
-pre-release only from one of the same three numbers, and only while no release
-gives what is there. -/
-@[lungo_spec "lungo.state"]
-def UpdatesForward (f : Version → List Version → Option Version) : Prop :=
-  ∀ current vs v, f current vs = some v →
-    v ∈ vs ∧ v.gives current = true ∧
-      (v.isRelease = false → current.isRelease = false ∧ ∀ w ∈ vs, w.gives current = true → w.isRelease = false ∧ w.le v = true) ∧
-      ∀ w ∈ vs, w.gives current = true → w.isRelease = true → w.le v = true
-
-@[lungo_claim "lungo.law" subject update spec UpdatesForward]
-theorem update_goes_forward : UpdatesForward update := by
-  intro current vs v h
-  unfold update at h
-  obtain ⟨mem, given⟩ := List.mem_filter.mp (newest_mem h)
-  obtain ⟨first, only⟩ := newest_latest h
-  refine ⟨mem, given, fun p => ⟨?_, fun w hw g => only p w (List.mem_filter.mpr ⟨hw, g⟩)⟩, fun w hw g r =>
-    (first w (List.mem_filter.mpr ⟨hw, g⟩) r).2⟩
-  have q : v.pre ≠ [] := by intro e; simp [Version.isRelease, e] at p
-  have := (((gives_what_is_asked v current).mp given).2.2 q).1
-  simpa [Version.isRelease] using this
-
 /-- A request is named exactly where the version picked for its can does not give
 it; so where none is, the version picked gives every request. -/
 @[lungo_spec "lungo.state"]

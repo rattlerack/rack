@@ -10,7 +10,7 @@ use std::time::Duration;
 use rack_failure::{Code, Error, Result};
 use rack_programs::{Act, AppArmor, Asked, At, Choice, Installed, Program, Programs, Record, RecordedCan, Release, Staged as Files, Standing, Toolchain, Why, act, pick, revoked};
 use rack_project::{Project, Purpose, Wait, Workspace};
-use rack_registry::{Catalogs, Mode, key};
+use rack_registry::{Catalogs, key, Mode, Running};
 use rack_schema::{CanRecord, Lock, LockedCan, Manifest, Time, Version, compare_versions};
 use rack_transport::Cas;
 use rack_trust::{Catalog, Status, Use, locked_state};
@@ -288,8 +288,10 @@ impl<'a> Held<'a> {
 
     /// What an install tells of a program that was built before, by its record.
     fn recorded(&self, cat: &Catalog, r: &Record) -> InstallResult {
-        let platforms = |c: &RecordedCan| cat.proved(&c.name, &c.version, &r.toolchain, &self.e.manager.host.platform()).platforms.iter().map(|p| p.to_string()).collect();
-        let not_proved = r.not_proved.iter().map(|c| NotProved { name: c.name.clone(), version: c.version.clone(), platforms: platforms(c), tests_alone: false }).collect();
+        let platform = self.e.manager.host.platform();
+        let platforms = |c: &RecordedCan| cat.proved(&c.name, &c.version, &r.toolchain, &platform).platforms.iter().map(|p| p.to_string()).collect();
+        let other = |c: &RecordedCan| Some(Running::for_user(&r.toolchain, &platform).fit(cat, record_of(cat, &c.name, &c.version)?).other()?.to_string());
+        let not_proved = r.not_proved.iter().map(|c| NotProved { name: c.name.clone(), version: c.version.clone(), platforms: platforms(c), tests_alone: false, checked_with: other(c) }).collect();
         InstallResult { name: r.name.clone(), version: r.version.clone(), toolchain: r.toolchain.clone(), command: self.programs.command(&r.commands()[0]), other_commands: r.commands().split_off(1), installed: false, replaced: None, proved: r.proved, not_proved, foreign: r.foreign.clone(), results: None, parcel: None }
     }
 
@@ -474,7 +476,8 @@ fn build_here(program: &Held, cat: &Catalog, record: &CanRecord, m: &Manifest, p
     let mut st = e.staged(p, &w, w.crates_of(&m.name), inst, vec![], BTreeMap::new());
     st.without_tests = without_tests;
     st.whose = crate::explain::Whose::Cans;
-    let d = rack_registry::discover(Catalogs { snapshot: &cat.parsed, latest: cat }, &m.toolchain, &st.roots(), Mode::ForProgram)?;
+    let platform = e.manager.host.platform();
+    let d = rack_registry::discover(Catalogs { snapshot: &cat.parsed, latest: cat }, &Running::for_user(&m.toolchain, &platform), &st.roots(), Mode::ForProgram)?;
     let cans: Vec<&CanRecord> = d.wanted().iter().map(|(name, version)| &d.releases[&key(name, version)]).collect();
     for c in &cans {
         if let Some(warning) = cat.use_can(&c.name, &c.version, Use::Locked(Status::Active))? {
@@ -511,7 +514,7 @@ fn build_frozen<'c>(program: &Held, st: &mut Staged, p: &Project, inst: &rack_to
         let step = e.progress.begin("proof results");
         let able = crate::proofs::takes_results(&inst.manifest);
         if able && !opts.offline {
-            crate::proofs::fetch_published(e, &inst.manifest, archive, by_registry.iter().filter_map(|(can, proved)| Some((*can, proved.here?))))?;
+            crate::proofs::fetch_published(e, &inst.manifest, archive, by_registry.iter().filter_map(|c| Some((c.can, c.proved.here?))))?;
         }
         let reusing = Reusing::start(e, &inst.manifest, archive, Purpose::Build)?;
         step.done(if able { format!("{} at hand", count_of(reusing.as_ref().map_or(0, Reusing::at_hand), "result")) } else { format!("none: toolchain {} takes none", inst.id) });
