@@ -129,7 +129,10 @@ pub(crate) fn setup_command(s: &Session) -> Result<Answer> {
     // A rack that can reach no registry, or that has no toolchain to take, says so before it changes anything.
     let toolchain = match asked {
         Some("none") => None,
-        Some(id) => Some((s.manager()?, Chosen { id: id.into(), default: false })),
+        Some(id) => {
+            let m = s.manager()?;
+            Some((m, Chosen { id: id.into(), default: false, catalog: m.promotions(s.ctx.cancel, false)?.catalog }))
+        }
         None => Some((s.manager()?, promoted::for_setup(s)?)),
     };
     let step = s.progress.begin("program");
@@ -146,9 +149,13 @@ pub(crate) fn setup_command(s: &Session) -> Result<Answer> {
     }
     if let Some((m, toolchain)) = &toolchain {
         let (id, cancel) = (&toolchain.id, s.ctx.cancel);
-        if m.store()?.lookup(id).is_some() { m.ensure_whole(cancel, id)? } else { m.install(cancel, id).map(drop)? }
+        match &toolchain.catalog {
+            _ if m.store()?.lookup(id).is_some() => m.ensure_whole(cancel, id)?,
+            Some(cat) => m.install_by(cancel, id, cat).map(drop)?,
+            None => m.install(cancel, id).map(drop)?,
+        }
         if toolchain.default || m.default_toolchain()?.is_none() {
-            m.set_default(cancel, id)?;
+            m.set_default_by(cancel, id, toolchain.catalog.as_ref())?;
         }
         more.push(format!("toolchain {id} is installed, and new projects use toolchain {}", m.default_toolchain()?.unwrap_or_default()));
     }

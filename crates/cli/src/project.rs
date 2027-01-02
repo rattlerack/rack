@@ -89,7 +89,7 @@ fn results<'a>(workspace: bool, each: impl Iterator<Item = (&'a String, Vec<(&'s
 fn select_toolchain(s: &Session, m: &Manager, cwd: &Path, name: &str, kind: &str, given: Option<&String>) -> Result<(Installed, Option<Skills>)> {
     let cancel = s.ctx.cancel;
     let chosen = match given.filter(|g| !g.is_empty()) {
-        Some(id) => Chosen { id: id.clone(), default: false },
+        Some(id) => Chosen { id: id.clone(), default: false, catalog: None },
         None => promoted::for_init(s)?,
     };
     let id = &chosen.id;
@@ -101,7 +101,7 @@ fn select_toolchain(s: &Session, m: &Manager, cwd: &Path, name: &str, kind: &str
         m.ensure_installed(cancel, id, false)?;
     }
     if chosen.default {
-        m.set_default(cancel, id)?;
+        m.set_default_by(cancel, id, chosen.catalog.as_ref())?;
     }
     Ok((m.use_toolchain(cancel, id)?, skills))
 }

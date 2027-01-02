@@ -123,6 +123,8 @@ impl Fixture {
         }
         cat.cans = rack_registrytest::publish(Some(&origin), &fixtures("0.1.0", "0.9.0"), issued).unwrap();
         cat.serve(&origin);
+        // For each platform the one that the fixture's programs are checked with.
+        rack_registrytest::serve_promotions(&origin, &cat.promotions(&[(rack_schema::LINUX_X86_64, "0.1.0", "0.1.0"), (rack_schema::MACOS_ARM64, "0.1.0", "0.1.0")]));
         let h: PathBuf = home.path().join("home");
         let dirs = Dirs::from_env(|k| (k == "HOME").then(|| OsString::from(&h))).unwrap();
         let (catalog_policy, archive_policy, toolchain_policy, recorded_policy) = origin.policies();

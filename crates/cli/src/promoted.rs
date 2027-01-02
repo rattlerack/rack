@@ -7,7 +7,7 @@ use rack_release::{Act, Here, Moment, Setting, Version, act, decline, declined, 
 use rack_schema::Time;
 use rack_terminal::{Choice, Paint};
 use rack_toolchain::{ListResult, Manager, Promotions};
-use rack_trust::{Kept, Place, Promoted};
+use rack_trust::{Catalog, Kept, Place, Promoted};
 
 use crate::Context;
 use crate::json::J;
@@ -18,6 +18,8 @@ pub(crate) struct Chosen {
     pub id: String,
     /// It becomes the default.
     pub default: bool,
+    /// The newest catalog, where it was fetched with the promotion list.
+    pub catalog: Option<Catalog>,
 }
 
 fn version(id: &str) -> Result<Version> {
@@ -42,15 +44,6 @@ fn waiting(list: Option<&Promoted>) -> Option<String> {
     Some(format!("toolchain {} is promoted, and {}", e.toolchain, list.client().lacks(e)?))
 }
 
-/// What is said of a list that could not be had: why, and which one counts.
-fn not_had(p: &Promotions) -> Option<String> {
-    let why = p.why.as_ref()?;
-    Some(match &p.list {
-        Some(list) => format!("the newest promotion list could not be had, so rack goes by list {}, which it took before: {why}", list.listing.number),
-        None => format!("rack has no promotion list: {why}"),
-    })
-}
-
 /// The refusal of a command that needs a promoted toolchain where there is none: rack guesses none.
 fn none_promoted(p: &Promotions, how: &str) -> Error {
     let message = match (&p.why, waiting(p.list.as_deref())) {
@@ -70,34 +63,31 @@ fn taken_back(list: Option<&Promoted>, own: Option<Version>) -> Option<String> {
     }
 }
 
-/// Asks whether the promoted toolchain is to take the place of the user's.
-fn confirmed(s: &Session, h: Here, list: Option<&Promoted>, p: Version) -> Result<bool> {
+/// Asks whether the promoted toolchain is to take the place of the user's. Who keeps the own one is not told of that toolchain again.
+fn confirmed(s: &Session, m: &Manager, h: Here, list: Option<&Promoted>, p: Version) -> Result<bool> {
     let own = h.own.expect("only somebody who has a default is asked");
     taken_back(list, h.own).into_iter().for_each(|said| s.progress.note(said));
     let keep = Choice { value: own.to_string(), what: "keep your default".into() };
     let take = Choice { value: p.to_string(), what: "the promoted toolchain: install it, and make it the default for new projects".into() };
-    Ok(s.confirm("the default toolchain", keep, take)?.expect("a person is there to answer"))
+    let take = s.confirm("the default toolchain", keep, take)?.expect("a person is there to answer");
+    if !take {
+        decline(&m.dirs.promoted_state(), p)?;
+    }
+    Ok(take)
 }
 
 /// What a setup or a new project goes on with, by these lists.
-fn chosen(s: &Session, moment: Moment, p: &Promotions, how: &str) -> Result<Chosen> {
+fn chosen(s: &Session, moment: Moment, p: Promotions, how: &str) -> Result<Chosen> {
     let (m, list) = (s.manager()?, p.list.as_deref());
     let h = here(m, list)?;
-    let own = || Chosen { id: h.own.expect("a default").to_string(), default: false };
-    Ok(match act(moment, s.asks(), false, h) {
-        Act::Take(p) => Chosen { id: p.to_string(), default: true },
-        Act::Ask(p) => {
-            if confirmed(s, h, list, p)? {
-                Chosen { id: p.to_string(), default: true }
-            } else {
-                decline(&m.dirs.promoted_state(), p)?;
-                own()
-            }
-        }
-        Act::Keep => own(),
-        Act::Stop => return Err(none_promoted(p, how)),
+    let (toolchain, default) = match act(moment, s.asks(), false, h) {
+        Act::Take(p) => (Some(p), true),
+        Act::Ask(p) if confirmed(s, m, h, list, p)? => (Some(p), true),
+        Act::Ask(_) | Act::Keep => (h.own, false),
+        Act::Stop => return Err(none_promoted(&p, how)),
         Act::Unanswered(_) => return Err(Error::new(Code::Internal, "a setup or a new project asks nobody who is not there")),
-    })
+    };
+    Ok(Chosen { id: toolchain.expect("the promoted toolchain or the default").to_string(), default, catalog: p.catalog })
 }
 
 /// The toolchain that `rack setup` installs where none is named. A list that cannot be had keeps nobody from going on with a default.
@@ -107,20 +97,20 @@ pub(crate) fn for_setup(s: &Session) -> Result<Chosen> {
     let own = m.default_toolchain()?;
     if let Some(own) = &own {
         let with = format!("rack goes on with toolchain {own}, your default");
-        if let Some(said) = not_had(&p) {
+        if let Some(said) = p.not_had() {
             s.progress.note(format!("{said}. {with}"));
         } else if p.list.as_ref().is_some_and(|l| l.current().is_none()) {
             s.progress.note(format!("{}. {with}", waiting(p.list.as_deref()).unwrap_or("no toolchain is promoted for this computer".into())));
         }
     }
-    chosen(s, Moment::Setup, &p, "`rack setup --toolchain ID` installs a toolchain by its number, and `rack setup --toolchain none` rack alone")
+    chosen(s, Moment::Setup, p, "`rack setup --toolchain ID` installs a toolchain by its number, and `rack setup --toolchain none` rack alone")
 }
 
 /// The toolchain of a new project that names none: the default, or the promoted one. Only who has no default needs the newest list now.
 pub(crate) fn for_init(s: &Session) -> Result<Chosen> {
     let m = s.manager()?;
     let p = m.promotions(s.ctx.cancel, m.default_toolchain()?.is_some())?;
-    chosen(s, Moment::Init, &p, "`rack init --toolchain ID` takes a toolchain by its number")
+    chosen(s, Moment::Init, p, "`rack init --toolchain ID` takes a toolchain by its number")
 }
 
 /// Has the promoted toolchain take the place of the user's default.
@@ -130,11 +120,11 @@ pub(crate) fn update(s: &Session) -> Result<Answer> {
     let list = p.list.as_deref();
     let h = here(m, list)?;
     if list.is_some() {
-        not_had(&p).into_iter().for_each(|said| s.progress.note(said));
+        p.not_had().into_iter().for_each(|said| s.progress.note(said));
     }
     let take = match act(Moment::Update, s.asks(), s.line.on("yes"), h) {
         Act::Take(p) => Some(p),
-        Act::Ask(p) => confirmed(s, h, list, p)?.then_some(p),
+        Act::Ask(p) => confirmed(s, m, h, list, p)?.then_some(p),
         Act::Unanswered(p) => {
             let own = h.own.expect("only somebody who has a default has to answer");
             taken_back(list, h.own).into_iter().for_each(|said| s.progress.note(said));
@@ -145,10 +135,14 @@ pub(crate) fn update(s: &Session) -> Result<Answer> {
     };
     let (was, promoted) = (h.own.map(|v| v.to_string()), h.promoted.map(|v| v.to_string()));
     let now = match take {
-        Some(p) => {
-            let id = p.to_string();
-            m.install(cancel, &id)?;
-            m.set_default(cancel, &id)?;
+        Some(toolchain) => {
+            let id = toolchain.to_string();
+            match &p.catalog {
+                Some(cat) => m.install_by(cancel, &id, cat)?,
+                // The newest could not be had a moment ago, and an install needs it.
+                None => m.install(cancel, &id)?,
+            };
+            m.set_default_by(cancel, &id, p.catalog.as_ref())?;
             Some(id)
         }
         None => was.clone(),
@@ -240,8 +234,14 @@ fn list_text(res: &ListResult, s: &Session) -> String {
     } else if res.available.iter().flatten().next().is_none() {
         b.push_str(&format!("catalog {} lists no toolchain for this computer\n", res.catalog_sequence));
     }
-    not_had(&res.promotions).into_iter().for_each(|said| b.push_str(&format!("{said}\n")));
+    res.promotions.not_had().into_iter().for_each(|said| b.push_str(&format!("{said}\n")));
     b
+}
+
+/// Words that end in a reason which somebody wrote, as a sentence: with a full stop, unless they have an end of their own.
+fn sentence(said: &str) -> String {
+    let said = said.trim_end();
+    if said.ends_with(['.', '!', '?', '…']) { said.into() } else { format!("{said}.") }
 }
 
 /// What a command says once a day at a terminal of a newer promoted toolchain, by the list that rack took last.
@@ -251,10 +251,13 @@ pub(crate) fn daily_line(ctx: &Context, setting: Setting, now: Time) -> Option<S
     let found = note_promoted(&m.dirs.promoted_state(), setting, now, || {
         let Ok(Kept::Taken(list)) = m.kept_promotions() else { return None };
         let h = here(&m, Some(&list)).ok()?;
-        said = Some(taken_back(Some(&list), h.own).unwrap_or(format!("your default is {}", h.own?)));
+        said = Some((taken_back(Some(&list), h.own), h.own?));
         Some(h)
     })?;
-    Some(format!("toolchain {found} is promoted, and {}: run `rack toolchain update` to install it", said?))
+    Some(match said? {
+        (Some(back), _) => format!("{} `rack toolchain update` installs {found}, which is promoted", sentence(&back)),
+        (None, own) => format!("toolchain {found} is promoted, and your default is {own}: run `rack toolchain update` to install it"),
+    })
 }
 
 /// Has rack learn what is promoted now: once a day, in the background. What it could not learn today, it asks again tomorrow.

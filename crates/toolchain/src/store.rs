@@ -58,6 +58,19 @@ pub struct Promotions {
     pub list: Option<Box<Promoted>>,
     /// Why no newer one could be had, where rack looked for it, or why there is none.
     pub why: Option<Error>,
+    /// The catalog that was fetched for it.
+    pub catalog: Option<Catalog>,
+}
+
+impl Promotions {
+    /// What is said where the newest list could not be had: why, and which one counts.
+    pub fn not_had(&self) -> Option<String> {
+        let why = self.why.as_ref()?;
+        Some(match &self.list {
+            Some(list) => format!("the newest promotion list could not be had, so rack goes by list {}, which it took before: {why}", list.listing.number),
+            None => format!("rack has no promotion list: {why}"),
+        })
+    }
 }
 
 /// rack toolchain install's result.
@@ -305,32 +318,60 @@ impl Manager {
     /// The promoted toolchains: online by the newest list, held to the newest catalog, and where that cannot be had or is refused, as
     /// offline, by the last one that rack took. Only a cancelled fetch, or a store that is damaged, is a failure.
     pub fn promotions(&self, cancel: &Cancel, offline: bool) -> Result<Promotions> {
-        let fetched = if offline { None } else { Some(self.latest_catalog(cancel).and_then(|_| self.latest_promotions(cancel))) };
-        let why = match fetched {
-            Some(Ok(list)) => return Ok(Promotions { list: Some(Box::new(list)), why: None }),
-            Some(Err(e)) if cancel.is_cancelled() => return Err(e),
-            Some(Err(e)) => Some(e),
-            None => None,
+        if offline {
+            return self.last_promotions(None);
+        }
+        match self.catalog(cancel, false) {
+            Ok(cat) => Ok(Promotions { catalog: Some(cat), ..self.promotions_now(cancel, true)? }),
+            Err(e) if cancel.is_cancelled() => Err(e),
+            Err(e) => self.last_promotions(Some(e)),
+        }
+    }
+
+    /// The same, where the newest catalog was just taken. `step` says that it is a step of its own.
+    fn promotions_now(&self, cancel: &Cancel, step: bool) -> Result<Promotions> {
+        let step = step.then(|| self.progress.begin("promotions"));
+        match self.fetch_promotions(cancel) {
+            Ok(list) => {
+                if let Some(step) = step {
+                    step.done(format!("list {}", list.listing.number));
+                }
+                Ok(Promotions { list: Some(Box::new(list)), why: None, catalog: None })
+            }
+            Err(e) if cancel.is_cancelled() => Err(e),
+            Err(e) => self.last_promotions(Some(e)),
+        }
+    }
+
+    /// By the last list that rack took; `why` is why it is not the newest.
+    fn last_promotions(&self, why: Option<Error>) -> Result<Promotions> {
+        let (list, why) = match self.kept_promotions()? {
+            Kept::Taken(list) => (Some(list), why),
+            Kept::NeedsNewerRack(said) => (None, Some(Error::new(Code::Integrity, said))),
+            Kept::None => (None, why.or_else(|| Some(Error::new(Code::CacheMiss, "no promotion list is cached: go online once to fetch one")))),
         };
-        Ok(match self.kept_promotions()? {
-            Kept::Taken(list) => Promotions { list: Some(list), why },
-            Kept::NeedsNewerRack(said) => Promotions { list: None, why: Some(Error::new(Code::Integrity, said)) },
-            Kept::None => Promotions { list: None, why: why.or_else(|| Some(Error::new(Code::CacheMiss, "no promotion list is cached: go online once to fetch one"))) },
-        })
+        Ok(Promotions { list, why, catalog: None })
     }
 
     /// The promotion list that the registry serves now, held to the catalog that was accepted last.
-    fn latest_promotions(&self, cancel: &Cancel) -> Result<Promoted> {
+    fn fetch_promotions(&self, cancel: &Cancel) -> Result<Promoted> {
         let url = format!("{}/catalog/promotions/latest.json", self.root.origin.trim_end_matches('/'));
-        let step = self.progress.begin("promotions");
         self.progress.working_on(format!("fetching which toolchains are promoted from {url}"));
         let envelope = rack_transport::fetch_bytes(cancel, &self.catalog_policy, &url, rack_schema::MAX_ENVELOPE_BYTES as u64).map_err(|e| match e.number("status") {
             Some(404) => Error::new(Code::Network, format!("the registry serves no promotion list at {url}")).with("status", 404),
             _ => e,
         })?;
-        let list = self.trust_store().accept_promotions(&envelope, &self.client())?;
-        step.done(format!("list {}", list.listing.number));
-        Ok(list)
+        self.trust_store().accept_promotions(&envelope, &self.client())
+    }
+
+    /// Has the promotion list say which rack a toolchain that is asked for by its number needs. That no list can be reached holds nothing back and
+    /// is not said; one that came and was refused is.
+    fn refresh_promotions(&self, cancel: &Cancel, step: bool) -> Result<()> {
+        let p = self.promotions_now(cancel, step)?;
+        if p.why.as_ref().is_some_and(|why| why.code != Code::Network) {
+            p.not_had().into_iter().for_each(|said| self.progress.note(said));
+        }
+        Ok(())
     }
 
     /// The list that rack took last.
@@ -521,7 +562,17 @@ impl Manager {
         check_id(id)?;
         self.host.check_cpu()?;
         let _lock = self.lock_store(cancel)?;
-        self.install_locked(cancel, id, false, None)
+        let cat = self.catalog(cancel, false)?;
+        self.refresh_promotions(cancel, true)?;
+        self.install_locked(cancel, id, &cat, false, None)
+    }
+
+    /// The same by `cat`, the newest catalog, where the promotion list was fetched with it ([`Manager::promotions`]).
+    pub fn install_by(&self, cancel: &Cancel, id: &str, cat: &Catalog) -> Result<InstallResult> {
+        check_id(id)?;
+        self.host.check_cpu()?;
+        let _lock = self.lock_store(cancel)?;
+        self.install_locked(cancel, id, cat, false, None)
     }
 
     /// Checks installed toolchain `id` in full and, when it is damaged, installs it anew, as [`Manager::install`]
@@ -531,7 +582,9 @@ impl Manager {
         self.host.check_cpu()?;
         let _lock = self.lock_store(cancel)?;
         if let Some(why) = self.damage(cancel, id, "is whole")? {
-            self.install_locked(cancel, id, false, Some(why))?;
+            let cat = self.catalog(cancel, false)?;
+            self.refresh_promotions(cancel, false)?;
+            self.install_locked(cancel, id, &cat, false, Some(why))?;
         }
         Ok(())
     }
@@ -551,7 +604,9 @@ impl Manager {
         self.host.check_cpu()?;
         let _lock = self.lock_store(cancel)?;
         if self.read_record(id)?.is_none() {
-            self.install_locked(cancel, id, true, None)?;
+            let cat = self.catalog(cancel, false)?;
+            self.refresh_promotions(cancel, false)?;
+            self.install_locked(cancel, id, &cat, true, None)?;
         }
         step.done(format!("toolchain {id} is installed"));
         Ok(())
@@ -560,16 +615,9 @@ impl Manager {
     /// Installs a toolchain while the store's lock is held. When it is `needed`, and nobody asked for the
     /// download, the user is told of it before it begins, as of a damaged toolchain that is put right. `damage` is what
     /// is wrong with the one that is installed, when the caller has found that out.
-    fn install_locked(&self, cancel: &Cancel, id: &str, needed: bool, mut damage: Option<String>) -> Result<InstallResult> {
-        let cat = self.catalog(cancel, false)?;
-        // Which rack it needs is its promotion's to say, if it has one. That the list cannot be had holds back no toolchain that is asked for.
-        if let Err(e) = self.latest_promotions(cancel)
-            && cancel.is_cancelled()
-        {
-            return Err(e);
-        }
+    fn install_locked(&self, cancel: &Cancel, id: &str, cat: &Catalog, needed: bool, mut damage: Option<String>) -> Result<InstallResult> {
         let platform = self.host.platform();
-        self.allows(&cat, id, Use::Fresh)?;
+        self.allows(cat, id, Use::Fresh)?;
         let record = cat.parsed.toolchains.iter().rev().find(|r| r.id == id).expect("the use policy allowed a listed toolchain").clone();
         // The same toolchain, as it is made for this platform.
         let file = cat.toolchain_file(id, &platform)?.clone();
@@ -734,14 +782,19 @@ impl Manager {
     /// Makes an installed toolchain the default for new projects, when the latest catalog allows its
     /// new use (active, neither yanked nor revoked). It changes no project's pin.
     pub fn set_default(&self, cancel: &Cancel, id: &str) -> Result<DefaultResult> {
+        self.set_default_by(cancel, id, None)
+    }
+
+    /// The same by `cat`, the newest catalog, where it was fetched already.
+    pub fn set_default_by(&self, cancel: &Cancel, id: &str, cat: Option<&Catalog>) -> Result<DefaultResult> {
         check_id(id)?;
         let _lock = self.lock_store(cancel)?;
         let s = self.store()?;
         if s.lookup(id).is_none() {
             return Err(Error::new(Code::ToolchainMissing, format!("toolchain {id} is not installed: run `rack toolchain install {id}` first")).with("toolchain", id));
         }
-        let cat = self.catalog(cancel, false)?;
-        let use_result = self.allows(&cat, id, Use::Fresh);
+        let fetched = if cat.is_none() { Some(self.catalog(cancel, false)?) } else { None };
+        let use_result = self.allows(cat.or(fetched.as_ref()).expect("the one given or the one fetched"), id, Use::Fresh);
         match decide_default(&s, id, use_result.is_ok()) {
             DefaultVerdict::NotInstalled => return Err(Error::new(Code::ToolchainMissing, format!("toolchain {id} is not installed")).with("toolchain", id)),
             DefaultVerdict::RefuseCatalog => return Err(use_result.expect_err("the catalog refused the toolchain")),
@@ -792,8 +845,11 @@ impl Manager {
     /// Lists the installed toolchains, by version, with their status in the catalog, which toolchain is the
     /// default, and their archives' digests; online, it lists the catalog's toolchains too.
     pub fn list(&self, cancel: &Cancel, offline: bool) -> Result<ListResult> {
-        let cat = self.catalog(cancel, offline)?;
-        let promotions = self.promotions(cancel, offline)?;
+        let mut promotions = self.promotions(cancel, offline)?;
+        let cat = match promotions.catalog.take() {
+            Some(cat) => cat,
+            None => self.catalog(cancel, offline)?,
+        };
         let place = |id: &str| promotions.list.as_ref().map(|l| l.place(id));
         let records = self.records()?;
         let def = self.default_toolchain()?;

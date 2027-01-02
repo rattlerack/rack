@@ -131,7 +131,7 @@ refused, so that a crate can be published as a can under the name it has.",
     Command {
         name: "setup",
         flags: &[flag("toolchain", "ID|none", false, "another toolchain to install, or none"), switch("no-modify-path", "leave the startup files alone")],
-        steps: &["program", "catalog", "promotions", "download", "unpack", "try tools", "install"],
+        steps: &["catalog", "promotions", "program", "download", "unpack", "try tools", "install", "check"],
         what: "install rack and its toolchain for this user, first on PATH",
         more: "Installs the rack you run for this user, and the toolchain that is promoted for this
 computer: rack goes to ~/.local/share/rattlerack/bin, which your shell's startup files
@@ -438,6 +438,7 @@ same is told as notes.",
         params: &[Param { field: "program", shown: "NAME[@VERSION]", many: Many::Optional, what: "the program, in this version or its newest" }],
         flags: &[
             flag("path", "DIR", false, "install the program of the project in DIR instead, from its rack.lock"),
+            flag("toolchain", "ID", false, "build it with this published toolchain, promoted or not"),
             switch("force", "build and install it though it is there already"),
             switch("verify", "check every proof here, and take no result from the registry or an earlier build"),
             BIN,
@@ -446,7 +447,7 @@ same is told as notes.",
             switch("hand-over", OWN),
             switch(crate::LIST, "list the installed programs instead"),
         ],
-        steps: &["catalog", "source", "cans", "proof results", "build", "install"],
+        steps: &["catalog", "promotions", "source", "cans", "proof results", "build", "install"],
         what: "build a program from its source and put its command on PATH",
         more: "Fetches the program's can, checks it against the signed catalog, and builds it on this
 computer, in the sandbox, with the versions of its cans that it was published with. The
@@ -455,6 +456,9 @@ program of yours, in no sandbox. Where the version is installed already, nothing
 built. The same command installs a newer version once there is one. If the build fails,
 what was installed stays. A build script, the program's own or a can's, runs outside the
 sandbox with your rights.
+
+It is built with the newest toolchain that the registry checked it with and that was
+promoted for this computer, or with the one that --toolchain names.
 
 With --path, all the programs of a package are installed, and beside them what its
 build script left in the folder that RACK_INSTALL_DIR names.

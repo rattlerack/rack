@@ -30,7 +30,7 @@ pub(crate) fn install(s: &Session) -> Result<Came> {
         return match (given, path) {
             (Some(_), _) => excluded("--list", "NAME"),
             (_, Some(_)) => excluded("--list", "--path"),
-            _ if line.on("force") || line.on("verify") || line.on("system") || line.on(system::NAMESPACES) || line.one("bin").is_some() => excluded("--list", "every other option"),
+            _ if line.on("force") || line.on("verify") || line.on("system") || line.on(system::NAMESPACES) || line.one("bin").is_some() || line.one("toolchain").is_some() => excluded("--list", "every other option"),
             _ => list(s).map(|a| Came::To(a.into())),
         };
     }
@@ -39,6 +39,9 @@ pub(crate) fn install(s: &Session) -> Result<Came> {
     }
     if line.one("bin").is_some() && path.is_none() {
         return Err(Error::new(Code::InvalidArgument, "--bin picks a program of a project: give --path DIR with it"));
+    }
+    if line.one("toolchain").is_some() && path.is_some() {
+        return Err(Error::new(Code::InvalidArgument, "--toolchain is for a program from the registry: a project is installed from its rack.lock, with the toolchain that this names"));
     }
     if line.on(system::NAMESPACES) && !line.on("system") {
         return Err(Error::new(Code::InvalidArgument, format!("--{0} goes with --system: the leave is given to a program by its place, where root alone can write. `sudo rack install --system --{0} ...`", system::NAMESPACES)));
@@ -66,28 +69,30 @@ pub(crate) fn built(s: &Session, given: Option<&str>, path: Option<&Path>, opts:
     }
     let given = given.map_or_else(|| s.typed("program", "The program to install", "NAME, or NAME@VERSION"), |g| Ok(g.to_string()))?;
     let (name, version) = rack_workflow::parse_release(&given)?;
-    rack_workflow::install(&workflow_env(s.ctx, s.manager()?)?, &name, version.as_deref(), opts)
+    rack_workflow::install(&workflow_env(s.ctx, s.manager()?)?, &name, version.as_deref(), s.line.one("toolchain"), opts)
 }
 
 /// The options of an install, for the command that installs the program again.
 #[derive(Clone, Copy)]
-pub(crate) struct Given {
+pub(crate) struct Given<'a> {
     pub system: bool,
     /// It goes with `system` alone.
     pub namespaces: bool,
     pub verify: bool,
     pub force: bool,
+    pub toolchain: Option<&'a str>,
 }
 
-impl Given {
-    pub(crate) fn to(line: &Line) -> Given {
-        Given { system: line.on("system"), namespaces: line.on(system::NAMESPACES), verify: line.on("verify"), force: line.on("force") }
+impl<'a> Given<'a> {
+    pub(crate) fn to(line: &'a Line) -> Given<'a> {
+        Given { toolchain: line.one("toolchain"), system: line.on("system"), namespaces: line.on(system::NAMESPACES), verify: line.on("verify"), force: line.on("force") }
     }
 
     /// The command that installs `of` with them.
     pub(crate) fn command(self, of: &str) -> String {
         let mut words = vec![if self.system { "sudo rack install --system" } else { "rack install" }.to_string()];
         words.extend([(system::NAMESPACES, self.system && self.namespaces), ("verify", self.verify), ("force", self.force)].iter().filter(|(_, on)| *on).map(|(option, _)| format!("--{option}")));
+        words.extend(self.toolchain.map(|id| format!("--toolchain {id}")));
         words.push(of.into());
         words.join(" ")
     }
@@ -259,7 +264,7 @@ fn shown(s: &Session, p: &ListedProgram) -> String {
         Some(Taken::Project(dir)) => of_project(&dir.to_string_lossy(), p.bin.as_deref()),
         _ => p.name.clone(),
     };
-    let given = Given { system: p.system, namespaces: p.namespaces, verify: p.verify, force: false };
+    let given = Given { system: p.system, namespaces: p.namespaces, verify: p.verify, force: false, toolchain: None };
     let again = Given { force: true, ..given }.command(&of);
     match p.state {
         State::Whole => {}

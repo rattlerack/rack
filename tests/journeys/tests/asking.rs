@@ -50,6 +50,18 @@ fn a_newer_promoted_toolchain_is_taken_only_by_who_says_so() {
     s.sees(QUESTION).types(ESC);
     let e = s.end();
     assert!(e.code == 130 && default().contains("* 0.1.0"), "{e:?}");
+    // Who says here that the own one stays hears no more of it, and is asked again where the command is an explicit one.
+    let fresh = world("promoted-kept");
+    let run_there = |args: &[&str]| fresh.rack("", args).env("RACK_WORLD_PROMOTED", Some("0.2.0"));
+    let mut s = run_there(&["toolchain", "update"]).start();
+    s.sees(QUESTION).types("\r");
+    assert_eq!(s.end().code, 0);
+    let declined = fresh.at("home/.cache/rattlerack/promoted-toolchain.json");
+    assert!(std::fs::read_to_string(&declined).unwrap().contains(r#""declined":"0.2.0""#));
+    assert!(!run_there(&["setup"]).start().end().screen.iter().any(|l| l.contains(QUESTION)));
+    let mut s = run_there(&["toolchain", "update"]).start();
+    s.sees(QUESTION).types(ESC);
+    s.end();
     let mut s = run(&["toolchain", "update"]).start();
     s.sees(QUESTION).types(DOWN).sees("› 0.2.0").types("\r");
     let e = s.end();

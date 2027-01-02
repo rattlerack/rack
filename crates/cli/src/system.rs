@@ -177,6 +177,7 @@ pub(crate) fn install(s: &Session, given: Option<&str>, path: Option<&Path>, opt
             let mut args = vec!["install".to_string(), "--hand-over".into()];
             args.extend(path.map(|p| vec!["--path".into(), p.to_string_lossy().into_owned()]).unwrap_or_default());
             args.extend(s.line.one("bin").map(|bin| vec!["--bin".into(), bin.into()]).unwrap_or_default());
+            args.extend(s.line.one("toolchain").map(|id| vec!["--toolchain".into(), id.into()]).unwrap_or_default());
             args.extend(given.map(String::from));
             for (flag, on) in [("--verify", opts.verify), ("--force", opts.force), ("--offline", opts.offline), ("-q", s.global.asked.json)] {
                 args.extend(on.then(|| flag.to_string()));

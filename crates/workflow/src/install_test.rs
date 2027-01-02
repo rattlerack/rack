@@ -372,14 +372,14 @@ fn a_can_may_have_several_programs() {
     let mut newer = can.clone();
     newer.version = "1.1.0".into();
     s.f.publish(&[can, newer]);
-    let r = s.on(|e, _| crate::install(e, "app", Some("1.0.0"), InstallOptions::default())).0.unwrap();
+    let r = s.on(|e, _| crate::install(e, "app", Some("1.0.0"), None, InstallOptions::default())).0.unwrap();
     assert_eq!((says(&r.command).as_str(), r.foreign.join(" "), r.other_commands.len()), ("builtone\n", "app".into(), 0));
     assert_eq!(there(&s).into_keys().collect::<Vec<_>>(), ["app/1.0.0.json", "app/1.0.0/app", "app/1.0.0/helper", "app/1.0.0/inner", "app/1.0.0/share/two words.txt"]);
 
     // Whoever has it for themselves need not build it again to have it for the whole computer: every file is as it was, and starts as it did.
     let root = with_apparmor(&s, true);
     let of = |version: Option<&str>, opts: InstallOptions| {
-        let (r, runs) = s.on(|e, _| crate::install(e, "app", version, InstallOptions { hand_over: true, ..opts }));
+        let (r, runs) = s.on(|e, _| crate::install(e, "app", version, None, InstallOptions { hand_over: true, ..opts }));
         (r.unwrap(), runs)
     };
     let for_all = |opts| of(Some("1.0.0"), opts);

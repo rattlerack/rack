@@ -38,7 +38,7 @@ theorem mem_activeVersions {rs : List Release} {v : Version} :
       exact ⟨Or.inr, fun e => e.resolve_left fun active => h active.2⟩
 
 theorem mem_usableToolchains {ts : List Toolchain} {v : Version} :
-    v ∈ usableToolchains ts ↔ ∃ t ∈ ts, t.id = v ∧ t.state = .active ∧ t.here = true := by
+    v ∈ usableToolchains ts ↔ ∃ t ∈ ts, t.id = v ∧ t.state = .active ∧ t.here = true ∧ t.promoted = true := by
   induction ts with
   | nil => simp [usableToolchains]
   | cons a rest ih =>
@@ -73,33 +73,34 @@ theorem releaseOf_none {rs : List Release} {v : Version} (h : releaseOf rs v = n
       · exact e
       · exact ih h r hr
 
-abbrev Picking := Option Version → List Release → Choice
+abbrev Picking := Option Version → Option Version → List Release → Choice
 
 /-- What is installed is a release that the catalog lists and nobody withdrew,
-built with a toolchain that it was checked with, that nobody withdrew either and
-that is there for this computer. -/
+built with the toolchain that was asked for, or with one that it was checked with,
+that nobody withdrew either, that is there for this computer and that was promoted
+for it. So nobody gets a toolchain that is only published without asking for it. -/
 @[lungo_spec "lungo.state"]
 def TakesOnlyWhatStands (d : Picking) : Prop :=
-  ∀ asked rs v t, d asked rs = .take v t →
+  ∀ asked given rs v t, d asked given rs = .take v t →
     ∃ r ∈ rs, r.version = v ∧ r.state = .active ∧
-      ∃ tc ∈ r.toolchains, tc.id = t ∧ tc.state = .active ∧ tc.here = true
+      (given = some t ∨ (given = none ∧ ∃ tc ∈ r.toolchains, tc.id = t ∧ tc.state = .active ∧ tc.here = true ∧ tc.promoted = true))
 
-/-- The version asked for, or none. -/
+/-- The version asked for, or none, and the toolchain asked for, or none. -/
 @[lungo_spec "lungo.state"]
 def TakesWhatIsAsked (d : Picking) : Prop :=
-  ∀ v rs w t, d (some v) rs = .take w t → w = v
+  (∀ v given rs w t, d (some v) given rs = .take w t → w = v) ∧ ∀ asked g rs w t, d asked (some g) rs = .take w t → t = g
 
 /-- Where none is asked for, it is a release, and no active release is newer. -/
 @[lungo_spec "lungo.state"]
 def TakesTheNewest (d : Picking) : Prop :=
-  ∀ rs v t, d none rs = .take v t → v.isRelease = true ∧ ∀ r ∈ rs, r.state = .active → r.version.isRelease = true → r.version.le v = true
+  ∀ given rs v t, d none given rs = .take v t → v.isRelease = true ∧ ∀ r ∈ rs, r.state = .active → r.version.isRelease = true → r.version.le v = true
 
-/-- No toolchain that could have built that release here is newer. -/
+/-- Where none is asked for, no toolchain that could have built that release here is newer. -/
 @[lungo_spec "lungo.state"]
 def TakesTheNewestToolchain (d : Picking) : Prop :=
-  ∀ asked rs v t, d asked rs = .take v t →
+  ∀ asked rs v t, d asked none rs = .take v t →
     ∃ r ∈ rs, r.version = v ∧
-      ∀ tc ∈ r.toolchains, tc.state = .active → tc.here = true → tc.id.le t = true
+      ∀ tc ∈ r.toolchains, tc.state = .active → tc.here = true → tc.promoted = true → tc.id.le t = true
 
 /-- What a reason says is so. -/
 def Why.holds (asked : Option Version) (rs : List Release) : Why → Prop
@@ -112,7 +113,7 @@ def Why.holds (asked : Option Version) (rs : List Release) : Why → Prop
   | .preReleasesAlone v => asked = none ∧ (∃ r ∈ rs, r.version = v ∧ r.state = .active) ∧
       ∀ r ∈ rs, r.state = .active → r.version.isRelease = false ∧ r.version.le v = true
   | .noToolchain => ∃ r ∈ rs, r.state = .active ∧ (∀ v, asked = some v → r.version = v) ∧
-      ∀ tc ∈ r.toolchains, ¬ (tc.state = .active ∧ tc.here = true)
+      ∀ tc ∈ r.toolchains, ¬ (tc.state = .active ∧ tc.here = true ∧ tc.promoted = true)
 
 /-- One release of each version, as a catalog has them. -/
 def Single (rs : List Release) : Prop :=
@@ -121,12 +122,12 @@ def Single (rs : List Release) : Prop :=
 /-- The reason that rack gives for installing nothing is true. -/
 @[lungo_spec "lungo.state"]
 def SaysWhy (d : Picking) : Prop :=
-  ∀ asked rs why, Single rs → d asked rs = .refuse why → why.holds asked rs
+  ∀ asked given rs why, Single rs → d asked given rs = .refuse why → why.holds asked rs
 
 /-- What a choice to take a version rests on. -/
-theorem pick_take {asked rs v t} (h : pick asked rs = .take v t) :
+theorem pick_take {asked given rs v t} (h : pick asked given rs = .take v t) :
     (asked = some v ∨ (asked = none ∧ largest ((activeVersions rs).filter (·.isRelease)) = some v)) ∧
-    ∃ r, releaseOf rs v = some r ∧ r.state = .active ∧ largest (usableToolchains r.toolchains) = some t := by
+    ∃ r, releaseOf rs v = some r ∧ r.state = .active ∧ (given = some t ∨ (given = none ∧ largest (usableToolchains r.toolchains) = some t)) := by
   unfold pick at h
   split at h
   · cases h
@@ -138,33 +139,44 @@ theorem pick_take {asked rs v t} (h : pick asked rs = .take v t) :
   · cases h
   · cases h
   rename_i active
+  have from_asked : asked = some w ∨ (asked = none ∧ largest ((activeVersions rs).filter (·.isRelease)) = some w) := by
+    cases asked with
+    | some x => exact Or.inl hw
+    | none => exact Or.inr ⟨rfl, hw⟩
+  split at h
+  · rename_i g
+    injection h with hv ht
+    subst hv; subst ht
+    exact ⟨from_asked, r, hr, active, Or.inl rfl⟩
   split at h
   · cases h
   rename_i u hu
   injection h with hv ht
   subst hv; subst ht
-  refine ⟨?_, r, hr, active, hu⟩
-  cases asked with
-  | some x => exact Or.inl hw
-  | none => exact Or.inr ⟨rfl, hw⟩
+  exact ⟨from_asked, r, hr, active, Or.inr ⟨rfl, hu⟩⟩
 
 @[lungo_claim "lungo.law" subject pick spec TakesOnlyWhatStands]
 theorem pick_takes_only_what_stands : TakesOnlyWhatStands pick := by
-  intro asked rs v t h
+  intro asked given rs v t h
   obtain ⟨_, r, hr, active, ht⟩ := pick_take h
   obtain ⟨mem, version⟩ := releaseOf_some hr
-  exact ⟨r, mem, version, active, mem_usableToolchains.mp (largest_mem ht)⟩
+  exact ⟨r, mem, version, active, ht.imp id fun ⟨unnamed, ht⟩ => ⟨unnamed, mem_usableToolchains.mp (largest_mem ht)⟩⟩
 
 @[lungo_claim "lungo.law" subject pick spec TakesWhatIsAsked]
 theorem pick_takes_what_is_asked : TakesWhatIsAsked pick := by
-  intro v rs w t h
-  rcases (pick_take h).1 with e | ⟨e, _⟩
-  · injection e with e; exact e.symm
-  · cases e
+  constructor
+  · intro v given rs w t h
+    rcases (pick_take h).1 with e | ⟨e, _⟩
+    · injection e with e; exact e.symm
+    · cases e
+  · intro asked g rs w t h
+    obtain ⟨_, _, _, _, e | ⟨e, _⟩⟩ := pick_take h
+    · injection e with e; exact e.symm
+    · cases e
 
 @[lungo_claim "lungo.law" subject pick spec TakesTheNewest]
 theorem pick_takes_the_newest : TakesTheNewest pick := by
-  intro rs v t h
+  intro given rs v t h
   rcases (pick_take h).1 with e | ⟨_, e⟩
   · cases e
   · exact ⟨(List.mem_filter.mp (largest_mem e)).2, fun r hr active release =>
@@ -173,14 +185,15 @@ theorem pick_takes_the_newest : TakesTheNewest pick := by
 @[lungo_claim "lungo.law" subject pick spec TakesTheNewestToolchain]
 theorem pick_takes_the_newest_toolchain : TakesTheNewestToolchain pick := by
   intro asked rs v t h
-  obtain ⟨_, r, hr, _, ht⟩ := pick_take h
+  obtain ⟨_, r, hr, _, e | ⟨_, ht⟩⟩ := pick_take h
+  · cases e
   obtain ⟨mem, version⟩ := releaseOf_some hr
-  exact ⟨r, mem, version, fun tc htc active here =>
-    largest_largest ht _ (mem_usableToolchains.mpr ⟨tc, htc, rfl, active, here⟩)⟩
+  exact ⟨r, mem, version, fun tc htc active here promoted =>
+    largest_largest ht _ (mem_usableToolchains.mpr ⟨tc, htc, rfl, active, here, promoted⟩)⟩
 
 @[lungo_claim "lungo.law" subject pick spec SaysWhy]
 theorem pick_says_why : SaysWhy pick := by
-  intro asked rs why single h
+  intro asked given rs why single h
   unfold pick at h
   split at h
   · rename_i hn
@@ -245,6 +258,8 @@ theorem pick_says_why : SaysWhy pick := by
     exact ⟨r, mem, asked_unless_active (by simp [state]), state⟩
   rename_i state
   split at h
+  · cases h
+  split at h
   · rename_i hn
     injection h with h; subst h
     refine ⟨r, mem, state, fun x e => (asked_is x e) ▸ version, fun tc htc usable => ?_⟩
@@ -262,14 +277,14 @@ def ReplacesOnlyItsOwn (d : Acting) : Prop :=
   ∀ standing place a, d standing place a = .refuse ↔ place = .other
 
 /-- What is there stays only if it is what was asked for: that very version from
-the registry, whole, with its command, with nothing in it revoked, and proved on this
-computer where that is asked. A project's program, and one asked for anew, is
+the registry, whole, with its command, with nothing in it revoked, and, where that is
+asked, built with that toolchain and proved on this computer. A project's program, and one asked for anew, is
 always built. -/
 @[lungo_spec "lungo.state"]
 def KeepsOnlyWhatIsAsked (d : Acting) : Prop :=
   ∀ standing place a, d standing place a = .keep →
     place = .ours ∧ a.anew = false ∧ a.project = false ∧
-    ∃ s, standing = some s ∧ s.version = a.version ∧ s.published = true ∧ s.whole = true ∧
+    ∃ s, standing = some s ∧ s.version = a.version ∧ (∀ t, a.toolchain = some t → s.toolchain = t) ∧ s.published = true ∧ s.whole = true ∧
       s.revoked = false ∧ (a.prove = true → s.proved = true)
 
 /-- Nothing is built again without a need. -/
@@ -304,9 +319,13 @@ theorem act_keeps_only_what_is_asked : KeepsOnlyWhatIsAsked act := by
   split at h
   · rename_i meets
     simp only [Standing.meets, Bool.and_eq_true, Bool.or_eq_true, decide_eq_true_eq, Bool.not_eq_true'] at meets plain
-    obtain ⟨ours, ⟨⟨⟨version, published⟩, whole⟩, fine⟩, proved⟩ := meets
+    obtain ⟨ours, ⟨⟨⟨⟨version, with_it⟩, published⟩, whole⟩, fine⟩, proved⟩ := meets
+    have built_with : ∀ t, a.toolchain = some t → s.toolchain = t := by
+      intro t e
+      rw [e] at with_it
+      exact (by simpa using with_it : t = s.toolchain).symm
     simp only [not_or, Bool.not_eq_true] at plain
-    refine ⟨ours, plain.1, plain.2, s, rfl, version, published, whole, fine, fun prove => ?_⟩
+    refine ⟨ours, plain.1, plain.2, s, rfl, version, built_with, published, whole, fine, fun prove => ?_⟩
     rcases proved with p | p
     · exact p
     · rw [prove] at p; cases p
