@@ -60,7 +60,7 @@ inductive Refusal where
   | unknown (asked : Request)
   /-- It was yanked or revoked. -/
   | notUsable (asked : Request)
-  /-- It was not checked with the project's toolchain. -/
+  /-- It does not fit the toolchain that runs: `Release.fits` is false. -/
   | doesNotFit (asked : Request)
   /-- More releases are asked for than are read. -/
   | readsTooMany
