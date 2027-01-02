@@ -30,9 +30,6 @@ pub const MAX_CAN_ARCHIVE: i64 = 16 << 20;
 pub const MAX_TOOLCHAIN_NOTES_BYTES: usize = 2 << 10;
 pub const MAX_REASON_CHARACTERS: usize = 512;
 
-/// The one target a toolchain record may name.
-pub const TOOLCHAIN_TARGET: &str = "linux-x86_64-avx2";
-
 /// A record's state in the catalog.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Status {
@@ -134,7 +131,7 @@ impl ToolchainRecord {
         if toolchain_module_version != id {
             return Err(field_error(&join(path, "toolchainModuleVersion"), format!("is {toolchain_module_version:?}, not the id {id:?}")));
         }
-        let target = o.string("target", &one_of(&[TOOLCHAIN_TARGET]))?;
+        let target = o.string("target", &crate::platforms::check_linux_target)?;
         let source_repo = o.string("sourceRepo", &check_https_url)?;
         let source_commit = o.string("sourceCommit", &check_commit)?;
         let patch_set_sha256 = o.string("patchSetSha256", &check_digest)?;

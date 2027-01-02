@@ -1,0 +1,4 @@
+[
+  {"name": "linux-x86_64", "target": "linux-x86_64-avx2", "rattleTarget": "x86_64-linux", "people": "Linux"},
+  {"name": "macos-arm64", "target": "macos-arm64", "rattleTarget": "aarch64-macos", "people": "macOS"}
+]

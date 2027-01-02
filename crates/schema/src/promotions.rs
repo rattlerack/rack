@@ -6,9 +6,8 @@ use crate::Error;
 use crate::documents::MAX_PAYLOAD_BYTES;
 use crate::encode::{m, nullable, strings};
 use crate::fields::*;
-use crate::growing::{UNDERSTANDS, heading, open, parse_growing};
+use crate::growing::{UNDERSTANDS, check_platform_name, heading, open, parse_growing};
 use crate::json::{MAX_SAFE_INTEGER, Member, Value};
-use crate::platforms::check_platform;
 use crate::time::{Time, format_time};
 
 /// What the document says it is, so that it is never taken for another that the same key signs.
@@ -46,7 +45,7 @@ impl Promotion {
     fn read(v: &Value, path: &str) -> Result<Promotion, Error> {
         let mut o = as_object(v, path)?;
         Ok(Promotion {
-            platform: o.string("platform", &check_platform)?,
+            platform: o.string("platform", &check_platform_name)?,
             toolchain: o.string("toolchain", &check_version)?,
             rack: o.string("rack", &check_version)?,
             promoted_at: o.time("promotedAt")?,
@@ -178,7 +177,9 @@ mod tests {
         assert_eq!(again, back);
         assert_eq!((again.others, again.promotions[0].others.clone()), (l.others, l.promotions[0].others.clone()));
         // A platform that no rack has heard of is a name like any other.
-        assert_eq!(read(&list(&ENTRY.replace("linux-x86_64", "plan9-riscv64"))).unwrap().promotions[0].platform, "plan9-riscv64");
+        for name in ["plan9-riscv64", "linux-x86_64-musl", "android", "windows-x86_64-v3.1"] {
+            assert_eq!(read(&list(&ENTRY.replace("linux-x86_64", name))).unwrap().promotions[0].platform, name);
+        }
     }
 
     #[test]
@@ -195,7 +196,7 @@ mod tests {
         for (from, to, why) in [
             (r#""number":1"#, r#""number":0"#, "number: must be from 1"),
             (r#""number":1"#, r#""number":2"#, "previousPayloadSha256: must be null for list 1"),
-            (r#""platform":"linux-x86_64""#, r#""platform":"linux-x86_64-musl""#, "promotions[0].platform"),
+            (r#""platform":"linux-x86_64""#, r#""platform":"Linux x86""#, "promotions[0].platform: \"Linux x86\" is not a platform's name"),
             (r#""toolchain":"0.2.0""#, r#""toolchain":"0.2""#, "promotions[0].toolchain"),
             (r#""rack":"0.1.0""#, r#""rack":null"#, "promotions[0].rack: must be a string, not null"),
             (r#""takenBack":null"#, r#""takenBack":"""#, "promotions[0].takenBack"),

@@ -182,7 +182,7 @@ fn install_refuses_wrong_target() {
     let mut s = SyntheticToolchain::new("0.1.0");
     s.manifest.target = "linux-aarch64".into();
     let archive = s.archive();
-    s.manifest.target = rack_schema::TOOLCHAIN_TARGET.into(); // the catalog's record names the right target
+    s.manifest.target = rack_schema::platform(rack_schema::LINUX_X86_64).unwrap().target.clone(); // the catalog's record names the right target
     f.publish_archive(&s.manifest, archive, Status::Active);
     let err = want_code("archive for another target", f.m.install(&no_cancel(), "0.1.0"), Code::Integrity);
     assert!(err.to_string().contains("target"), "the failure does not name the target: {err}");

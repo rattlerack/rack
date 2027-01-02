@@ -4,6 +4,10 @@
 //! not pass over has a name, which the document, or the entry that it is about, lists in `needs`: a rack that lacks one of the document's
 //! names reads nothing more of it, and one that lacks one of an entry's does not use that entry. A document of another form has another number
 //! in `schema`, which is such a need too. The documents from before these rules, such as the catalog, have a fixed form.
+//!
+//! The fields of a document's first form keep that form for good, also in an entry that needs what a reader lacks: a rack refuses the whole
+//! document where one of them is missing or is something else. Whoever needs another shape adds a field and a need, and never gives an old field a
+//! new type.
 
 use std::collections::BTreeSet;
 
@@ -83,6 +87,13 @@ pub(crate) fn heading(kind: &str, needs: &[String]) -> Vec<Member> {
 fn check_need(s: &str, path: &str) -> Result<(), Error> {
     let plain = s.starts_with(|c: char| c.is_ascii_lowercase()) && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
     if plain && s.len() <= 64 { Ok(()) } else { Err(field_error(path, format!("{s:?} is not the name of something to understand: 1 to 64 of a-z, 0-9 and -, the first a letter"))) }
+}
+
+/// The name of a platform: `[a-z][a-z0-9_.-]{0,63}`. One that the table of platforms does not have is another computer's, whatever it looks
+/// like, and no reason to refuse the document. The platform list asks for more, since the racks from before these rules read that one.
+pub(crate) fn check_platform_name(s: &str, path: &str) -> Result<(), Error> {
+    let plain = s.starts_with(|c: char| c.is_ascii_lowercase()) && s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_.-".contains(c));
+    if plain && s.len() <= 64 { Ok(()) } else { Err(field_error(path, format!("{s:?} is not a platform's name: 1 to 64 of a-z, 0-9, _, . and -, the first a letter"))) }
 }
 
 impl Object<'_> {

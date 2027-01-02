@@ -166,7 +166,7 @@ fn a_rack_passes_over_what_it_does_not_know_and_says_what_it_lacks() {
     let mut grown = next(&two());
     grown.others.push(m("wings", Value::arr(vec![Value::int(2)])));
     grown.promotions[0].others.push(m("channel", Value::str("nightly")));
-    grown.promotions.push(entry("plan9-riscv64", "9.0.0", "0.1.0"));
+    grown.promotions.push(entry("linux-x86_64-musl", "9.0.0", "0.1.0"));
     let now = after_two(&grown).unwrap();
     assert_eq!(now.current().unwrap(), plain.current().unwrap());
     let mut later = next(&grown);

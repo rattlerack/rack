@@ -24,15 +24,6 @@ pub struct NotProved {
     pub tests_alone: bool,
 }
 
-/// A platform as people call it.
-fn people_say(platform: &str) -> &str {
-    match platform {
-        rack_schema::LINUX_X86_64 => "Linux",
-        rack_schema::MACOS_ARM64 => "macOS",
-        other => other,
-    }
-}
-
 impl NotProved {
     /// What a person is told of it, on `platform`.
     pub fn warning(&self, platform: &str) -> String {
@@ -41,8 +32,8 @@ impl NotProved {
         if self.platforms.is_empty() {
             return format!("{can}: nobody has published a proof of it, for any platform{tests}");
         }
-        let elsewhere: Vec<&str> = self.platforms.iter().map(|p| people_say(p)).collect();
-        format!("{can}: proved on {}, not yet on {}{tests}", elsewhere.join(" and "), people_say(platform))
+        let elsewhere: Vec<&str> = self.platforms.iter().map(|p| rack_schema::people_say(p)).collect();
+        format!("{can}: proved on {}, not yet on {}{tests}", elsewhere.join(" and "), rack_schema::people_say(platform))
     }
 }
 

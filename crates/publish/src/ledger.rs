@@ -12,7 +12,7 @@ use rack_schema::version::{names_release, slot};
 use rack_schema::{Cans, Change, CanRecord, Need, Payload, PlatformFile, PlatformProof, Platforms, ToolchainRecord, Status as RecordStatus, Time, compare_versions};
 use rack_trust::{CanFact, Places, Report, ToolchainFact, Status, file_fact_of, locked_state, can_fact_of, proof_fact_of, split, toolchain_fact_of};
 
-use crate::platforms::{PlatformEvent, PlatformFacts, platform_event_of, step_platforms};
+use crate::platforms::{known_platforms, PlatformEvent, PlatformFacts, platform_event_of, step_platforms};
 use crate::policy::{policy_error, RULE_CAPACITY, RULE_DEPENDENCY, RULE_DUPLICATE, RULE_NAME, RULE_OWNER, RULE_REVIEW, RULE_TOOLCHAIN, RULE_STATUS};
 
 /// The most can releases a catalog may list (section 7.4).
@@ -326,7 +326,7 @@ impl Ledger {
 
     /// The ledger after a change of the platform list, which leaves the catalog's records as they are.
     fn apply_platform(&self, facts: &Facts, c: &Change, e: &PlatformEvent) -> Result<Ledger> {
-        let after = step_platforms(rack_schema::PLATFORMS, facts, &self.platform_facts()?, e).map_err(|r| Error::wrap(Code::Policy, r, format!("{} refused", describe(c))).with("rule", r.rule()))?;
+        let after = step_platforms(&known_platforms(), facts, &self.platform_facts()?, e).map_err(|r| Error::wrap(Code::Policy, r, format!("{} refused", describe(c))).with("rule", r.rule()))?;
         let mut n = self.clone();
         match c {
             Change::AddFile(f) => n.files.push(f.clone()),
