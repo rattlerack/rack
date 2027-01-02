@@ -54,3 +54,20 @@ fn notice_lists_the_crates_that_rack_links_with_their_versions_and_licences() {
     let named: BTreeSet<String> = between(&notice, "(crates/cli) is rack's libraries (", ")").split([',', ' ', '\n']).filter(|w| w.starts_with("rack-")).map(str::to_string).collect();
     assert_eq!(named, own, "the libraries of rack's own that NOTICE names");
 }
+
+/// Without this feature of sha2's, a toolchain's check on such a processor takes ten times as long, and nothing else tells.
+#[test]
+#[cfg(target_arch = "aarch64")]
+fn a_64_bit_arm_processors_own_sha_256_instructions_are_used() {
+    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "qrust".into());
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let out = Command::new(&cargo)
+        .args(["tree", "--locked", "--offline", "-p", "rack-cli", "-e", "normal", "-i", "sha2", "--depth", "0", "--format", "{f}"])
+        .current_dir(root)
+        .env("DBUS_SESSION_BUS_ADDRESS", "disabled:")
+        .output()
+        .unwrap_or_else(|e| panic!("cannot run {cargo:?}: {e}"));
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let features = String::from_utf8(out.stdout).unwrap();
+    assert!(features.trim().split(',').any(|f| f == "asm"), "sha2's features: {features}");
+}

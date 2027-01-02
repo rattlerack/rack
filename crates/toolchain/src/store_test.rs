@@ -505,6 +505,42 @@ fn a_check_of_the_toolchains_files_is_cancelled() {
     inst.release().unwrap();
 }
 
+// However many threads read the files, each is checked, and of several that are wrong the first by path is named.
+#[test]
+fn several_threads_check_every_file_and_name_the_first_that_is_wrong() {
+    let home = Home::new("tree-by-threads");
+    let root = home.path().join("toolchain");
+    let names: Vec<String> = (0..300).map(|n| format!("{}/{n:03}", ["a", "b", "c"][n / 100])).collect();
+    let mut inv = crate::Inventory::new();
+    for (n, name) in names.iter().enumerate() {
+        // The early ones are long, so that a later one is found wrong before they are read.
+        let data = vec![n as u8; if n < 100 { 20_000 } else { 10 }];
+        fs::create_dir_all(root.join(name).parent().unwrap()).unwrap();
+        fs::write(root.join(name), &data).unwrap();
+        inv.insert(name.clone(), digest(&data));
+    }
+    let check = |readers| crate::inventory::verify_tree_by(readers, &no_cancel(), &inv, &root, &Default::default());
+    for readers in [1, 2, 4, 9] {
+        check(readers).unwrap();
+        for name in names.iter().step_by(37).chain(names.last()) {
+            let was = fs::read(root.join(name)).unwrap();
+            fs::write(root.join(name), "changed").unwrap();
+            let e = want_code(name, check(readers), Code::Integrity).to_string();
+            assert!(e.contains(&format!("the toolchain's {name} no longer matches")), "{readers} threads, {name}: {e}");
+            fs::write(root.join(name), was).unwrap();
+        }
+        let was: Vec<_> = ["a/097", "a/099", "b/100", "c/299"].map(|name| (name, fs::read(root.join(name)).unwrap())).into();
+        was.iter().for_each(|(name, _)| fs::write(root.join(name), "changed").unwrap());
+        for _ in 0..10 {
+            let e = want_code("several", check(readers), Code::Integrity).to_string();
+            assert!(e.contains("the toolchain's a/097 no longer matches"), "{readers} threads: {e}");
+        }
+        was.iter().for_each(|(name, data)| fs::write(root.join(name), data).unwrap());
+    }
+    fs::remove_file(root.join("b/150")).unwrap();
+    assert!(want_code("one that lacks", check(4), Code::Integrity).to_string().contains("lacks b/150"));
+}
+
 #[test]
 fn inventory_parsing() {
     let d = digest(b"x");

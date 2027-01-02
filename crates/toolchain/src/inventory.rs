@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io;
 use std::path::Path;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rack_progress::{Progress, Unit};
 use rack_failure::{Code, Error, Result};
@@ -87,11 +89,61 @@ pub fn check_extracted(inv: &Inventory, files: &[rack_transport::File]) -> Resul
     Ok(())
 }
 
+/// How many threads read an installed toolchain's files to check them. More gain nothing that can be measured.
+const READERS: usize = 4;
+
 /// Checks an installed toolchain folder against its inventory, reading every file again: only regular
 /// files and folders, exactly the files listed, each with its digest (S04: before each cold
 /// use). It ends with CANCELLED, which says nothing of the toolchain, as soon as `cancel` is cancelled.
 pub fn verify_tree(cancel: &Cancel, inv: &Inventory, root: &Path, progress: &Progress) -> Result<()> {
-    fn walk(cancel: &Cancel, inv: &Inventory, root: &Path, dir: &Path, seen: &mut usize, progress: &Progress) -> Result<()> {
+    let readers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(READERS);
+    verify_tree_by(readers, cancel, inv, root, progress)
+}
+
+/// The same, by this many threads. Of several files that do not match it names the first by path, however many there are.
+pub(crate) fn verify_tree_by(readers: usize, cancel: &Cancel, inv: &Inventory, root: &Path, progress: &Progress) -> Result<()> {
+    let files = listed_files(inv, root)?;
+    let (next, first_bad) = (AtomicUsize::new(0), Mutex::new(None::<(usize, Error)>));
+    let checked = Mutex::new(0u64);
+    let read = || {
+        // Files are taken in order, so each before one that fails is read to its end by whoever took it.
+        while first_bad.lock().expect("no reader panics").is_none() {
+            let at = next.fetch_add(1, Ordering::Relaxed);
+            let Some((rel, want)) = files.get(at) else { return };
+            match check_file(cancel, root, rel, want) {
+                Ok(()) => {
+                    let mut checked = checked.lock().expect("no reader panics");
+                    *checked += 1;
+                    progress.count(*checked, inv.len() as u64, Unit::Files, "checking the toolchain's files");
+                }
+                Err(e) => {
+                    let mut first = first_bad.lock().expect("no reader panics");
+                    if first.as_ref().is_none_or(|(there, _)| at < *there) {
+                        *first = Some((at, e));
+                    }
+                }
+            }
+        }
+    };
+    std::thread::scope(|s| {
+        for _ in 1..readers {
+            s.spawn(read);
+        }
+        read();
+    });
+    if let Some((_, e)) = first_bad.into_inner().expect("no reader panics") {
+        return Err(e);
+    }
+    if files.len() != inv.len()
+        && let Some(p) = inv.keys().find(|p| fs::symlink_metadata(root.join(p)).is_err()) {
+            return Err(integrity(format!("the toolchain lacks {p}, which files.sha256 lists")).with("file", p));
+        }
+    Ok(())
+}
+
+/// The files that the folder holds, by path, each with the digest that the inventory gives it; files.sha256 itself is not among them.
+fn listed_files<'a>(inv: &'a Inventory, root: &Path) -> Result<Vec<(String, &'a str)>> {
+    fn walk<'a>(inv: &'a Inventory, root: &Path, dir: &Path, files: &mut Vec<(String, &'a str)>) -> Result<()> {
         let read_err = |e: io::Error| Error::wrap(Code::Io, e, format!("cannot read the toolchain at {}", root.display()));
         let mut entries: Vec<_> = fs::read_dir(dir).map_err(read_err)?.collect::<io::Result<_>>().map_err(read_err)?;
         entries.sort_by_key(|e| e.file_name());
@@ -100,7 +152,7 @@ pub fn verify_tree(cancel: &Cancel, inv: &Inventory, root: &Path, progress: &Pro
             let rel = path.strip_prefix(root).expect("a walked path lies under the root").to_string_lossy().into_owned();
             let t = e.file_type().map_err(read_err)?;
             if t.is_dir() {
-                walk(cancel, inv, root, &path, seen, progress)?;
+                walk(inv, root, &path, files)?;
                 continue;
             }
             if !t.is_file() {
@@ -112,25 +164,24 @@ pub fn verify_tree(cancel: &Cancel, inv: &Inventory, root: &Path, progress: &Pro
             let Some(want) = inv.get(&rel) else {
                 return Err(integrity(format!("the toolchain holds {rel}, which files.sha256 does not list")).with("file", &rel));
             };
-            let got = File::open(&path).and_then(|f| sha256_unless(cancel, f)).map_err(|e| Error::wrap(Code::Io, e, format!("cannot read {}", path.display())))?;
-            let Some(got) = got else {
-                return Err(cancelled());
-            };
-            if got != *want {
-                return Err(integrity(format!("the toolchain's {rel} no longer matches files.sha256")).with("file", &rel));
-            }
-            *seen += 1;
-            progress.count(*seen as u64, inv.len() as u64, Unit::Files, "checking the toolchain's files");
+            files.push((rel, want));
         }
         Ok(())
     }
-    let mut seen = 0;
-    walk(cancel, inv, root, root, &mut seen, progress)?;
-    if seen != inv.len()
-        && let Some(p) = inv.keys().find(|p| fs::symlink_metadata(root.join(p)).is_err()) {
-            return Err(integrity(format!("the toolchain lacks {p}, which files.sha256 lists")).with("file", p));
-        }
-    Ok(())
+    let mut files = Vec::with_capacity(inv.len());
+    walk(inv, root, root, &mut files)?;
+    Ok(files)
+}
+
+/// Checks that a file of the toolchain has this digest.
+fn check_file(cancel: &Cancel, root: &Path, rel: &str, want: &str) -> Result<()> {
+    let path = root.join(rel);
+    let got = File::open(&path).and_then(|f| sha256_unless(cancel, f)).map_err(|e| Error::wrap(Code::Io, e, format!("cannot read {}", path.display())))?;
+    match got {
+        None => Err(cancelled()),
+        Some(got) if got != *want => Err(integrity(format!("the toolchain's {rel} no longer matches files.sha256")).with("file", rel)),
+        Some(_) => Ok(()),
+    }
 }
 
 /// Checks that the files toolchain.json names are in the inventory and that its digests are theirs.
