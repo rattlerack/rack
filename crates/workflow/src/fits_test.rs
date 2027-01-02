@@ -144,3 +144,47 @@ fn a_can_is_not_prepared_over_one_that_another_toolchain_checked() {
         want_code(running, can_prepare(&f.env(), &dir, &f.temp("prepared")), Code::Resolution, &format!("wire@1.0.0, which was not checked with toolchain {running} (but with {checked})"));
     }
 }
+
+// A program from the registry is built with the newest promoted toolchain that checked it, and by its number with any published one: a newer
+// that is only published, or one that did not check it, which is then said.
+#[test]
+fn a_program_is_built_with_a_promoted_toolchain_or_the_one_that_is_named() {
+    let f = Fixture::with_two_that_take_results();
+    let program = |name: &str, toolchains: &[&str]| Library::new(name, "1.0.0", &[], "fn main() {}\n".into(), toolchains).as_program();
+    let cat = f.published(&[program("lone", &[OLD, NEW]), program("fresh", &[NEW])]);
+    let with = |name: &str, toolchain: Option<&str>| on(&f, |e| install(e, name, None, toolchain, InstallOptions::default()));
+    let (r, _, said) = with("lone", None);
+    assert!(r.unwrap().toolchain == OLD && !said.contains("was checked with"), "the newer one is published and not promoted: {said}");
+    want_code("no promoted one checked it", with("fresh", None).0, Code::ToolchainMissing, "no toolchain that fresh was checked with is promoted for this computer");
+    let (r, _, said) = with("fresh", Some(NEW));
+    assert!(r.unwrap().toolchain == NEW && !said.contains("was checked with"), "{said}");
+    let (r, _, said) = with("fresh", Some(OLD));
+    let r = r.unwrap();
+    assert!(r.toolchain == OLD && r.installed && said.contains("\nfresh 1.0.0 was checked with toolchain 0.9.0, and you're running 0.1.0\n"), "{r:?} {said}");
+    want_code("one that is not published", with("fresh", Some("0.5.0")).0, Code::ToolchainMissing, "the catalog lists no toolchain 0.5.0");
+
+    // What is there stays unless another toolchain is asked for.
+    assert!(!with("lone", None).0.unwrap().installed && !with("lone", Some(OLD)).0.unwrap().installed);
+    let r = with("lone", Some(NEW)).0.unwrap();
+    assert!(r.installed && r.toolchain == NEW, "{r:?}");
+    // Once the newer one is promoted it is taken, and once it was taken back no more.
+    let linux = rack_schema::LINUX_X86_64;
+    let mut list = rack_registrytest::promotions_after(&f.catalog.promotions(&[(linux, OLD, OLD), (rack_schema::MACOS_ARM64, OLD, OLD)]));
+    list.promotions.extend(cat.promotions(&[(linux, NEW, OLD)]).promotions);
+    rack_registrytest::serve_promotions(&f.origin, &list);
+    assert_eq!(with("fresh", None).0.unwrap().toolchain, OLD, "what is there is not built again for it");
+    on(&f, |e| uninstall(e, "fresh").unwrap());
+    assert_eq!(with("fresh", None).0.unwrap().toolchain, NEW);
+    let mut back = rack_registrytest::promotions_after(&list);
+    back.promotions[2] = back.promotions[2].take_back("it loses proofs").unwrap();
+    rack_registrytest::serve_promotions(&f.origin, &back);
+    on(&f, |e| uninstall(e, "fresh").unwrap());
+    want_code("taken back", with("fresh", None).0, Code::ToolchainMissing, "no toolchain that fresh was checked with is promoted");
+    // With no list at all nothing is guessed.
+    let bare = Fixture::new();
+    bare.publish(&[program("lone", &[OLD])]);
+    bare.origin.remove(&format!("{}/catalog/promotions/latest.json", rack_registrytest::ORIGIN));
+    // The fixture's toolchain was installed with the list at hand.
+    std::fs::remove_file(bare.manager.dirs.cache.join("promotions.json")).unwrap();
+    want_code("no list", on(&bare, |e| install(e, "lone", None, None, InstallOptions::default())).0, Code::Network, "rack does not know which toolchains are promoted for this computer");
+}

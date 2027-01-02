@@ -30,6 +30,8 @@ structure Toolchain where
   state : Status
   /-- The registry has a file of it for this computer. -/
   here : Bool
+  /-- It is or was promoted here, was not taken back, and this rack can use it. -/
+  promoted : Bool
   deriving DecidableEq, Repr
 
 /-- A release of the program, as the catalog has it. -/
@@ -52,7 +54,7 @@ inductive Why where
   /-- None was asked for, and those that are active are pre-releases, of which this
   is the newest. -/
   | preReleasesAlone (newest : Version)
-  /-- No active toolchain that it was checked with is there for this computer. -/
+  /-- None was asked for, and no active toolchain that it was checked with is there for this computer and promoted. -/
   | noToolchain
   deriving DecidableEq, Repr
 
@@ -69,7 +71,7 @@ def activeVersions : List Release → List Version
 /-- The toolchains that may build here. -/
 def usableToolchains : List Toolchain → List Version
   | [] => []
-  | t :: rest => if t.state = .active ∧ t.here = true then t.id :: usableToolchains rest else usableToolchains rest
+  | t :: rest => if t.state = .active ∧ t.here = true ∧ t.promoted = true then t.id :: usableToolchains rest else usableToolchains rest
 
 /-- The release of a version. A catalog has one at the most. -/
 def releaseOf : List Release → Version → Option Release
@@ -77,9 +79,11 @@ def releaseOf : List Release → Version → Option Release
   | r :: rest, v => if r.version = v then some r else releaseOf rest v
 
 /-- The version asked for if it is active, or the newest active release where none
-is asked for, with the newest toolchain that may build it here. A pre-release is
-installed only when it is asked for by its version. -/
-def pick (asked : Option Version) (releases : List Release) : Choice :=
+is asked for, with the toolchain asked for by its number, or the newest that may
+build it here. Whether the one asked for may be used is
+`Rack.Promotions.byNumber`'s to say. A pre-release is installed only when it is
+asked for by its version. -/
+def pick (asked : Option Version) (named : Option Version) (releases : List Release) : Choice :=
   match (match asked with | some v => some v | none => largest ((activeVersions releases).filter (·.isRelease))) with
   | none => .refuse (
     if releases.isEmpty then .unlisted
@@ -94,9 +98,12 @@ def pick (asked : Option Version) (releases : List Release) : Choice :=
       | .yanked => .refuse .yanked
       | .revoked => .refuse .revoked
       | .active =>
-        match largest (usableToolchains r.toolchains) with
-        | none => .refuse .noToolchain
+        match named with
         | some t => .take v t
+        | none =>
+          match largest (usableToolchains r.toolchains) with
+          | none => .refuse .noToolchain
+          | some t => .take v t
 
 /-- What is where a program's command goes. -/
 inductive At where
@@ -110,6 +117,8 @@ inductive At where
 /-- A program that is installed. -/
 structure Standing where
   version : Version
+  /-- The one that it was built with. -/
+  toolchain : Version
   /-- It came from the registry, and not from a project's folder. -/
   published : Bool
   /-- Its files are all there, as they were built. -/
@@ -123,6 +132,8 @@ structure Standing where
 /-- What is asked for. -/
 structure Asked where
   version : Version
+  /-- The toolchain that is asked for by its number. -/
+  toolchain : Option Version
   /-- It is a project's, by --path. -/
   project : Bool
   /-- By --verify: every proof is to be checked here. -/
@@ -141,7 +152,7 @@ inductive Act where
 
 /-- What is there is what is asked for. -/
 def Standing.meets (s : Standing) (a : Asked) : Bool :=
-  s.version = a.version && s.published && s.whole && !s.revoked && (s.proved || !a.prove)
+  s.version = a.version && a.toolchain.all (· == s.toolchain) && s.published && s.whole && !s.revoked && (s.proved || !a.prove)
 
 def act (standing : Option Standing) (place : At) (a : Asked) : Act :=
   if place = .other then .refuse

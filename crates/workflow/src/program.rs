@@ -11,9 +11,10 @@ use rack_failure::{Code, Error, Result};
 use rack_programs::{Act, AppArmor, Asked, At, Choice, Installed, Program, Programs, Record, RecordedCan, Release, Staged as Files, Standing, Toolchain, Why, act, pick, revoked};
 use rack_project::{Project, Purpose, Wait, Workspace};
 use rack_registry::{Catalogs, key, Mode, Running};
+use rack_toolchain::Promotions;
 use rack_schema::{CanRecord, Lock, LockedCan, Manifest, Time, Version, compare_versions};
 use rack_transport::Cas;
-use rack_trust::{Catalog, Status, Use, locked_state};
+use rack_trust::{ByNumber, Catalog, locked_state, Place, Promoted, Status, Use, UseVerdict};
 
 use crate::archive::{kind_of, unpack_can};
 use crate::can::{keep_logs, relocated};
@@ -24,7 +25,7 @@ use crate::parcel::Parcel;
 use crate::pick::Pick;
 use crate::proofs::{Counts, Reusing};
 use crate::staged::{Staged, build_staged};
-use crate::without::NotProved;
+use crate::without::{CheckedWith, NotProved};
 
 /// How a program is installed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -152,21 +153,29 @@ fn version(s: &str) -> Result<Version> {
 }
 
 /// The releases of a can, with what each toolchain it was checked with is here.
-fn releases(e: &Env, cat: &Catalog, name: &str) -> Result<Vec<Release>> {
+fn releases(e: &Env, cat: &Catalog, promoted: Option<&Promoted>, name: &str) -> Result<Vec<Release>> {
     let platform = e.manager.host.platform();
     let toolchain = |id: &String| {
         let state = toolchain_record_of(cat, id).map(|r| locked_state(r.status))?;
         // A list that is not there says nothing of the file: installing the toolchain then asks for it.
         let here = cat.platforms.is_none() || cat.toolchain_file(id, &platform).is_ok_and(|f| f.status == rack_schema::Status::Active);
-        Some(rack_release::Version::parse(id).map(|id| Toolchain { id, state, here }).map_err(|why| Error::new(Code::Internal, format!("a checked toolchain id does not read: {why}"))))
+        let promoted = promoted.is_some_and(|l| matches!(l.place(id), Place::Promoted | Place::Was) && l.by_number(id, Use::Fresh) == ByNumber::Listed(UseVerdict::Allow));
+        Some(rack_release::Version::parse(id).map(|id| Toolchain { id, state, here, promoted }).map_err(|why| Error::new(Code::Internal, format!("a checked toolchain id does not read: {why}"))))
     };
     let of = |r: &CanRecord| Ok(Release { version: version(&r.version)?, state: locked_state(r.state), toolchains: r.supported_toolchains.iter().filter_map(toolchain).collect::<Result<_>>()? });
     cat.parsed.cans.iter().filter(|r| r.name == name).map(of).collect()
 }
 
-/// The version of a can to install and the toolchain to build it with, or why there is none.
-fn choose(e: &Env, cat: &Catalog, name: &str, asked: Option<&str>) -> Result<(String, String)> {
-    let why = match pick(asked.map(version).transpose()?, &releases(e, cat, name)?) {
+/// A toolchain's id as a version.
+fn numbered(id: &str) -> Result<rack_release::Version> {
+    rack_release::Version::parse(id).map_err(|why| Error::new(Code::InvalidArgument, format!("{} is not a toolchain id: {why}", rack_publish::go_quote(id))))
+}
+
+/// The version of a can to install and the toolchain to build it with, or why there is none. `given` is the toolchain that is asked for by its
+/// number, and `promoted` what is known of those that rack takes where none is.
+fn choose(e: &Env, cat: &Catalog, promoted: &Promotions, name: &str, asked: Option<&str>, given: Option<&str>) -> Result<(String, String)> {
+    let given = given.map(|id| numbered(id).and_then(|v| e.manager.allows(cat, id, Use::Fresh).map(|_| v))).transpose()?;
+    let why = match pick(asked.map(version).transpose()?, given, &releases(e, cat, promoted.list.as_deref(), name)?) {
         Choice::Take { version, toolchain } => return Ok((version.to_string(), toolchain.to_string())),
         Choice::Refuse(why) => why,
     };
@@ -184,7 +193,13 @@ fn choose(e: &Env, cat: &Catalog, name: &str, asked: Option<&str>) -> Result<(St
             Error::new(Code::Resolution, format!("every version of {name} is withdrawn; {}: {}", newest.version, newest.reason.as_deref().unwrap_or_default())).with("can", name)
         }
         Why::PreReleasesAlone(newest) => Error::new(Code::Resolution, format!("{name} has pre-releases alone, and one is installed only by its version")).with("can", name).hint(format!("`rack install {name}@{newest}` installs the newest")),
-        Why::NoToolchain => Error::new(Code::ToolchainMissing, format!("no toolchain that {shown} was checked with can be used on this computer")).with("can", shown),
+        Why::NoToolchain => {
+            let refused = match (&promoted.list, promoted.not_had()) {
+                (None, Some(said)) => Error::new(promoted.why.as_ref().map_or(Code::ToolchainMissing, |why| why.code), format!("rack does not know which toolchains are promoted for this computer: {said}")),
+                _ => Error::new(Code::ToolchainMissing, format!("no toolchain that {shown} was checked with is promoted for this computer")),
+            };
+            refused.with("can", &shown).hint(format!("`rack install {shown} --toolchain ID` builds it with a toolchain by its number, and `rack toolchain list` shows each"))
+        }
     })
 }
 
@@ -212,6 +227,7 @@ fn standing(programs: &Programs, name: &str, cat: Option<&Catalog>, installed: &
     let r = installed.record.as_ref()?;
     Some(Standing {
         version: Version::parse(&r.version).ok()?,
+        toolchain: rack_release::Version::parse(&r.toolchain).ok()?,
         published: r.archive_sha256.is_some(),
         whole: programs.whole(name, installed),
         proved: r.proved,
@@ -374,12 +390,19 @@ pub(crate) fn place(e: &Env, programs: &Programs, record: Record, files: Files, 
 }
 
 /// Installs a program of the registry, the version asked for or the newest (rack install NAME).
-pub fn install(e: &Env, name: &str, asked: Option<&str>, opts: InstallOptions) -> Result<InstallResult> {
-    let cat = e.manager.catalog(e.cancel, opts.offline)?;
-    let (chosen, toolchain) = choose(e, &cat, name, asked)?;
+pub fn install(e: &Env, name: &str, asked: Option<&str>, given: Option<&str>, opts: InstallOptions) -> Result<InstallResult> {
+    let mut promoted = e.manager.promotions(e.cancel, opts.offline)?;
+    let cat = match promoted.catalog.take() {
+        Some(cat) => cat,
+        None => e.manager.catalog(e.cancel, opts.offline)?,
+    };
+    if promoted.list.is_some() {
+        promoted.not_had().into_iter().for_each(|said| e.progress.note(said));
+    }
+    let (chosen, toolchain) = choose(e, &cat, &promoted, name, asked, given)?;
     let record = record_of(&cat, name, &chosen).ok_or_else(|| Error::new(Code::Internal, format!("the catalog lists no {}", key(name, &chosen))))?;
     let held = Held::new(e, name, opts.hand_over)?;
-    let asked = Asked { version: version(&chosen)?, project: false, prove: opts.verify, anew: opts.force };
+    let asked = Asked { version: version(&chosen)?, toolchain: given.map(numbered).transpose()?, project: false, prove: opts.verify, anew: opts.force };
     if !held.builds(Some(&cat), asked.clone())? {
         return Ok(held.there(&cat));
     }
@@ -419,6 +442,9 @@ fn build_apart(held: &Held, cat: &Catalog, record: &CanRecord, toolchain: &str, 
     step.done(format!("{key} is as the signed catalog has it"));
 
     let (_, inst) = lockable_toolchain(e, cat, toolchain, opts.offline)?;
+    let platform = e.manager.host.platform();
+    let other = CheckedWith::of(cat, record, &Running::for_user(toolchain, &platform));
+    CheckedWith::notes(other.as_slice(), toolchain).into_iter().for_each(|note| e.progress.note(note));
     let made = (|| {
         let m = rack_publish::select_toolchain(dir, &inst.manifest)?;
         let (m, without_tests) = spare_tests(dir, m, &inst.manifest)?;
@@ -572,7 +598,7 @@ pub fn install_project(e: &Env, dir: &Path, written: &str, bin: Option<&str>, op
     check_program(&m, || "`rack can prepare` makes a library's can".into())?;
     let held = Held::new(e, &name, opts.hand_over)?;
     let pick = bin.map_or(Pick::Here, |bin| Pick::Bin(Box::new(Pick::Here), bin.into()));
-    held.builds(None, Asked { version: version(&m.version)?, project: true, prove: opts.verify, anew: opts.force })?;
+    held.builds(None, Asked { version: version(&m.version)?, toolchain: None, project: true, prove: opts.verify, anew: opts.force })?;
     let (mut r, taken, lock): (_, _, Lock) = build_program(e, dir, &name, &pick, (opts.offline, opts.verify), |laid| held.take(laid))?;
     for b in r.built.iter().filter(|b| b.over_foreign) {
         e.progress.note(crate::foreign::not_whole_over_foreign(&b.name));
@@ -636,10 +662,11 @@ pub struct RevokedProgram {
 /// Every installed program (rack install --list), with what `cat`, the catalog at hand, says of it.
 pub fn programs_list(e: &Env, cat: Option<&Catalog>) -> Result<Vec<ListedProgram>> {
     let apparmor = AppArmor::new(&e.manager.host.root);
+    let promoted = e.manager.promotions(e.cancel, true)?;
     let of = |programs: &Programs, p: Program| {
         let record = programs.on_record(&p);
         let published = record.as_ref().is_some_and(|r| r.archive_sha256.is_some());
-        let newest = match cat.filter(|_| published).map(|cat| choose(e, cat, &p.name, None)) {
+        let newest = match cat.filter(|_| published).map(|cat| choose(e, cat, &promoted, &p.name, None, None)) {
             Some(Ok((v, _))) => Some(v),
             _ => None,
         };

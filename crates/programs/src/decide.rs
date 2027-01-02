@@ -17,6 +17,8 @@ pub struct Toolchain {
     pub state: Status,
     /// The registry has a file of it for this computer.
     pub here: bool,
+    /// It is or was promoted here, was not taken back, and this rack can use it.
+    pub promoted: bool,
 }
 
 /// A release of the program, as the catalog has it.
@@ -40,7 +42,7 @@ pub enum Why {
     NoneActive,
     /// None was asked for, and those that are active are pre-releases, of which this is the newest.
     PreReleasesAlone(Version),
-    /// No active toolchain that it was checked with is there for this computer.
+    /// None was asked for, and no active toolchain that it was checked with is there for this computer and promoted.
     NoToolchain,
 }
 
@@ -52,7 +54,9 @@ pub enum Choice {
 
 /// The model's pick: the version asked for if it is active, or the newest active release, and no pre-release, where none is
 /// asked for, with the newest toolchain that may build it here.
-pub fn pick(asked: Option<Version>, releases: &[Release]) -> Choice {
+///
+/// `given` is the toolchain that is asked for by its number, which whoever asks has found to be one that may be used.
+pub fn pick(asked: Option<Version>, given: Option<rack_release::Version>, releases: &[Release]) -> Choice {
     let active = || releases.iter().filter(|r| r.state == Status::Active).map(|r| &r.version);
     let Some(version) = asked.or_else(|| active().filter(|v| v.is_release()).max().cloned()) else {
         return Choice::Refuse(match active().max() {
@@ -67,7 +71,7 @@ pub fn pick(asked: Option<Version>, releases: &[Release]) -> Choice {
     match release.state {
         Status::Yanked => Choice::Refuse(Why::Yanked),
         Status::Revoked => Choice::Refuse(Why::Revoked),
-        Status::Active => match release.toolchains.iter().filter(|t| t.state == Status::Active && t.here).map(|t| t.id).max() {
+        Status::Active => match given.or_else(|| release.toolchains.iter().filter(|t| t.state == Status::Active && t.here && t.promoted).map(|t| t.id).max()) {
             None => Choice::Refuse(Why::NoToolchain),
             Some(toolchain) => Choice::Take { version: release.version.clone(), toolchain },
         },
@@ -88,6 +92,8 @@ pub enum At {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Standing {
     pub version: Version,
+    /// The one that it was built with.
+    pub toolchain: rack_release::Version,
     /// It came from the registry, and not from a project's folder.
     pub published: bool,
     /// Its files are all there, as they were built.
@@ -102,6 +108,8 @@ pub struct Standing {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Asked {
     pub version: Version,
+    /// The toolchain that is asked for by its number.
+    pub toolchain: Option<rack_release::Version>,
     /// It is a project's, by --path.
     pub project: bool,
     /// By --verify: every proof is to be checked here.
@@ -127,7 +135,7 @@ pub fn act(standing: Option<&Standing>, place: At, a: &Asked) -> Act {
     if a.anew || a.project {
         return Act::Build;
     }
-    let meets = |s: &Standing| s.version == a.version && s.published && s.whole && !s.revoked && (s.proved || !a.prove);
+    let meets = |s: &Standing| s.version == a.version && a.toolchain.is_none_or(|t| t == s.toolchain) && s.published && s.whole && !s.revoked && (s.proved || !a.prove);
     if place == At::Ours && standing.is_some_and(meets) { Act::Keep } else { Act::Build }
 }
 

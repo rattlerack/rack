@@ -432,7 +432,9 @@ fn each_long_command_reports_the_steps_it_declares() {
 fn setting_up_and_preparing_a_can_report_their_steps() {
     let w = world("steps-more");
     let out = w.at("prepared").to_string_lossy().into_owned();
-    let (declared, done) = steps(&w, "", &["setup", "--toolchain", "0.2.0"]);
+    // The default is there, so none is checked to become it.
+    let (mut declared, done) = steps(&w, "", &["setup", "--toolchain", "0.2.0"]);
+    declared.retain(|s| s != "check");
     assert_eq!(declared, done);
     assert_eq!(steps(&w, "frames", &["lock"]).1, ["catalog", "resolve", "cans", "libraries", "write"]);
     // Only a member of a workspace is resolved for its can alone.

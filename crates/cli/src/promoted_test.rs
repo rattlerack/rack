@@ -170,6 +170,10 @@ fn the_last_list_counts_where_the_newest_cannot_be_had_or_is_refused() {
         }
         let ran = run_as(&w.f, &released(&w.f), &["toolchain", "update"]);
         assert!(ran.code == 2 && ran.stderr.contains("so rack goes by list 2, which it took before: ") && ran.stderr.contains(why) && ran.stderr.contains("toolchain 0.2.0 is promoted"), "{what}: {}", ran.stderr);
+        // An install by a number goes on, and says it of a list that came and was refused. That none could be reached is nothing to it.
+        let installed = run_as(&w.f, &released(&w.f), &["toolchain", "install", "0.3.0"]);
+        assert!(installed.code == 0 && installed.stderr.contains(&format!("so rack goes by list 2, which it took before: {}", if what == "no list" { "the" } else { "" })) == (what != "lost"), "{what}: {}", installed.stderr);
+        assert_eq!(installed.stderr.contains(why), what != "lost", "{what}: {}", installed.stderr);
         let listed = run_as(&w.f, &released(&w.f), &["toolchain", "list"]);
         assert!(listed.code == 0 && listed.stdout.contains(why) && listed.stdout.contains("0.2.0   published, promoted\n"), "{what}: {}", listed.stdout);
     }
@@ -246,6 +250,42 @@ fn a_newer_promoted_toolchain_is_told_once_a_day_at_a_terminal() {
     let told = run_as(&w.f, &rack, &list);
     assert!(told.stderr.ends_with(LINE) && !told.stdout.contains("0.2.0"), "{:?}", told.stderr);
     assert!(!run_as(&w.f, &rack, &list).stderr.contains("promoted"), "told twice in one day");
+}
+
+// A reason is somebody's own words: it ends as a sentence does, with one full stop and not two.
+#[test]
+fn a_default_that_was_taken_back_is_told_in_two_sentences() {
+    for (reason, ends) in [("it loses proofs", "it loses proofs. "), ("it loses proofs.", "it loses proofs. "), ("does it prove? No!", "does it prove? No! ")] {
+        let mut w = World::new("cli-promoted-sentence");
+        w.promote("0.2.0", VERSION);
+        w.result(&["setup"]);
+        w.next(|l| l.promotions[1] = l.promotions[1].take_back(reason).unwrap());
+        let mut rack = released(&w.f);
+        run_as(&w.f, &rack, &["self", "check", "--background"]);
+        rack.terminal = true;
+        let told = run_as(&w.f, &rack, &["cache", "list"]).stderr;
+        assert!(told.ends_with(&format!("hint: toolchain 0.2.0, your default, was taken back: {ends}`rack toolchain update` installs 0.1.0, which is promoted\n")), "{told:?}");
+    }
+}
+
+// The steps that a command numbers begin in their order and each once.
+#[test]
+fn the_list_is_fetched_once_and_the_steps_count_up() {
+    let mut w = World::new("cli-promoted-steps");
+    let begun = |out: &str| -> Vec<i64> {
+        let records = out.lines().map(|l| serde_json::from_str::<Value>(l).unwrap());
+        let mut told: Vec<i64> = records.filter(|r| r["type"] == "step").filter_map(|r| r["index"].as_i64()).collect();
+        told.dedup();
+        told
+    };
+    for args in [&["setup"][..], &["toolchain", "update", "--yes"], &["setup", "--toolchain", "0.3.0"], &["toolchain", "install", "0.10.0"]] {
+        let (_, out) = w.run(0, args);
+        let begun = begun(&out);
+        assert!(begun.len() > 4 && begun.is_sorted_by(|a, b| a < b), "{args:?}: {begun:?} in {out}");
+        if args == ["setup"] {
+            w.promote("0.2.0", VERSION);
+        }
+    }
 }
 
 // Nobody who goes back to an older rack meets a file that it refuses: config.json keeps its one key.

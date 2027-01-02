@@ -239,7 +239,7 @@ const MAIN: &str = "fn main() {}\n";
 #[test]
 fn a_program_whose_library_has_no_proofs_here_is_installed_with_a_warning() {
     let p = framed("pub fn f() {}\n", MAIN);
-    let with = |opts: InstallOptions| on(&p, |e| install(e, "framed", None, opts).unwrap());
+    let with = |opts: InstallOptions| on(&p, |e| install(e, "framed", None, None, opts).unwrap());
     let (r, ran, said) = with(InstallOptions::default());
     assert_eq!(said.matches(WARNING).count(), 1, "{said}");
     assert!(said.contains("your own proofs checked, not those of wire") && r.installed && !r.proved, "{r:?} {said}");
@@ -265,7 +265,7 @@ fn a_program_whose_library_has_no_proofs_here_is_installed_with_a_warning() {
 fn a_program_whose_library_is_proved_here_is_installed_whole() {
     let p = framed("pub fn f() {}\n", MAIN);
     p.prove(&p.report(&results_with(&p.catalog.files[1].archive.sha256).0));
-    let (r, ran, said) = on(&p, |e| install(e, "framed", None, InstallOptions::default()).unwrap());
+    let (r, ran, said) = on(&p, |e| install(e, "framed", None, None, InstallOptions::default()).unwrap());
     assert!(r.not_proved.is_empty() && ran[0].line == "build //:framed" && !said.contains("warning:"), "{r:?} {said}");
 }
 
@@ -277,7 +277,7 @@ fn a_program_that_leaves_this_platform_out_is_refused_before_it_is_built() {
         ("itself", "pub fn f() {}\n".into(), format!("#![targets(\"x86_64-linux\")]\n{MAIN}"), "framed 1.0.0 does not support aarch64-macos: line 1 of its src/main.rt names x86_64-linux alone"),
     ] {
         let p = framed(&wire, &main);
-        let (r, ran, said) = on(&p, |e| install(e, "framed", None, InstallOptions::default()));
+        let (r, ran, said) = on(&p, |e| install(e, "framed", None, None, InstallOptions::default()));
         want_code(what, r, Code::Resolution, says);
         assert!(ran.is_empty() && !said.contains("warning:"), "{what}: {ran:?} {said}");
     }
@@ -332,7 +332,7 @@ fn an_installed_program_is_spared_the_cans_of_its_tests() {
     let wire = &p.catalog.cans.iter().find(|c| c.name == "wire").unwrap().archive;
     p.f.origin.remove(&wire.url);
     for (offline, verify) in [(false, false), (false, true), (true, false), (true, true)] {
-        let (r, ran, said) = on(&p, |e| install(e, "framed", None, InstallOptions { verify, force: true, offline, hand_over: false }).unwrap());
+        let (r, ran, said) = on(&p, |e| install(e, "framed", None, None, InstallOptions { verify, force: true, offline, hand_over: false }).unwrap());
         assert!(r.installed && r.not_proved.is_empty() && !said.contains("wire"), "{r:?} {said}");
         assert_eq!(ran.iter().map(|r| r.line.as_str()).collect::<Vec<_>>(), ["build --norun_validations //.rack/own:framed //:framed"]);
         let own = ran[0].own.as_ref().unwrap();

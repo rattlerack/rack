@@ -1,2 +1,2 @@
 error: unknown flag "--bogus"
-hint: usage: rack install [NAME[@VERSION]] [--path DIR] [--force] [--verify] [--bin NAME] [--system] [--allow-user-namespaces] [--list]
+hint: usage: rack install [NAME[@VERSION]] [--path DIR] [--toolchain ID] [--force] [--verify] [--bin NAME] [--system] [--allow-user-namespaces] [--list]
