@@ -21,7 +21,7 @@ use rack_registry::Roots;
 use rack_registrytest::{Home, Library, Outcome, Test, fixtures, run_tests};
 use rack_schema::{Manifest, CanRecord, ToolchainManifest, Time};
 use rack_transport::Cancel;
-use rack_workflow::{Quick, Staged, Trial, StagedRun, build_staged, check_staged, library_outputs, test_staged};
+use rack_workflow::{Quick, Staged, Trial, StagedRun, build_staged, check_staged, library_outputs, resolve, test_staged};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -35,7 +35,9 @@ fn main() {
         quick(&s, &staged(&dir, &m, &toolchain_dir, &toolchain, vec![], None), Path::new(&args[3]), None).0.unwrap();
         return;
     }
-    let tests: [Test; 27] = [
+    let tests: [Test; 29] = [
+        ("bazel_selects_what_rack_does", bazel_selects_what_rack_does),
+        ("bazel_selects_what_rack_does_for_a_workspace", bazel_selects_what_rack_does_for_a_workspace),
         ("a_build_script_reaches_nothing_at_the_registry", a_build_script_reaches_nothing_at_the_registry),
         ("a_build_script_leaves_plain_files_and_no_more_than_so_many", a_build_script_leaves_plain_files_and_no_more_than_so_many),
         ("a_new_library_takes_specs_of_its_own", a_new_library_takes_specs_of_its_own),
@@ -191,6 +193,137 @@ fn diamond_resolves_builds_and_tests() -> Outcome {
     }
     let tests = run.unwrap().outcome.unwrap().tests;
     assert_eq!(tests.get("//:app_test").map(String::as_str), Some("PASSED"), "tests {tests:?}");
+    Ok(())
+}
+
+/// Releases by name and version, each with what it asks for, as a catalog has them.
+type Listed<'a> = Vec<(&'a str, &'a str, &'a [(&'a str, &'a str)])>;
+
+fn asks(of: &[(&str, &str)]) -> BTreeMap<String, String> {
+    of.iter().map(|(n, v)| (n.to_string(), v.to_string())).collect()
+}
+
+/// The cans that Bazel selects for what `st` stages, of `listed` and of what `records` has too, as its own graph says, each without its build metadata.
+/// `resolve` refuses a graph that is not the one that rack selects, so that what comes back is both's.
+#[track_caller]
+fn selected_by_both(s: &Sandbox, st: Staged, listed: &Listed, mut records: Vec<CanRecord>) -> Vec<String> {
+    let any = fixtures(&st.toolchain.id, "0.9.0").remove(0);
+    let any = any.record(&any.archive().unwrap(), Time::now());
+    records.extend(listed.iter().map(|(name, version, needs)| CanRecord { name: name.to_string(), version: version.to_string(), dependencies: asks(needs), ..any.clone() }));
+    let roots = if st.workspace.members.len() == 1 {
+        Roots::project(&st.workspace.members[0].manifest.name, st.workspace.members[0].asks())
+    } else {
+        let member = |m: &rack_project::Member| (m.manifest.name.clone(), rack_registry::RootMember { file: m.folder.clone(), version: m.manifest.version.clone(), dependencies: m.asks() });
+        Roots::Members(st.workspace.members.iter().map(member).collect())
+    };
+    let read = rack_registry::walk(&records, &roots, None).unwrap();
+    // `withdrawn` is the one release of these that the registry no longer wants used.
+    let releases = read.releases.values().map(|r| rack_registry::Release { record: r.clone(), yanked: r.name == "withdrawn" }).collect();
+    let found = resolve(&Cancel::new(), s, &Staged { releases, ..st }).unwrap_or_else(|e| panic!("{e}: {:?}", e.details));
+    let graph = rack_registry::parse_graph(&found.graph_json).unwrap();
+    let mut of_bazel: Vec<String> = graph.names.keys().filter_map(|k| k.strip_prefix("can.")).filter(|k| !k.ends_with("@_")).map(String::from).collect();
+    let mut of_rack: Vec<String> = found.graph.iter().map(|c| rack_registry::key(&c.name, rack_schema::version::bare(&c.version))).collect();
+    of_bazel.sort();
+    of_rack.sort();
+    assert_eq!(of_bazel, of_rack);
+    of_bazel
+}
+
+// F08: a lock has what rack selects, and a build what Bazel does, so the two have to be one. Each part of this graph is apart from the others, and the last
+// ones are drawn.
+fn bazel_selects_what_rack_does() -> Outcome {
+    let (s, toolchain_dir, toolchain) = real_toolchain()?;
+    let home = Home::new("selects");
+    let listed: Listed = vec![
+        // A diamond: the largest that is asked for, and not the newest.
+        ("left", "1.0.0", &[("below", "1.0.0")]), ("right", "1.0.0", &[("below", "1.1.0")]), ("below", "1.0.0", &[]), ("below", "1.1.0", &[]), ("below", "1.2.0", &[]),
+        // The end of a chain asks for a later one than the project, which needs another can.
+        ("first", "1.0.0", &[("second", "1.0.0")]), ("second", "1.0.0", &[("third", "1.0.0")]), ("third", "1.0.0", &[("late", "1.10.0")]),
+        ("late", "1.9.0", &[]), ("late", "1.10.0", &[("later", "1.0.0")]), ("later", "1.0.0", &[]),
+        // 1.0.0 of `old` is read and not taken: `dropped` and `withdrawn` are for it alone and not taken either, and `counted` is taken in the version that `dropped` asks for.
+        ("old", "1.0.0", &[("counted", "1.5.0"), ("dropped", "1.0.0"), ("withdrawn", "1.0.0")]), ("old", "1.1.0", &[("counted", "1.0.0")]), ("raises", "1.0.0", &[("old", "1.1.0")]),
+        ("counted", "1.0.0", &[]), ("counted", "1.5.0", &[]), ("counted", "1.6.0", &[]), ("dropped", "1.0.0", &[("counted", "1.6.0")]), ("withdrawn", "1.0.0", &[]),
+        // Pre-releases: numbers by their size, words after numbers and by their letters, fewer parts first, and the release last.
+        ("pre_a", "1.0.0", &[("rc", "1.0.0-rc.2"), ("word", "1.0.0-rc.9"), ("case", "1.0.0-RC.2"), ("parts", "1.0.0-alpha"), ("done", "1.0.0-rc.1")]),
+        ("pre_b", "1.0.0", &[("rc", "1.0.0-rc.10"), ("word", "1.0.0-rc.a"), ("case", "1.0.0-rc.1"), ("parts", "1.0.0-alpha.1"), ("done", "1.0.0")]),
+        ("rc", "1.0.0-rc.2", &[]), ("rc", "1.0.0-rc.10", &[]), ("word", "1.0.0-rc.9", &[]), ("word", "1.0.0-rc.a", &[]), ("case", "1.0.0-RC.2", &[]), ("case", "1.0.0-rc.1", &[]),
+        ("parts", "1.0.0-alpha", &[]), ("parts", "1.0.0-alpha.1", &[]), ("done", "1.0.0-rc.1", &[]), ("done", "1.0.0", &[]),
+        // Build metadata, which one names and another does not.
+        ("meta_a", "1.0.0", &[("meta", "2.0.9")]), ("meta_b", "1.0.0", &[("meta", "2.0.9+zstd.1.5.5")]), ("meta_c", "1.0.0", &[("meta", "2.0.8+zstd.1.6.0")]), ("meta", "2.0.9+zstd.1.5.5", &[]), ("meta", "2.0.8+zstd.1.6.0", &[]),
+        // What the crate, its tests and its build script each ask for.
+        ("shared", "1.0.0", &[]), ("shared", "1.2.0", &[]), ("shared", "1.3.0", &[]), ("of_tests", "1.0.0", &[("shared", "1.2.0")]), ("of_script", "1.0.0", &[]),
+    ];
+    let direct = [("left", "1.0.0"), ("right", "1.0.0"), ("first", "1.0.0"), ("late", "1.9.0"), ("old", "1.0.0"), ("raises", "1.0.0"), ("pre_a", "1.0.0"), ("pre_b", "1.0.0"), ("meta_a", "1.0.0"), ("meta_b", "1.0.0"), ("meta_c", "1.0.0"), ("shared", "1.0.0")];
+    let mut want: Vec<String> = [
+        "below@1.1.0", "case@1.0.0-rc.1", "counted@1.6.0", "done@1.0.0", "first@1.0.0", "late@1.10.0", "later@1.0.0", "left@1.0.0", "meta@2.0.9", "meta_a@1.0.0", "meta_b@1.0.0", "meta_c@1.0.0", "of_script@1.0.0", "of_tests@1.0.0", "old@1.1.0",
+        "parts@1.0.0-alpha.1", "pre_a@1.0.0", "pre_b@1.0.0", "raises@1.0.0", "rc@1.0.0-rc.10", "right@1.0.0", "second@1.0.0", "shared@1.3.0", "third@1.0.0", "word@1.0.0-rc.a",
+    ].map(String::from).into();
+    want.sort();
+
+    // Twelve graphs of five cans each, in four versions, each of which asks for some of the cans after it. What is drawn is the same in every run.
+    let mut state = 20_270_102u64;
+    let mut draw = |n: usize| {
+        state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (state >> 33) as usize % n
+    };
+    const DRAWN: [&str; 4] = ["1.0.0", "1.2.0", "1.10.0", "1.11.0-rc.1"];
+    let name = |graph: usize, can: usize| format!("drawn_{graph}_{can}");
+    let (mut drawn, mut direct) = (vec![], asks(&direct));
+    let any = fixtures(&toolchain.id, "0.9.0").remove(0);
+    let any = any.record(&any.archive().unwrap(), Time::now());
+    for graph in 0..12 {
+        for can in 0..5 {
+            for version in DRAWN {
+                // Only the last can of each is asked for in its pre-release, and by all who ask: who names none takes none.
+                let needs = (can + 1..5).filter_map(|n| (draw(2) == 0).then(|| (n, draw(3)))).collect::<Vec<_>>();
+                let needs = needs.into_iter().map(|(n, v)| (name(graph, n), if n == 4 { DRAWN[3] } else { DRAWN[v] }.to_string())).collect();
+                drawn.push(CanRecord { name: name(graph, can), version: version.into(), dependencies: needs, ..any.clone() });
+            }
+        }
+        direct.insert(name(graph, 0), DRAWN[draw(3)].into());
+        direct.insert(name(graph, 1), DRAWN[draw(3)].into());
+    }
+
+    let (dir, mut m) = new_project(&home, &toolchain, "app", "bin", &direct, "");
+    m.test_dependencies = asks(&[("of_tests", "1.0.0")]);
+    m.build_dependencies = asks(&[("shared", "1.3.0"), ("of_script", "1.0.0")]);
+    fs::write(dir.join(rack_project::MANIFEST_FILE), m.text()).unwrap();
+    fs::write(dir.join(rack_project::MODULE_FILE), rack_project::generate_module(&m, &toolchain).unwrap()).unwrap();
+    let got = selected_by_both(&s, staged(&dir, &m, &toolchain_dir, &toolchain, vec![], None), &listed, drawn);
+    let (drawn, named): (Vec<String>, Vec<String>) = got.into_iter().partition(|k| k.starts_with("drawn_"));
+    assert_eq!(named, want);
+    assert!(drawn.len() > 30 && drawn.len() < 60, "every can that is drawn is taken, or hardly one: {drawn:?}");
+    Ok(())
+}
+
+// The same for members that use each other, for a can that needs a member, and for what the members' tests and build scripts ask for.
+fn bazel_selects_what_rack_does_for_a_workspace() -> Outcome {
+    let (s, toolchain_dir, toolchain) = real_toolchain()?;
+    let home = Home::new("selects-members");
+    let top = home.path().join("ws");
+    fs::create_dir_all(&top).unwrap();
+    for (name, of_crate, of_tests, of_script) in [
+        ("gauge", &[("below", "1.0.0")][..], &[("of_tests", "1.0.0")][..], &[][..]),
+        ("floor", &[("gauge", "0.1.0"), ("old", "1.0.0")], &[], &[("below", "1.1.0")]),
+        ("mid", &[("floor", "0.1.0"), ("over", "1.0.0")], &[("old", "1.1.0")], &[]),
+    ] {
+        let (made, mut m) = new_project(&home, &toolchain, name, "lib", &asks(of_crate), "");
+        (m.test_dependencies, m.build_dependencies) = (asks(of_tests), asks(of_script));
+        fs::write(made.join(rack_project::MANIFEST_FILE), m.text()).unwrap();
+        fs::write(made.join(rack_project::MODULE_FILE), rack_project::generate_module(&m, &toolchain).unwrap()).unwrap();
+        fs::rename(made, top.join(name)).unwrap();
+    }
+    fs::write(top.join(rack_project::WORKSPACE_FILE), "schema = 1\nmembers = [\"floor\", \"gauge\", \"mid\"]\n").unwrap();
+    let workspace = rack_project::locate(&top).unwrap().read().unwrap();
+    let listed: Listed = vec![
+        ("below", "1.0.0", &[]), ("below", "1.1.0", &[]), ("below", "1.2.0", &[]), ("of_tests", "1.0.0", &[("below", "1.0.0")]),
+        ("old", "1.0.0", &[("dropped", "1.0.0")]), ("old", "1.1.0", &[]), ("dropped", "1.0.0", &[]),
+        // The registry has a `gauge` too, which a can asks for. It gets the member.
+        ("over", "1.0.0", &[("gauge", "0.1.0")]), ("gauge", "0.1.0", &[("dropped", "1.0.0")]),
+    ];
+    let floor = workspace.by_name("floor").unwrap().manifest.clone();
+    let st = Staged { workspace: workspace.clone(), ..staged(&top, &floor, &toolchain_dir, &toolchain, vec![], None) };
+    assert_eq!(selected_by_both(&s, st, &listed, vec![]), ["below@1.1.0", "of_tests@1.0.0", "old@1.1.0", "over@1.0.0"]);
     Ok(())
 }
 
