@@ -249,7 +249,7 @@ nothing re-locks on its own.
 
 ### The promoted toolchain
 
-Toolchains are published and promoted apart from rack. A published one is in the signed catalog, and you can use it by its number, [for one command](#with-another-toolchain) or for good: `rack toolchain install ID`,
+Toolchains are published and promoted apart from rack. A published one is in the registry's catalog, and you can use it by its number, [for one command](#with-another-toolchain) or for good: `rack toolchain install ID`,
 `rack setup --toolchain ID`, `rack init --toolchain ID`, `rack install NAME --toolchain ID` and `rack toolchain use ID`. A promoted one is what rack takes where you name none. Which one that is stands in a list
 that the registry signs, for Linux and for macOS each by itself.
 
