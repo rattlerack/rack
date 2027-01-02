@@ -61,6 +61,9 @@ const BUT: &str = "Under Rattle's assumptions, every function but those named un
 const MEMORY: &str = "The functions may use memory, and do nothing else: they reach no file, network or clock.";
 const NO_UNSAFE: &str = "There is no `unsafe` code.";
 
+const NO_LIMIT: &str = "What the functions do beside giving their results: the crate sets them no limit.";
+const NO_IO: &str = "That the functions use no heap memory. They do no IO of their own, but the crate has no `specs/Allows.antt`, so a crate that limits its own functions cannot call them.";
+
 /// A can: its name, version, how many functions it has and how many of them are public, those with a contract on their result, the types that keep a
 /// promise, and what is said of the cans that it is built on.
 type Reading<'a> = (&'a str, &'a str, usize, usize, &'a [&'a str], &'a [&'a str], Option<&'a str>);
@@ -149,9 +152,36 @@ fn what_is_not_proved_is_said() {
     let (proved, not) = d(Can::read("crumbs").with("src/jar.rt", "impl Debug for Jar {", "impl Debug for Jar {\n    #[partial]"));
     assert_eq!((proved[0].as_str(), not), (BUT, vec!["That writing a value as text, by `Debug`, for `<Jar as Debug>::fmt`, ends and never panics.".to_string()]));
     let (_, not) = d(Can::read("shed").with("specs/Allows.antt", "(\"\", allocations)", "(\"words32\", allocations)"));
-    assert_eq!(not, ["What the functions do beside giving their results: the crate sets them no limit."]);
+    assert_eq!(not, [NO_LIMIT]);
     let (proved, _) = d(Can::read("shed").with("src/lib.rt", "pub fn sha224(data: &[u8]) -> [u8; 28] {", "pub fn sha224(data: &[u8]) -> [u8; 28] requires { ⊤ } {\n    unsafe {}"));
     assert!(proved[0].contains("for every input that its contract allows") && proved[2] == "There is `unsafe` code, in `src/lib.rt`. It is proved as all the other code is.", "{proved:?}");
+}
+
+// Rattle lets a function do input and output only if it is unconfined, and lets only such a function call one. So a crate without a word of it does none,
+// though it has no file that says so.
+#[test]
+fn a_crate_that_sets_no_limit_is_said_to_do_no_io_where_nothing_is_unconfined() {
+    let without = |name: &str| {
+        let mut can = Can::read(name);
+        can.files.remove("specs/Allows.antt").unwrap();
+        can
+    };
+    let of = |can: Can| {
+        let d = can.derived();
+        assert!(!d.proved.contains(&MEMORY.to_string()), "{:?}", d.proved);
+        d.not_proved.last().unwrap().clone()
+    };
+    assert_eq!(of(without("shed")), NO_IO);
+    // The word in a comment is none.
+    let sha = "/// The SHA-224 digest of `data`.";
+    assert_eq!(of(without("shed").with("src/lib.rt", sha, "/// It is not unconfined.")), NO_IO);
+    for (from, to) in [(sha, "#[unconfined]"), (sha, "#[partial]\n#[unconfined]"), ("#![total]", "#![total]\n#![dialect(Rust)]"), (sha, "fn quiet() spec { λ run. limited_to (λ _ _. no_effects) this-clauses run } {}\n")] {
+        assert_eq!(of(without("shed").with("src/lib.rt", from, to)), NO_LIMIT, "{to}");
+    }
+    // In a file of its own too.
+    assert_eq!(of(without("shed").with("src/words32.rt", "    /// Adds a byte", "    #[unconfined]\n    /// Adds a byte")), NO_LIMIT);
+    // What a type of crumbs derives may be a method of almanac's, and the source of that is not read here.
+    assert_eq!(of(without("crumbs")), NO_LIMIT);
 }
 
 #[test]
@@ -231,7 +261,7 @@ fn what_is_proved_of_several_programs_is_said_of_each() {
     assert_eq!(d.held.unsafe_code[0].file, "src/bin/page-worker/main.rt");
     let said = |all: &[String], words: &str| all.iter().any(|s| s.contains(words));
     assert!(said(&d.proved, "In the program `page-worker`: The functions do nothing but give their results"), "{:?}", d.proved);
-    assert!(said(&d.not_proved, "In the program `tiny`: What the functions do beside giving their results: the crate sets them no limit.") && !said(&d.not_proved, "page-worker`: What"), "{:?}", d.not_proved);
+    assert!(said(&d.not_proved, "In the program `tiny`: That the functions use no heap memory. They do no IO of their own.") && !said(&d.not_proved, "page-worker`: ") && !said(&d.not_proved, "cannot call them"), "{:?}", d.not_proved);
 }
 
 // A large crate's own proof results took 312,111,913 bytes. The bound is 512 MiB, and a report that names more is refused with the field.

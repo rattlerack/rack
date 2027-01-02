@@ -215,6 +215,20 @@ fn unsafe_code_is_found_in_code_alone() {
     assert_eq!(h.unsafe_code.iter().map(|p| (p.file.as_str(), p.line)).collect::<Vec<_>>(), [("src/a.rt", 2)]);
 }
 
+#[test]
+fn what_is_unconfined_is_found() {
+    let at = |h: &Held| h.unconfined.iter().map(|p| (p.file.clone(), p.line)).collect::<Vec<_>>();
+    let h = held(&[("src/lib.rt", "mod a;\n// unconfined\nfn f() ensures { unconfined ≡ 1 } {}"), ("src/a.rt", "fn f() {}\n#[unconfined]\nfn g() {}"), ("specs/Lib.antt", "unconfined")]);
+    assert_eq!(at(&h), [("src/a.rt".to_string(), 2)]);
+    assert_eq!(at(&root("#![dialect(Rust)]\nfn f() {}")), [("src/lib.rt".to_string(), 1)]);
+    assert_eq!(at(&held(&[("src/lib.rs", "fn f() {}")])), [("src/lib.rs".to_string(), 1)]);
+    // A method that is derived or inherited may be another crate's, with no word of it here.
+    for text in ["#[derive(Debug)]\nstruct S;", "struct S;\nimpl Show for S {}"] {
+        assert!(root(text).takes_methods, "{text}");
+    }
+    assert!(!root("struct S;\nimpl S { fn f() {} }").takes_methods);
+}
+
 const LIST: &str = "abbrev pub allowances {𝓁} : List (String × Allowance {𝓁})\nallowances = ";
 
 #[test]
