@@ -815,3 +815,63 @@ fn a_platform_installs_its_own_file() {
     assert_eq!(last.files[0].platform, MACOS_ARM64);
     assert!(last.platforms().file("0.1.0", LINUX_X86_64).is_some());
 }
+
+// What a toolchain needs a rack to understand is in its own archive, and is read before anything of it runs. One from before that says nothing, and
+// needs nothing.
+#[test]
+fn a_toolchain_that_needs_a_newer_rack_is_refused_before_it_runs() {
+    let facts = |text: &str| {
+        let mut f = Fixture::new("toolchain-facts");
+        let mut syn = SyntheticToolchain::new("0.1.0");
+        let ran = f.m.dirs.cache.join("ran");
+        fs::create_dir_all(&f.m.dirs.cache).unwrap();
+        syn.entries.insert("facts.json".into(), Entry::file(text));
+        syn.entries.insert("bin/bazel".into(), Entry::exe(format!("#!/bin/sh\ntouch {}\n[ \"$1\" = --version ] && echo 'bazel 9.3.1'\n", ran.display())));
+        f.publish(&syn, Status::Active);
+        let installed = f.m.install(&no_cancel(), "0.1.0");
+        (f, installed, ran.exists())
+    };
+    let (f, installed, ran) = facts(r#"{"schema":1,"kind":"toolchain","needs":[],"toolchain":"0.1.0","wings":2}"#);
+    assert!(installed.is_ok() && ran, "{installed:?}");
+    f.m.use_toolchain(&no_cancel(), "0.1.0").unwrap().release().unwrap();
+    for (text, code, says) in [
+        (r#"{"schema":1,"kind":"toolchain","needs":["feathers"],"toolchain":"0.1.0"}"#, Code::ToolchainMissing, "toolchain 0.1.0 cannot be used by this rack: it needs what this rack does not understand (feathers): run `rack self update`"),
+        (r#"{"schema":2,"kind":"toolchain"}"#, Code::ToolchainMissing, "(form 2 of it)"),
+        (r#"{"schema":1,"kind":"toolchain","needs":[],"toolchain":"0.2.0"}"#, Code::Integrity, "its facts.json is of toolchain 0.2.0"),
+        (r#"{"schema":1,"kind":"toolchain","toolchain":"0.1.0"}"#, Code::Integrity, "needs: is required"),
+    ] {
+        let (f, installed, ran) = facts(text);
+        let e = want_code(text, installed, code);
+        assert!(e.to_string().contains(says) && !ran && f.m.store().unwrap().installed.is_empty(), "{text}: {e}");
+    }
+    // An installed one that an older rack finds there is refused the same way, and none has facts that its list does not have.
+    let (f, _, _) = facts(r#"{"schema":1,"kind":"toolchain","needs":[],"toolchain":"0.1.0"}"#);
+    let at = f.m.dirs.toolchain("0.1.0").join("facts.json");
+    fs::set_permissions(&at, fs::Permissions::from_mode(0o644)).unwrap();
+    fs::write(&at, r#"{"schema":1,"kind":"toolchain","needs":["feathers"],"toolchain":"0.1.0"}"#).unwrap();
+    want_code("changed since", f.m.hold_toolchain("0.1.0"), Code::Integrity);
+}
+
+// The skills that a toolchain brings are read by its list, and no more than there may be.
+#[test]
+fn a_toolchains_skills_are_read_as_its_list_has_them() {
+    let mut f = Fixture::new("toolchain-skills");
+    let mut syn = SyntheticToolchain::new("0.1.0");
+    for path in ["skills/antt/SKILL.md", "skills/rattle/SKILL.md", "skills/rattle/references/new.md", "skills/other/SKILL.md"] {
+        syn.entries.insert(path.into(), Entry::file(path));
+    }
+    f.publish(&syn, Status::Active);
+    f.publish(&SyntheticToolchain::new("0.2.0"), Status::Active);
+    for id in ["0.1.0", "0.2.0"] {
+        f.m.install(&no_cancel(), id).unwrap();
+    }
+    let with = f.m.hold_toolchain("0.1.0").unwrap();
+    assert_eq!(with.skills().unwrap().into_keys().collect::<Vec<_>>(), ["antt/SKILL.md", "rattle/SKILL.md", "rattle/references/new.md"]);
+    let without = f.m.hold_toolchain("0.2.0").unwrap();
+    assert!(with.brings_skills() && !without.brings_skills() && without.skills().unwrap().is_empty());
+    let at = f.m.dirs.toolchain("0.1.0").join("skills/antt/SKILL.md");
+    fs::set_permissions(&at, fs::Permissions::from_mode(0o644)).unwrap();
+    fs::write(&at, "somebody's").unwrap();
+    let e = want_code("changed", with.skills(), Code::Integrity);
+    assert!(e.to_string().contains("run `rack toolchain install 0.1.0`"), "{e}");
+}

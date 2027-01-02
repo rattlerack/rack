@@ -504,13 +504,16 @@ exits with 0 once there is a report, whatever the program's own status, which th
 | `.claude/skills/rattle`, `antt` and `rack` | links to the three folders. Where `.claude/skills` or `.claude` is itself a link to the shared folder, none is made |
 | `.agents/rack-skills.json` | the toolchain, and the SHA-256 of each file as rack wrote it |
 
+The texts on Rattle and AnTT come with the toolchain, so they are always those of your version; those for toolchain 0.33.440 and older are rack's. If the project's toolchain is
+not installed, rack installs it first.
+
 It replaces a file that is as `rack-skills.json` says, and removes one that it wrote before and has no more. It writes all of them or none. With any of these it
 changes nothing, and fails with `INVALID_ARGUMENT` (exit 2) and the paths in `details.files`:
 
 - a file that somebody changed;
 - a file, folder or link that rack did not write, in the place of one of its own.
 
-[Keep a change of your own](../how-to/work-with-an-ai-agent.md#keep-a-change-of-your-own) says what to do then. A toolchain that this rack has no skills for is refused
+[Keep a change of your own](../how-to/work-with-an-ai-agent.md#keep-a-change-of-your-own) says what to do then. A toolchain that brings no skills is refused
 with `INVALID_ARGUMENT` too. Where `.agents`, `.agents/skills`, `.claude` or `.claude/skills` is a file, or a link to elsewhere, it writes nothing and fails with `IO` (exit 7).
 
 No build reads these files, and [a can](registry.md) holds none of them.

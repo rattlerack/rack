@@ -20,6 +20,8 @@ use crate::{Project, sync_dir};
 
 /// The skills, each a folder.
 pub const SKILLS: [&str; 3] = ["antt", "rack", "rattle"];
+/// Those of them that a toolchain brings. The other is about rack's own commands.
+pub const BROUGHT_SKILLS: [&str; 2] = ["antt", "rattle"];
 /// Where the skills are for the agents that share a folder.
 const SHARED: [&str; 2] = [".agents", "skills"];
 /// Where Claude Code looks.
@@ -30,7 +32,7 @@ const RECORD_SCHEMA: i64 = 1;
 /// The bound on a file that rack compares or reads here.
 const FILE_LIMIT: u64 = 1 << 20;
 
-/// A toolchain that the skills are written for.
+/// A toolchain from before the archives had the skills: what rack's texts say of it.
 pub(crate) struct Known {
     pub id: &'static str,
     /// Where its sources are on the web, at the commit that it was made from.
@@ -39,7 +41,7 @@ pub(crate) struct Known {
     says: [(&'static str, &'static str); 10],
 }
 
-/// skills/README.md says how one is added.
+/// Every later toolchain brings its own, so none is added here.
 pub(crate) const TOOLCHAINS: &[Known] = &[
     Known {
         id: "0.3.58",
@@ -197,6 +199,11 @@ fn io_err(what: &str, path: &Path) -> impl FnOnce(io::Error) -> Error {
     move |e| Error::wrap(Code::Io, e, what)
 }
 
+/// Where a project has a skill's file, from its top.
+fn in_project(path: &str) -> String {
+    format!("{}/{path}", SHARED.join("/"))
+}
+
 fn link_of(skill: &str) -> String {
     format!("{}/{skill}", CLAUDE.join("/"))
 }
@@ -220,17 +227,27 @@ pub(crate) fn is_skills_own(path: &str) -> bool {
 }
 
 impl Skills {
-    /// The skills for the toolchain `id`. A toolchain that they are not written for is refused: they would say what is not so.
-    pub fn of(id: &str) -> Result<Skills> {
-        let Some(of) = TOOLCHAINS.iter().find(|known| known.id == id) else {
-            let known = TOOLCHAINS.iter().map(|known| known.id).collect::<Vec<_>>().join(", ");
-            return Err(Error::new(Code::InvalidArgument, format!("this rack has no skills for toolchain {id}: it has them for {known}")).with("toolchain", id).hint("a newer rack may have them: run `rack self update`"));
-        };
+    /// The skills for a toolchain from before the archives had them, whose texts are rack's: none for any other.
+    pub fn of(id: &str) -> Option<Skills> {
+        let of = TOOLCHAINS.iter().find(|known| known.id == id)?;
         let filled = |text: &str| {
             let text = of.says.iter().fold(text.to_string(), |text, (place, said)| text.replace(place, said));
             text.replace("{{toolchain}}", id).replace("{{source}}", of.source).into_bytes()
         };
-        Ok(Skills { toolchain: id.to_string(), files: TEXTS.iter().map(|(path, text)| (format!("{}/{path}", SHARED.join("/")), filled(text))).collect() })
+        Some(Skills { toolchain: id.to_string(), files: TEXTS.iter().map(|(path, text)| (in_project(path), filled(text))).collect() })
+    }
+
+    /// The skills for a toolchain that brings those of Rattle and AnTT, as `files` has them by their paths below its skills/, with rack's own about its commands.
+    pub fn brought(id: &str, files: BTreeMap<String, Vec<u8>>) -> Result<Skills> {
+        if let Some(skill) = BROUGHT_SKILLS.iter().find(|skill| !files.contains_key(&format!("{skill}/SKILL.md"))) {
+            return Err(Error::new(Code::InvalidArgument, format!("toolchain {id} brings no skill {skill} for an AI agent, and rack has none for it")).with("toolchain", id));
+        }
+        let own = TEXTS.iter().filter(|(path, _)| path.starts_with("rack/")).map(|(path, text)| (in_project(path), text.replace("{{toolchain}}", id).into_bytes()));
+        let files: BTreeMap<String, Vec<u8>> = files.into_iter().map(|(path, data)| (in_project(&path), data)).chain(own).collect();
+        match files.keys().find(|path| !is_skill_file(path)) {
+            Some(path) => Err(Error::new(Code::Integrity, format!("toolchain {id} has a skill's file that no project may have: {path}")).with("toolchain", id)),
+            None => Ok(Skills { toolchain: id.to_string(), files }),
+        }
     }
 
     /// The record of these files, a line for each, so that a change of one is a change of its line.

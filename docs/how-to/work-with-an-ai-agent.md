@@ -57,7 +57,7 @@ code meets them, not that they say what you meant.
 Run `rack skills` again after `rack toolchain use`, and after an update of rack. It replaces what it wrote before, and leaves alone
 what is right already.
 
-If rack says that it has no skills for the project's toolchain, run `rack self update`.
+The skills `rattle` and `antt` come with the project's toolchain, and `rack` with rack. An agent always reads those of the version that checks your proofs.
 
 ## Keep a change of your own
 

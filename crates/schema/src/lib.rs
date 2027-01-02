@@ -11,6 +11,7 @@ mod cans;
 mod documents;
 mod encode;
 mod entry;
+mod facts;
 mod fields;
 pub mod gourl;
 pub mod growing;
@@ -35,6 +36,7 @@ pub use cans::{Cans, FIRST_RACK, KINDS_RACK, LIBRARIES_RACK, Need, SETTINGS_RACK
 pub use documents::*;
 pub use encode::{m, nullable, string_map};
 pub use entry::*;
+pub use facts::*;
 pub use statement::*;
 pub use fields::{FieldError, MAX_URL_LENGTH, address_part, is_uuid, parse_https_url, parse_release_url};
 pub use json::{Kind, MAX_DEPTH, MAX_SAFE_INTEGER, Member, Mode, SyntaxError, Value, parse};

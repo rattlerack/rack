@@ -15,14 +15,11 @@ the commit that the toolchain was made from.
 
 ## A new toolchain
 
-`TOOLCHAINS` in `crates/project/src/skills.rs` has each toolchain that the skills are written for. A test fails while the toolchain
-that rack ships with is not among them. To add one:
+It brings the skills of Rattle and AnTT in its archive, in `skills/rattle` and `skills/antt`, finished, and rack copies them as they are. `rack/`, which is about rack's own commands,
+stays here. So nothing here changes for a new toolchain, and the texts on Rattle and AnTT here are those for the toolchains from before that: 0.3.58, 0.27.376 and 0.33.440, each with its
+row in `TOOLCHAINS`.
 
-1. Take the commit that it was made from, `sourceCommit` in its `toolchain.json`, and compare each original there with the one
-   below: `git show COMMIT:PATH | sha256sum`.
-2. Bring what differs into the text here. Where the toolchains that rack serves differ in it, each gets its own in its row.
-3. Add its row to `TOOLCHAINS`, with the repository that it was made from, and the digests to the table.
-4. Run the gate `what_the_skills_say_holds_on_the_toolchain` of `tests/e2e` with that toolchain.
+The gate `what_the_skills_say_holds_on_the_toolchain` of `tests/e2e` holds the skills that a project gets to the toolchain itself.
 
 ## The originals
 

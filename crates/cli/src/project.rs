@@ -94,6 +94,14 @@ fn results<'a>(workspace: bool, each: impl Iterator<Item = (&'a String, Vec<(&'s
     J::obj(out)
 }
 
+/// The skills of an AI agent for an installed toolchain: those that it brings, or rack's where it is from before that.
+fn skills_for(inst: &Installed) -> Result<Skills> {
+    match Skills::of(&inst.id) {
+        Some(skills) => Ok(skills),
+        None => Skills::brought(&inst.id, inst.skills()?),
+    }
+}
+
 /// Verifies the toolchain of the new project `name`: the one --toolchain or its workspace names, or else the one that a new project takes
 /// ([`promoted::for_init`]). One that is not installed is installed first.
 fn select_toolchain(s: &Session, m: &Manager, cwd: &Path, name: &str, kind: &str, given: Option<&String>) -> Result<(Installed, Option<Skills>)> {
@@ -104,8 +112,6 @@ fn select_toolchain(s: &Session, m: &Manager, cwd: &Path, name: &str, kind: &str
     };
     let id = &chosen.id;
     rack_schema::check_version_string(id).map_err(|e| Error::wrap(Code::InvalidArgument, e, format!("--toolchain {} is not a toolchain id", rack_publish::go_quote(id))))?;
-    // One that there are no skills for is refused before it is fetched.
-    let skills = s.line.on("skills").then(|| Skills::of(id)).transpose()?;
     if m.store()?.lookup(id).is_none() {
         rack_project::check_new(cwd, name, kind, id)?;
         m.ensure_installed(cancel, id, false)?;
@@ -113,7 +119,14 @@ fn select_toolchain(s: &Session, m: &Manager, cwd: &Path, name: &str, kind: &str
     if chosen.default {
         m.set_default_by(cancel, id, chosen.catalog.as_ref())?;
     }
-    Ok((m.use_toolchain(cancel, id)?, skills))
+    let inst = m.use_toolchain(cancel, id)?;
+    match s.line.on("skills").then(|| skills_for(&inst)).transpose() {
+        Ok(skills) => Ok((inst, skills)),
+        Err(e) => {
+            inst.release()?;
+            Err(e)
+        }
+    }
 }
 
 pub(crate) fn init(s: &Session) -> Result<Answer> {
@@ -150,6 +163,7 @@ pub(crate) fn init(s: &Session) -> Result<Answer> {
             None => rack_project::init_with_skills(&cwd, &name, &kind, &installed.manifest, skills.as_ref()),
         },
     });
+    let offers_skills = Skills::of(&installed.id).is_some() || installed.brings_skills();
     installed.release()?;
     let made = made?;
     let path = made.path.to_string_lossy().into_owned();
@@ -161,16 +175,28 @@ pub(crate) fn init(s: &Session) -> Result<Answer> {
     }
     let a = Answer::did(J::obj(result), format!("made the {what} {} for toolchain {}{whose}", made.name, made.toolchain)).made(vec![path]);
     Ok(match made.skills.len() {
-        0 if skills.is_none() && Skills::of(&made.toolchain).is_ok() => a.more("run `rack skills` in it if an AI agent will work there: it writes what the agent has to know"),
+        0 if skills.is_none() && offers_skills => a.more("run `rack skills` in it if an AI agent will work there: it writes what the agent has to know"),
         0 => a,
         n => a.more(format!("wrote {n} files of the skills for an AI agent")),
     })
 }
 
-/// Writes the skills of an AI agent into the project or workspace here. It asks nothing of a registry or a toolchain.
+/// Writes the skills of an AI agent into the project or workspace here. A toolchain that brings them is installed first if it is not; for one from before
+/// that, nothing of a registry or a toolchain is asked.
 pub(crate) fn skills(s: &Session) -> Result<Answer> {
     let place = rack_project::locate(&s.ctx.cwd()?)?;
-    let skills = Skills::of(place.read()?.toolchain())?;
+    let id = place.read()?.toolchain().to_string();
+    let skills = match Skills::of(&id) {
+        Some(skills) => skills,
+        None => {
+            let m = s.manager()?;
+            m.ensure_installed(s.ctx.cancel, &id, false)?;
+            let inst = m.hold_toolchain(&id)?;
+            let skills = skills_for(&inst);
+            inst.release()?;
+            skills?
+        }
+    };
     let wait = rack_project::Wait { limit: rack_project::DEFAULT_PROJECT_WAIT, progress: &s.progress, stop: &|| s.ctx.cancel.is_cancelled() };
     let p = {
         // The folders alone: nothing of the registry is read, so a rack that knows none writes them too.

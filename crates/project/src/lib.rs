@@ -72,7 +72,7 @@ pub use said::{Fate, Verdict, verdict};
 pub use scripts::{ScriptAction, ScriptFacts, ScriptWhy, decide_script};
 pub use builds::{Build, PlannedMember, builds, built};
 pub use proofs::{Fault, Harm, ImportFacts, ImportVerdict, Library, Purpose, RecordAction, RecordFacts, Reuse, budget, decide_import, decide_record, kept, library, reuse};
-pub use skills::{Action, At, Found, SKILLS, SKILLS_RECORD, Skills, SkillsPlan, SkillsWritten, decide_file, decide_skills, skills_toolchain};
+pub use skills::{Action, At, BROUGHT_SKILLS, Found, SKILLS, SKILLS_RECORD, Skills, SkillsPlan, SkillsWritten, decide_file, decide_skills, skills_toolchain};
 pub use given::Given;
 pub use source::{Files, Shown, project_asks_for_feature, project_calls_rust, project_has_script, project_shows, project_shows_tests};
 pub use workspace::{CanCode, CrateCode, Member, Part, Place, SOURCE_FOLDERS, Source, WORKSPACE_FILE, Workspace, init_member, lists_none, locate, member_path, workspace_above};

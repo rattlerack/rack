@@ -252,10 +252,28 @@ fn a_new_project_is_made_with_them_and_a_workspace_has_them_at_its_top() {
     remove_tree(&parent).unwrap();
 }
 
+// A toolchain brings the skills of Rattle and AnTT, a page that rack does not know among them, and rack adds its own.
 #[test]
-fn a_toolchain_that_the_skills_are_not_written_for_is_refused() {
-    let e = Skills::of("9.9.9").unwrap_err();
-    assert!(e.code == Code::InvalidArgument && e.to_string().contains("9.9.9") && e.to_string().contains(ID), "{e}");
+fn a_toolchain_brings_its_skills() {
+    assert!(Skills::of("9.9.9").is_none());
+    let file = |path: &str| (path.to_string(), path.as_bytes().to_vec());
+    let files: BTreeMap<String, Vec<u8>> = ["antt/SKILL.md", "rattle/SKILL.md", "rattle/references/new.md"].map(file).into();
+    let skills = Skills::brought("9.9.9", files.clone()).unwrap();
+    assert_eq!(skills.files[".agents/skills/rattle/references/new.md"], b"rattle/references/new.md");
+    let own = String::from_utf8(skills.files[".agents/skills/rack/SKILL.md"].clone()).unwrap();
+    assert!(own.contains("uses Rattle toolchain 9.9.9.") && !own.contains("{{"), "{own}");
+    let dir = temp_dir("skills-brought");
+    assert!(write(&dir, &skills).unwrap().written.contains(&".agents/skills/rattle/references/new.md".to_string()));
+    // Whoever goes back to an older toolchain has its files, and the page that it lacks goes.
+    assert!(write(&dir, &Skills::of(ID).unwrap()).unwrap().removed.contains(&".agents/skills/rattle/references/new.md".to_string()));
+    remove_tree(&dir).unwrap();
+    for (without, path, code, says) in [(Some("antt/SKILL.md"), None, Code::InvalidArgument, "brings no skill antt"), (None, Some("rattle/../../x"), Code::Integrity, "that no project may have"), (None, Some("rattle/.hidden"), Code::Integrity, "that no project may have")] {
+        let mut files = files.clone();
+        without.map(|path| files.remove(path));
+        files.extend(path.map(file));
+        let e = Skills::brought("9.9.9", files).unwrap_err();
+        assert!(e.code == code && e.to_string().contains(says) && e.to_string().contains("9.9.9"), "{e}");
+    }
 }
 
 // What differs between two toolchains is told of each as it is there.
