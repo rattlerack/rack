@@ -79,6 +79,11 @@ impl Promotions {
     }
 }
 
+/// Whether it is that the registry has no promotion list, as before its first: a state like any other, and no failure to fetch one.
+fn serves_none(why: &Error) -> bool {
+    why.code == Code::Network && why.number("status") == Some(404)
+}
+
 /// rack toolchain install's result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstallResult {
@@ -390,7 +395,17 @@ impl Manager {
                 Ok(Promotions { list: Some(Box::new(list)), why: None, catalog: None })
             }
             Err(e) if cancel.is_cancelled() => Err(e),
-            Err(e) => self.last_promotions(Some(e)),
+            Err(e) => {
+                let none = serves_none(&e);
+                let last = self.last_promotions(Some(e))?;
+                if let Some(step) = step.filter(|_| none) {
+                    step.done(match &last.list {
+                        Some(list) => format!("the registry has none, and rack goes by list {}", list.listing.number),
+                        None => "the registry has none".into(),
+                    });
+                }
+                Ok(last)
+            }
         }
     }
 
@@ -415,11 +430,11 @@ impl Manager {
         self.trust_store().accept_promotions(&envelope, &self.client())
     }
 
-    /// Has the promotion list say which rack a toolchain that is asked for by its number needs. That no list can be reached holds nothing back and
-    /// is not said; one that came and was refused is.
+    /// Has the promotion list say which rack a toolchain that is asked for by its number needs. That no newer list is had holds nothing back, and
+    /// why is said, but for a registry that has none.
     fn refresh_promotions(&self, cancel: &Cancel, step: bool) -> Result<()> {
         let p = self.promotions_now(cancel, step)?;
-        if p.why.as_ref().is_some_and(|why| why.code != Code::Network) {
+        if p.why.as_ref().is_some_and(|why| !serves_none(why)) {
             p.not_had().into_iter().for_each(|said| self.progress.note(said));
         }
         Ok(())

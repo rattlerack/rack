@@ -125,6 +125,9 @@ fn where_no_list_was_ever_taken_rack_guesses_no_toolchain() {
     assert!(!w.f.home.path().join("home/.local/share/rattlerack/bin/rack").exists() && !w.f.home.path().join("app").exists(), "a command that stops changes nothing");
     assert_eq!(w.result(&["init", "app", "--kind", "bin", "--toolchain", "0.2.0"])["toolchain"], "0.2.0");
     assert_eq!(w.result(&["setup", "--toolchain", "0.2.0"])["toolchain"], "0.2.0");
+    // An install by a number needs none, and its step says what came of it: a registry without a list is no failure.
+    let told = run_as(&w.f, &released(&w.f), &["toolchain", "install", "0.3.0"]).stderr;
+    assert!(told.contains("] promotions  done: the registry has none\n") && !told.contains("failed"), "{told}");
     // With a default there is nothing to guess: rack goes on with it, and says so.
     let (answer, told) = w.run(0, &["setup"]);
     assert_eq!(answer["result"]["toolchain"], "0.2.0");
@@ -163,17 +166,21 @@ fn the_last_list_counts_where_the_newest_cannot_be_had_or_is_refused() {
         ("of a later form", Some(signed(&needs("feathers"))), "it needs what this rack does not understand (feathers): run `rack self update`"),
         ("malformed", Some(rack_registrytest::sign(serde_json::to_vec(&malformed).unwrap())), "promotions[1].rack: must be a string, not number"),
         ("no list", Some(b"{".to_vec()), "the promotion list's envelope is malformed"),
+        // Last, since an address that was moved stays so.
+        ("out of reach", Some(vec![]), "refusing to fetch from elsewhere.test, which is not an approved host"),
     ] {
         match served {
+            Some(body) if body.is_empty() => w.f.origin.redirect(&url, "https://elsewhere.test/"),
             Some(body) => w.f.origin.put(&url, body),
             None => lose(&w.f.origin),
         }
         let ran = run_as(&w.f, &released(&w.f), &["toolchain", "update"]);
         assert!(ran.code == 2 && ran.stderr.contains("so rack goes by list 2, which it took before: ") && ran.stderr.contains(why) && ran.stderr.contains("toolchain 0.2.0 is promoted"), "{what}: {}", ran.stderr);
-        // An install by a number goes on, and says it of a list that came and was refused. That none could be reached is nothing to it.
+        // An install by a number goes on, and says why it has no newer list, but for a registry that has none.
         let installed = run_as(&w.f, &released(&w.f), &["toolchain", "install", "0.3.0"]);
         assert!(installed.code == 0 && installed.stderr.contains(&format!("so rack goes by list 2, which it took before: {}", if what == "no list" { "the" } else { "" })) == (what != "lost"), "{what}: {}", installed.stderr);
         assert_eq!(installed.stderr.contains(why), what != "lost", "{what}: {}", installed.stderr);
+        assert!(installed.stderr.contains(if what == "lost" { "] promotions  done: the registry has none, and rack goes by list 2\n" } else { "] promotions  failed\n" }), "{what}: {}", installed.stderr);
         let listed = run_as(&w.f, &released(&w.f), &["toolchain", "list"]);
         assert!(listed.code == 0 && listed.stdout.contains(why) && listed.stdout.contains("0.2.0   published, promoted\n"), "{what}: {}", listed.stdout);
     }
