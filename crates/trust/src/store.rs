@@ -14,7 +14,8 @@ use sha2::{Digest, Sha256};
 
 use crate::decide::*;
 use crate::cans::{CansListing, accept_cans, cans_beside};
-use crate::platforms::{PlatformListing, accept_platforms, file_use, worse};
+use crate::platforms::{FileFact, PlatformListing, accept_platforms, file_use, worse};
+use crate::promotions::{Promoted, accept_promotions};
 
 /// The lowercase hex SHA-256 of `data`.
 pub fn sha256_hex(data: &[u8]) -> String {
@@ -347,7 +348,8 @@ pub struct Lists<'a> {
 
 /// The trust state of one user (section 7.6): the highest accepted catalog in
 /// trust-state.json, every accepted envelope in catalog/<sequence>.json, and the platform list and list of cans taken
-/// with it in platforms/<sequence>.json and cans/<sequence>.json, under one transaction lock.
+/// with it in platforms/<sequence>.json and cans/<sequence>.json, and the newest promotion list in promotions.json, under one
+/// transaction lock.
 #[derive(Debug, Clone)]
 pub struct Store {
     pub root: Root,
@@ -403,6 +405,11 @@ impl Store {
     /// Where the list of cans taken with the catalog of sequence `seq` is kept.
     pub fn cans_path(&self, seq: i64) -> PathBuf {
         self.dir.join("cans").join(format!("{seq}.json"))
+    }
+
+    /// Where the newest promotion list taken is kept.
+    pub fn promotions_path(&self) -> PathBuf {
+        self.dir.join("promotions.json")
     }
 
     /// Takes the store's transaction lock, which its holder releases by dropping it, on
@@ -544,6 +551,41 @@ impl Store {
         };
         let data = schema::canonical(&state.value()).map_err(|e| Error::wrap(Code::Internal, e, "cannot write the trust state"))?;
         rack_project::write_file_atomic(&self.state_path(), &data, 0o600)
+    }
+
+    /// The newest promotion list that was taken, held again to the key and to the trusted catalog; none when none was.
+    pub fn promoted(&self) -> Result<Option<Promoted>> {
+        let _lock = self.lock()?;
+        self.kept_promotions(&self.for_promotions()?)
+    }
+
+    /// Takes a fetched promotion list, decided on with the trusted catalog and its platform list and against the newest one taken, and keeps
+    /// it in that one's place. On refusal nothing changes.
+    pub fn accept_promotions(&self, envelope: &[u8]) -> Result<Promoted> {
+        let _lock = self.lock()?;
+        let (snapshot, files) = self.for_promotions()?;
+        let prior = self.kept_promotions(&(snapshot.clone(), files.clone()))?;
+        let taken = accept_promotions(&self.root, envelope, &snapshot, &files, prior.as_ref().map(|p| &p.listing))?;
+        if prior.is_none_or(|p| p.listing.number != taken.listing.number) {
+            rack_project::write_file_atomic(&self.promotions_path(), envelope, 0o600)?;
+        }
+        Ok(taken)
+    }
+
+    /// The facts of the trusted catalog and of its platform list, which a promotion list is held to.
+    fn for_promotions(&self) -> Result<(Snapshot, Vec<FileFact>)> {
+        match self.trusted()? {
+            Some(Trusted { snapshot, listing: Some(listing), .. }) => Ok((snapshot, listing.files)),
+            _ => Err(Error::new(Code::CacheMiss, "no trusted catalog with its platform list is cached: run online once to fetch one")),
+        }
+    }
+
+    fn kept_promotions(&self, (snapshot, files): &(Snapshot, Vec<FileFact>)) -> Result<Option<Promoted>> {
+        let path = self.promotions_path();
+        let Some(envelope) = read_optional(&path)? else { return Ok(None) };
+        accept_promotions(&self.root, &envelope, snapshot, files, None)
+            .map(Some)
+            .map_err(|e| Error::wrap(Code::Io, e, format!("{} is not a promotion list this rack trusts: remove it to fetch it afresh", path.display())))
     }
 
     /// The trusted catalog for an explicitly offline operation, which must exist (S03), whatever
