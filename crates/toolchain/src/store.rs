@@ -526,8 +526,8 @@ impl Manager {
         }
         // The same toolchain, as it is made for this platform.
         let file = cat.toolchain_file(id, &platform)?.clone();
-        let target = rack_schema::toolchain_target(&platform).ok_or_else(|| Error::new(Code::UnsupportedHost, format!("this rack installs no toolchain for {platform}")))?;
-        let record = ToolchainRecord { target: target.into(), archive: file.archive, compiler_sha256: file.compiler_sha256, proof_report_sha256: file.proof_report_sha256, ..record };
+        let target = &rack_schema::platform(&platform).ok_or_else(|| Error::new(Code::UnsupportedHost, format!("this rack installs no toolchain for {platform}")))?.target;
+        let record = ToolchainRecord { target: target.clone(), archive: file.archive, compiler_sha256: file.compiler_sha256, proof_report_sha256: file.proof_report_sha256, ..record };
         let mut s = self.store()?;
         // One from another archive is refused, whole or not.
         if damage.is_none() && s.lookup(id).is_some_and(|known| known.is_none_or(|d| d == record.archive.sha256)) {

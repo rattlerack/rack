@@ -20,7 +20,7 @@ impl std::fmt::Display for OtherTargets {
 
 /// What Rattle calls this platform.
 pub fn target_of(platform: &str) -> Result<&'static str> {
-    rack_schema::rattle_target(platform).ok_or_else(|| Error::new(Code::Internal, format!("no target of Rattle's is known for {platform}")))
+    rack_schema::platform(platform).map(|p| p.rattle_target.as_str()).ok_or_else(|| Error::new(Code::Internal, format!("no target of Rattle's is known for {platform}")))
 }
 
 /// The files that may be the root of a library.

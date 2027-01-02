@@ -42,6 +42,11 @@ pub enum PlatformRefusal {
     AlreadyProved,
 }
 
+/// The names of the platforms that this registry publishes for.
+pub fn known_platforms() -> Vec<&'static str> {
+    rack_schema::platforms().iter().map(|p| p.name.as_str()).collect()
+}
+
 impl PlatformRefusal {
     /// The policy rule a refusal breaks.
     pub fn rule(self) -> &'static str {
@@ -55,7 +60,7 @@ impl PlatformRefusal {
 
 impl fmt::Display for PlatformRefusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let known = rack_schema::PLATFORMS.join(" and ");
+        let known = known_platforms().join(" and ");
         f.write_str(match self {
             PlatformRefusal::PlatformUnknown => return write!(f, "this registry publishes for no such platform, but for {known}"),
             PlatformRefusal::ToolchainUnknown => "the ledger has no toolchain with this id: add the toolchain first",

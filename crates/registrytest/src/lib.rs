@@ -246,7 +246,7 @@ pub fn linux_file(r: &ToolchainRecord) -> PlatformFile {
 
 /// The URL that the catalog gives of a toolchain archive, at the toolchains' host, named as section 13.3 names it.
 pub fn asset_url(id: &str, digest: &str) -> String {
-    format!("https://{TOOLCHAIN_HOST}/rattle-toolchain/release/{id}/toolchain-{id}-{}-{digest}.tar.gz", rack_schema::TOOLCHAIN_TARGET)
+    format!("https://{TOOLCHAIN_HOST}/rattle-toolchain/release/{id}/toolchain-{id}-{}-{digest}.tar.gz", rack_schema::platform(rack_schema::LINUX_X86_64).unwrap().target)
 }
 
 /// The catalog record of a toolchain archive whose toolchain.json is `m`.
@@ -422,7 +422,7 @@ impl SyntheticToolchain {
         let manifest = ToolchainManifest {
             id: id.into(),
             toolchain_module_version: id.into(),
-            target: rack_schema::TOOLCHAIN_TARGET.into(),
+            target: rack_schema::platform(rack_schema::LINUX_X86_64).unwrap().target.clone(),
             source_repo: "https://github.com/anthropics/rattle".into(),
             source_commit: "3237c1496bb7566637d2bacf51c67d8c984d4e56".into(),
             patch_set_sha256: digest(b"patches"),

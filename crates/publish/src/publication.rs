@@ -274,7 +274,7 @@ pub fn add_platform_file(s: &mut State, record: PlatformFile, u: &Uploads, now: 
         })?;
         let (manifest, inventory) = toolchain_members(&cas, &record.toolchain, &record.archive)?;
         differs("version", &manifest.id, &record.toolchain)?;
-        differs("target", &manifest.target, rack_schema::toolchain_target(&record.platform).unwrap_or(&record.platform))?;
+        differs("target", &manifest.target, rack_schema::platform(&record.platform).map_or(record.platform.as_str(), |p| &p.target))?;
         differs("source commit", &manifest.source_commit, &listed.source_commit)?;
         differs("compiler", &manifest.compiler_sha256, &record.compiler_sha256)?;
         differs("proof report", &manifest.proof_report_sha256, &record.proof_report_sha256)?;

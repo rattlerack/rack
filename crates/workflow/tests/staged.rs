@@ -1451,7 +1451,7 @@ fn a_program_calls_the_c_that_its_build_script_compiled() -> Outcome {
     let (home, origin, issued) = (Home::new("staged-c"), Origin::new(), Time::now().add(-60));
     let on_mac = manifest.target == rack_schema::MACOS_ARM64;
     // The catalog names Linux's file, and the list beside it a Mac's.
-    let linux = ToolchainManifest { target: rack_schema::TOOLCHAIN_TARGET.into(), ..manifest.clone() };
+    let linux = ToolchainManifest { target: rack_schema::platform(rack_schema::LINUX_X86_64).unwrap().target.clone(), ..manifest.clone() };
     let r = record(&linux, &archive, rack_schema::Status::Active, issued);
     let files = if on_mac { vec![platform_record(&manifest, &archive, rack_schema::MACOS_ARM64, issued)] } else { vec![] };
     files.iter().for_each(|f| origin.put_file(f, archive.clone()));

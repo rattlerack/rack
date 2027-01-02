@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use ed25519_dalek::{Signer, SigningKey};
 use rack_failure::Code;
-use rack_schema::{Cans, Archive, Envelope, CanRecord, LINUX_X86_64, MACOS_ARM64, Payload, PlatformFile, Platforms, ToolchainRecord, Time, TOOLCHAIN_TARGET};
+use rack_schema::{Cans, Archive, Envelope, CanRecord, LINUX_X86_64, MACOS_ARM64, Payload, PlatformFile, Platforms, ToolchainRecord, Time, platform};
 
 use super::*;
 
@@ -41,7 +41,7 @@ fn toolchain(id: &str) -> ToolchainRecord {
     ToolchainRecord {
         id: id.into(),
         toolchain_module_version: id.into(),
-        target: TOOLCHAIN_TARGET.into(),
+        target: platform(LINUX_X86_64).unwrap().target.clone(),
         source_repo: "https://github.com/rattlerack/rattle".into(),
         source_commit: COMMIT_A.into(),
         patch_set_sha256: DIGEST_A.into(),

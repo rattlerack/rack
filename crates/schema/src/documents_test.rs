@@ -20,7 +20,7 @@ fn sample_toolchain() -> ToolchainRecord {
     ToolchainRecord {
         id: "0.1.0".into(),
         toolchain_module_version: "0.1.0".into(),
-        target: TOOLCHAIN_TARGET.into(),
+        target: platform(LINUX_X86_64).unwrap().target.clone(),
         source_repo: "https://github.com/rattlerack/rattle".into(),
         source_commit: COMMIT_A.into(),
         patch_set_sha256: DIGEST_A.into(),

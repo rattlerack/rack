@@ -3,9 +3,10 @@
 //! that the catalog does not speak of. It is signed in an [`Envelope`](crate::Envelope), as the catalog is.
 
 use std::collections::BTreeSet;
+use std::sync::LazyLock;
 
 use crate::canonical::canonical;
-use crate::documents::{Archive, MAX_CAN_RELEASES, MAX_PAYLOAD_BYTES, MAX_TOOLCHAIN_ARCHIVE_BYTES, MAX_TOOLCHAIN_NOTES_BYTES, Status, TOOLCHAIN_TARGET, check_status};
+use crate::documents::{Archive, MAX_CAN_RELEASES, MAX_PAYLOAD_BYTES, MAX_TOOLCHAIN_ARCHIVE_BYTES, MAX_TOOLCHAIN_NOTES_BYTES, Status, check_status};
 use crate::encode::{m, nullable};
 use crate::fields::*;
 use crate::json::{MAX_SAFE_INTEGER, Mode, Value, parse};
@@ -20,26 +21,68 @@ const KIND: &str = "platforms";
 pub const LINUX_X86_64: &str = "linux-x86_64";
 pub const MACOS_ARM64: &str = "macos-arm64";
 
-/// The platforms that this rack's registry commands publish for. A client takes any well-formed name.
-pub const PLATFORMS: &[&str] = &[LINUX_X86_64, MACOS_ARM64];
-
-/// What the toolchain.json of a platform's toolchain calls its target, or `None` for a platform that this rack
-/// does not know. The catalog's own records have Linux's.
-pub fn toolchain_target(platform: &str) -> Option<&'static str> {
-    match platform {
-        LINUX_X86_64 => Some(TOOLCHAIN_TARGET),
-        MACOS_ARM64 => Some(MACOS_ARM64),
-        _ => None,
-    }
+/// A platform that this rack knows, a line of crates/schema/platforms.json. The registry's own tools read that file too.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Platform {
+    /// As the signed documents name it: an operating system and a processor.
+    pub name: String,
+    /// What a toolchain for it calls its target, in its toolchain.json and in the name of its archive.
+    pub target: String,
+    /// What Rattle calls it, as in a crate's `#![targets("…")]`.
+    pub rattle_target: String,
+    /// What people call it.
+    pub people: String,
 }
 
-/// What Rattle calls a platform, as in a crate's `#![targets("…")]`, or `None` for one that this rack does not know.
-pub fn rattle_target(platform: &str) -> Option<&'static str> {
-    match platform {
-        LINUX_X86_64 => Some("x86_64-linux"),
-        MACOS_ARM64 => Some("aarch64-macos"),
-        _ => None,
+/// The platforms that this rack knows, and that its registry commands publish for. A client takes any well-formed name.
+pub fn platforms() -> &'static [Platform] {
+    static TABLE: LazyLock<Vec<Platform>> = LazyLock::new(|| read_platforms(include_bytes!("../platforms.json")).expect("crates/schema/platforms.json is a table of platforms"));
+    &TABLE
+}
+
+/// What is known of a platform, by its name in the signed documents.
+pub fn platform(name: &str) -> Option<&'static Platform> {
+    platforms().iter().find(|p| p.name == name)
+}
+
+/// What people call a platform: its name, where this rack does not know it.
+pub fn people_say(name: &str) -> &str {
+    platform(name).map_or(name, |p| &p.people)
+}
+
+fn read_platforms(data: &[u8]) -> Result<Vec<Platform>, Error> {
+    let v = parse(data, Mode::Strict, MAX_PAYLOAD_BYTES)?;
+    let Value::Array(lines) = &v else { return Err(field_error("", "must be an array")) };
+    let (mut table, mut seen) = (Vec::new(), BTreeSet::new());
+    for (i, line) in lines.iter().enumerate() {
+        let mut o = as_object(line, &index("", i))?;
+        let text = bounded_text(1, 64);
+        let p = Platform { name: o.string("name", &check_platform)?, target: o.string("target", &text)?, rattle_target: o.string("rattleTarget", &text)?, people: o.string("people", &text)? };
+        o.done()?;
+        // Each of them has to tell the platform from every other.
+        for (what, name) in [("name", &p.name), ("target", &p.target), ("rattleTarget", &p.rattle_target), ("people", &p.people)] {
+            if !seen.insert((what, name.clone())) {
+                return Err(field_error(&join(&index("", i), what), format!("repeats {name:?}")));
+            }
+        }
+        table.push(p);
     }
+    Ok(table)
+}
+
+/// Checks what a toolchain calls its target, which is that of a platform in the table.
+pub(crate) fn check_target(s: &str, path: &str) -> Result<(), Error> {
+    if platforms().iter().any(|p| p.target == s) {
+        return Ok(());
+    }
+    let known: Vec<&str> = platforms().iter().map(|p| p.target.as_str()).collect();
+    Err(field_error(path, format!("{s:?} is not one of {}", known.join(", "))))
+}
+
+/// Checks the target of a catalog's toolchain, whose records are of Linux's archives.
+pub(crate) fn check_linux_target(s: &str, path: &str) -> Result<(), Error> {
+    let linux = &platform(LINUX_X86_64).expect("the table has Linux").target;
+    if s == linux { Ok(()) } else { Err(field_error(path, format!("{s:?} is not one of {linux}"))) }
 }
 
 /// The most files a list may have: 1,024 toolchains for 8 platforms.
@@ -247,5 +290,39 @@ impl Platforms {
     /// A toolchain's file for a platform.
     pub fn file(&self, toolchain: &str, platform: &str) -> Option<&PlatformFile> {
         self.files.iter().find(|f| f.toolchain == toolchain && f.platform == platform)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_table_has_the_platforms_that_rack_runs_on() {
+        for name in [LINUX_X86_64, MACOS_ARM64] {
+            assert!(platform(name).is_some(), "{name}");
+        }
+        assert_eq!((people_say(MACOS_ARM64), people_say("plan9-riscv64")), ("macOS", "plan9-riscv64"));
+        assert!(check_target("linux-x86_64-avx2", "target").is_ok() && check_linux_target("linux-x86_64-avx2", "target").is_ok());
+        assert!(check_target(MACOS_ARM64, "target").is_ok() && check_linux_target(MACOS_ARM64, "target").is_err());
+        assert!(check_target(LINUX_X86_64, "target").is_err());
+    }
+
+    // A new platform is a line, and one that could be taken for another is refused.
+    #[test]
+    fn a_platform_is_added_as_a_line() {
+        let table = |lines: &str| read_platforms(format!(r#"[{{"name":"linux-x86_64","target":"a","rattleTarget":"b","people":"Linux"}},{lines}]"#).as_bytes());
+        let more = r#"{"name":"linux-arm64","target":"c","rattleTarget":"d","people":"Linux on ARM"}"#;
+        assert_eq!(table(more).unwrap()[1].people, "Linux on ARM");
+        for (from, to, why) in [
+            (r#""name":"linux-arm64""#, r#""name":"linux-x86_64""#, "[1].name: repeats"),
+            (r#""target":"c""#, r#""target":"a""#, "[1].target: repeats"),
+            (r#""people":"Linux on ARM""#, r#""people":"Linux""#, "[1].people: repeats"),
+            (r#""name":"linux-arm64""#, r#""name":"linux-arm64-musl""#, "[1].name"),
+            (r#""people""#, r#""wings":1,"people""#, "[1].wings"),
+        ] {
+            let e = table(&more.replace(from, to)).unwrap_err().to_string();
+            assert!(e.contains(why), "{why}: {e}");
+        }
     }
 }
