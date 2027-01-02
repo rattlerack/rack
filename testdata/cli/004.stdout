@@ -15,7 +15,8 @@ refused, so that a crate can be published as a can under the name it has.
                   0-9 and _, the last not _
   --kind bin|lib  bin for a program, lib for a library crate
   --toolchain ID  the toolchain to use, installed first if it is not; by default, the
-                  workspace's, or else the default toolchain
+                  workspace's, or else your default, or the promoted one where you have
+                  none
   --skills        with the skills for an AI agent, as rack skills writes them
 
 Every command also takes the flags that `rack --help` lists; this one not --offline.

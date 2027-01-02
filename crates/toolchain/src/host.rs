@@ -437,6 +437,11 @@ impl Dirs {
         self.cache.join("self-update.json")
     }
 
+    /// What rack last told or asked of promoted toolchains.
+    pub fn promoted_state(&self) -> PathBuf {
+        self.cache.join("promoted-toolchain.json")
+    }
+
     /// What the last background check printed.
     pub fn update_log(&self) -> PathBuf {
         self.cache.join("self-update.log")

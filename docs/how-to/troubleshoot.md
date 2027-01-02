@@ -52,7 +52,7 @@ The host cannot confine a build, so rack refuses it rather than build unconfined
 
 ## TOOLCHAIN_MISSING (exit 3)
 
-A command that needs a toolchain installs it when it is missing, so this means one of three things:
+A command that needs a toolchain installs it when it is missing, so this means one of these things:
 
 - **"--offline keeps rack off the network"**: the toolchain that the project's lock names is not on this computer. Go online
   and run `rack fetch` once.
@@ -60,6 +60,8 @@ A command that needs a toolchain installs it when it is missing, so this means o
   `rack toolchain list` shows those that are.
 - **several toolchains are installed, and none is the default** for `rack init`: give one with `--toolchain ID`, or choose the
   default with `rack toolchain default ID`.
+- **"no toolchain that this rack can use is promoted"**, or **"toolchain ID needs rack VERSION or newer"**: run `rack self update`, or the command of the
+  package manager that installed rack.
 
 ## CACHE_MISS (exit 3)
 
@@ -89,8 +91,8 @@ with the command's `--json` output.
 
 **"installed toolchain ID is damaged"**: files of the toolchain are gone or changed since it was installed, as after a full
 disk or a deletion by hand. Run `rack toolchain install ID`, which the message names: it says that the toolchain is
-damaged and installs it anew, also when it is the default, which it stays. `rack setup` does the same for the toolchain
-that rack ships with. A toolchain in which nothing changed is only checked.
+damaged and installs it anew, also when it is the default, which it stays. `rack setup` does the same for your
+default. A toolchain in which nothing changed is only checked.
 
 **"can NAME@VERSION has an invalid rack.toml: line N: KEY: is not a known field"**: nothing is wrong with the can. Its author used
 a key that your rack is too old to know, such as [`large`](../reference/cli.md#the-manifest). [Update rack](install-rack.md#update-and-remove) and
@@ -102,11 +104,9 @@ message says who uses each. Have them use the same one: take another version of 
 **"is linked with two static libraries called NAME that are not the same"**: the build scripts of the two crates that it names each bring one. If it is the same library, one crate
 [should bring it for both](write-a-build-script.md#share-a-c-library-with-other-crates). If they are two, give one another name.
 
-**"another toolchain ID than the one this rack ships with"**, from `rack setup`: each rack is built for one archive of
-its toolchain, by its SHA-256, and the registry's catalog lists another archive under the same version. A
-published toolchain never changes, so either the catalog or your rack is not genuine. rack itself is
-set up, and no toolchain was fetched. [Install rack](install-rack.md) again. If the message stays, report it to the registry's
-maintainers, and wait for their answer before you install that toolchain.
+**"promotion list refused"**, from `rack setup` or `rack toolchain update`: what came as the registry's list of [promoted
+toolchains](../reference/cli.md#the-promoted-toolchain) is not the registry's own, is older than the one that rack took before, or changes what that one said. rack used none of
+it and goes by the last list that it took. If the message stays, report it as above.
 
 ## "catalog N is D days old"
 

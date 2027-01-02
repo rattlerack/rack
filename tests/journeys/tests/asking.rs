@@ -28,6 +28,35 @@ fn a_new_project_is_asked_for_what_it_needs() {
     assert!(std::fs::read_to_string(w.at("wire/rack.toml")).unwrap().contains("kind = \"lib\""));
 }
 
+// A newer promoted toolchain is asked about before anything is changed. Who keeps the own one is asked again only by `rack toolchain update`.
+#[test]
+fn a_newer_promoted_toolchain_is_taken_only_by_who_says_so() {
+    let w = world("promoted");
+    let run = |args: &[&str]| w.rack("", args).env("RACK_WORLD_PROMOTED", Some("0.2.0"));
+    let default = || run(&["toolchain", "list"]).terminals(false, false, false).run().stdout;
+    const QUESTION: &str = "Choose the default toolchain:";
+    let mut s = run(&["setup"]).start();
+    s.sees(QUESTION).sees("› 0.1.0  keep your default").sees("0.2.0  the promoted toolchain: install it, and make it the default for new projects").types("\r");
+    let e = s.end();
+    assert!(e.code == 0 && e.screen.iter().any(|l| l.contains("new projects use toolchain 0.1.0")), "{e:?}");
+    assert!(default().contains("* 0.1.0  installed, was promoted\n"), "{}", default());
+
+    let e = run(&["setup"]).start().end();
+    assert!(e.code == 0 && !e.screen.iter().any(|l| l.contains(QUESTION)), "asked twice: {e:?}");
+    let e = run(&["init", "kept", "--kind", "bin"]).start().end();
+    assert!(e.code == 0 && std::fs::read_to_string(w.at("kept/rack.toml")).unwrap().contains("toolchain = \"0.1.0\""), "{e:?}");
+
+    let mut s = run(&["toolchain", "update"]).start();
+    s.sees(QUESTION).types(ESC);
+    let e = s.end();
+    assert!(e.code == 130 && default().contains("* 0.1.0"), "{e:?}");
+    let mut s = run(&["toolchain", "update"]).start();
+    s.sees(QUESTION).types(DOWN).sees("› 0.2.0").types("\r");
+    let e = s.end();
+    assert!(e.code == 0 && e.screen.iter().any(|l| l.contains("installed toolchain 0.2.0, the default for new projects in place of 0.1.0")), "{e:?}");
+    assert!(default().starts_with("* 0.2.0  installed, promoted\n  0.1.0  installed, was promoted\n"), "{}", default());
+}
+
 #[test]
 fn a_can_is_found_by_typing_and_its_version_chosen() {
     let w = world("add");

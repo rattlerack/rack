@@ -109,10 +109,8 @@ qrust build
 
 on the Rust release `rust-toolchain.toml` names. `rack --version` prints the version
 that `version.txt` holds, which every commit raises: a released rack has the version of the commit it was
-built from, and `rack --version --json` names that commit, which `RACK_COMMIT` gives the build. `crates/cli/toolchain.txt` names the toolchain it ships with, by the file name of the published
-archive, which holds the toolchain's version and SHA-256. A build reads that line and fetches nothing, so it needs no
-network for it; `rack setup` installs that archive and no other. The line changes when a new toolchain has been published,
-to that toolchain's file name: neither part of it is ever made up.
+built from, and `rack --version --json` names that commit, which `RACK_COMMIT` gives the build. It names no toolchain: which one new projects take is in a list that the registry signs, apart from rack's
+releases and from the toolchains' own ([the promoted toolchain](docs/reference/cli.md#the-promoted-toolchain)).
 
 The `rack` executable embeds the registry trust root it is built with, from
 `RACK_REGISTRY_ORIGIN` (the registry's HTTPS origin), `RACK_REGISTRY_ID` (its

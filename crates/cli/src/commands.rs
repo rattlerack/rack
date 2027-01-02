@@ -107,7 +107,7 @@ const SECTIONS: &[(&str, &[&str])] = &[
     ("Its cans", &["search", "info", "add", "remove", "update", "lock", "deps", "fetch"]),
     ("Programs", &["install", "uninstall"]),
     ("Submit a crate", &["can list", "can prepare"]),
-    ("Toolchains", &["toolchain list", "toolchain install", "toolchain default", "toolchain remove", "toolchain use"]),
+    ("Toolchains", &["toolchain list", "toolchain update", "toolchain install", "toolchain default", "toolchain remove", "toolchain use"]),
     ("rack itself", &["self check", "self update", "self uninstall", "cache list", "cache prune", "proofs export", "proofs import", "proofs remove"]),
 ];
 
@@ -115,7 +115,7 @@ pub const COMMANDS: &[Command] = &[
     Command {
         name: "init",
         params: &[needed("name", "NAME", "the project's name, and its new folder's: a-z, then up to 47 of a-z, 0-9 and _, the last not _")],
-        flags: &[flag("kind", "bin|lib", true, "bin for a program, lib for a library crate"), flag("toolchain", "ID", false, "the toolchain to use, installed first if it is not; by default, the workspace's, or else the default toolchain"), switch("skills", "with the skills for an AI agent, as rack skills writes them")],
+        flags: &[flag("kind", "bin|lib", true, "bin for a program, lib for a library crate"), flag("toolchain", "ID", false, "the toolchain to use, installed first if it is not; by default, the workspace's, or else your default, or the promoted one where you have none"), switch("skills", "with the skills for an AI agent, as rack skills writes them")],
         what: "make a new project in the folder NAME",
         more: "Makes rack.toml, the kind's template (src/main.rt for bin, src/lib.rt with LICENSE for
 lib, specs/ and proofs/), the generated MODULE.bazel and BUILD.bazel, a .gitignore and a
@@ -131,12 +131,13 @@ refused, so that a crate can be published as a can under the name it has.",
     Command {
         name: "setup",
         flags: &[flag("toolchain", "ID|none", false, "another toolchain to install, or none"), switch("no-modify-path", "leave the startup files alone")],
-        steps: &["program", "catalog", "download", "unpack", "try tools", "install"],
+        steps: &["program", "catalog", "promotions", "download", "unpack", "try tools", "install"],
         what: "install rack and its toolchain for this user, first on PATH",
-        more: "Installs the rack you run for this user, and the toolchain it ships with: rack goes to
-~/.local/share/rattlerack/bin, which your shell's startup files then put first on PATH,
-and the toolchain becomes the default when there is none. Run again, it repairs what is
-missing. It needs no root.
+        more: "Installs the rack you run for this user, and the toolchain that is promoted for this
+computer: rack goes to ~/.local/share/rattlerack/bin, which your shell's startup files
+then put first on PATH, and the toolchain becomes the default for new projects. Where you
+have an older default, it asks at a terminal, and keeps yours elsewhere. Run again, it
+repairs what is missing. It needs no root.
 
 A rack that a package manager installed is linked to, not copied: its manager updates
 and removes it.",
@@ -543,15 +544,28 @@ recipe, or --leave-out with its name, such as --leave-out processor,crate_featur
     Command {
         name: "toolchain list",
         offline: true,
-        what: "list installed toolchains and, online, the catalog's",
-        more: "* marks the default toolchain. -v adds each toolchain's target and digest.",
-        result: "{installed: [{id, target, status, default, sha256}], available: [{id, status}], catalogSequence}",
+        what: "list the published toolchains, and which are installed and promoted",
+        more: "* marks the default toolchain. New projects take the promoted one, and any published
+toolchain can be used by its number. -v adds each installed toolchain's target and
+digest. --offline shows the installed ones alone.",
+        result: "{installed: [{id, target, status, default, sha256, promotion, takenBack}], available: [{id, status, promotion, takenBack}], catalogSequence, promotionList, needsNewerRack: {toolchain, rack, needs}}",
+        ..PLAIN
+    },
+    Command {
+        name: "toolchain update",
+        flags: &[switch("yes", "install it without asking")],
+        steps: &["catalog", "promotions", "download", "unpack", "try tools", "install", "check"],
+        what: "install the promoted toolchain and make it the default",
+        more: "Takes the toolchain that is promoted for this computer, where yours is older or was taken
+back. At a terminal it asks first. A project keeps the toolchain that it names, until
+`rack toolchain use ID` and `rack lock` in it change that.",
+        result: "{default, was, promoted, needsNewerRack: {toolchain, rack, needs}}",
         ..PLAIN
     },
     Command {
         name: "toolchain install",
         params: &[TOOLCHAIN_ID],
-        steps: &["catalog", "download", "unpack", "try tools", "install"],
+        steps: &["catalog", "promotions", "download", "unpack", "try tools", "install"],
         what: "install a toolchain from the signed catalog",
         more: "Fetches and verifies the toolchain's archive, checks it and installs it. A toolchain
 installed from the same archive is checked again.",

@@ -5,27 +5,29 @@
 use std::time::{Duration, Instant};
 
 use rack_e2e::*;
-use rack_registrytest::{Catalog, Outcome, ReleaseLine, SyntheticToolchain, digest, stand_in};
+use rack_registrytest::{Catalog, Outcome, ReleaseLine, SyntheticToolchain, digest, serve_promotions, stand_in};
 
 pub fn rack_updates_itself_over_https() -> Outcome {
     let rack = rack_under_test()?;
     let origin = public_origin()?;
-    let (version, toolchain) = (rack_version(), SyntheticToolchain::new(&shipped_toolchain()));
+    let (version, toolchain) = (rack_version(), SyntheticToolchain::new("0.1.0"));
     let issued = a_minute_ago();
     let record = publish_toolchain(&origin, &toolchain.manifest, &toolchain.archive(), issued);
-    deploy(&origin, &Catalog { sequence: 1, issued, previous: None, toolchains: vec![record], cans: vec![], files: vec![], before: None, before_cans: None });
+    let catalog = Catalog { sequence: 1, issued, previous: None, toolchains: vec![record], cans: vec![], files: vec![], before: None, before_cans: None };
+    deploy(&origin, &catalog);
     let line = ReleaseLine::new();
     line.publish(&origin, "999.0.0", stand_in("999.0.0"));
     let site = Site::new("e2e-updates", &origin);
     let a = site.place("a");
     let state = a.home.join("cache/rattlerack/self-update.json");
 
-    // This registry lists a synthetic toolchain under the version rack ships with: setup refuses it, and takes it named.
+    // A toolchain that is published is given to nobody before it is promoted, and the promoted one is the default.
     let refused = a.rack(&rack, 4, &["setup"]);
-    assert!(refused["code"] == "INTEGRITY" && text(&refused["message"]).contains("than the one this rack ships with"), "{refused}");
-    let done = a.rack(&rack, 0, &["setup", "--toolchain", &shipped_toolchain()]);
+    assert!(refused["code"] == "NETWORK" && text(&refused["message"]).contains("the registry serves no promotion list"), "{refused}");
+    serve_promotions(&origin, &catalog.promotions(&[(rack_schema::LINUX_X86_64, "0.1.0", &version)]));
+    let done = a.rack(&rack, 0, &["setup"]);
     let installed = a.home.join("data/rattlerack/bin/rack");
-    assert!(done["program"] == installed.to_str().unwrap() && done["toolchain"] == shipped_toolchain().as_str(), "setup: {done}");
+    assert!(done["program"] == installed.to_str().unwrap() && done["toolchain"] == "0.1.0", "setup: {done}");
     assert_eq!(file_sha256(&installed), file_sha256(&rack), "setup installed another executable");
     let shell = std::process::Command::new("/bin/sh").args(["-c", ". \"$HOME/.profile\"; command -v rack"]).env_clear().env("HOME", &a.home).env("PATH", "/usr/bin:/bin").output().unwrap();
     assert_eq!(String::from_utf8_lossy(&shell.stdout).trim(), installed.to_str().unwrap());

@@ -22,6 +22,7 @@ pub mod json;
 mod line;
 mod programs;
 mod project;
+mod promoted;
 mod registry;
 pub mod signals;
 mod speak;
@@ -85,8 +86,6 @@ pub struct Context<'a> {
     pub program: std::result::Result<PathBuf, String>,
     /// Where this rack's own releases are read from; `None` for a rack built from source.
     pub releases: Option<ReleaseSource>,
-    /// The toolchain rack setup installs: [`toolchain`] but in a test, whose registry publishes a synthetic one.
-    pub toolchain: ShippedToolchain<'a>,
     pub attached: Attached,
     /// Starts `rack self check --background`, detached, writing to the log it is given.
     pub background: &'a dyn Fn(&std::path::Path) -> std::io::Result<()>,
@@ -109,18 +108,6 @@ const TOOLCHAIN_ORIGIN: Option<&str> = option_env!("RACK_TOOLCHAIN_ORIGIN");
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The commit a released rack was built from, in full, set when it is built (build.rs checks it). A rack built from source has none.
 const COMMIT: Option<&str> = option_env!("RACK_COMMIT");
-
-/// A published toolchain, by its id and its archive's SHA-256.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ShippedToolchain<'a> {
-    pub id: &'a str,
-    pub sha256: &'a str,
-}
-
-/// The toolchain this rack ships with, which rack setup installs: the published archive toolchain.txt names.
-/// That is Linux's archive in a rack for every platform, as in a lock: it is compared with the catalog's
-/// record, and the file for another platform is then the one that the signed platform list gives.
-pub const TOOLCHAIN: ShippedToolchain<'static> = ShippedToolchain { id: env!("RACK_TOOLCHAIN_ID"), sha256: env!("RACK_TOOLCHAIN_SHA256") };
 
 impl Context<'_> {
     fn write(to: &Out, text: &str) -> std::io::Result<()> {
@@ -289,7 +276,8 @@ fn toolchain_command(s: &Session, sub: &str) -> Result<Answer> {
     let ctx = s.ctx;
     const NONE: &str = "no toolchain is installed: run `rack toolchain install`";
     match sub {
-        "list" => s.manager()?.list(ctx.cancel, s.global.offline).map(|res| Answer::shows(list_json(&res), list_text(&res, s))),
+        "list" => promoted::list(s),
+        "update" => promoted::update(s),
         "install" => {
             let id = s.choose("id", "a toolchain to install", false, "every toolchain the catalog lists is installed", || {
                 let m = s.manager()?;
@@ -339,48 +327,6 @@ impl Answer {
     fn digest(self, s: &Session, sha256: &str) -> Answer {
         if s.verbose() { self.more(format!("sha256 {sha256}")) } else { self }
     }
-}
-
-fn list_json(res: &rack_toolchain::ListResult) -> J {
-    let installed = J::Arr(
-        res.installed
-            .iter()
-            .map(|s| J::obj([("id", J::str(&s.id)), ("target", J::str(&s.target)), ("status", J::str(&s.status)), ("default", J::Bool(s.default)), ("sha256", J::str(&s.sha256))]))
-            .collect(),
-    );
-    let mut members = vec![("installed".to_string(), installed)];
-    if let Some(available) = &res.available {
-        members.push(("available".into(), J::Arr(available.iter().map(|a| J::obj([("id", J::str(&a.id)), ("status", J::str(&a.status))])).collect())));
-    }
-    members.push(("catalogSequence".into(), J::Int(res.catalog_sequence)));
-    J::Obj(members)
-}
-
-fn list_text(res: &rack_toolchain::ListResult, s: &Session) -> String {
-    let mut b = String::new();
-    if res.installed.is_empty() {
-        b.push_str("no toolchain is installed\n");
-    }
-    for toolchain in &res.installed {
-        let mark = if toolchain.default { "*" } else { " " };
-        let more = if s.verbose() { format!("  {}  {}", toolchain.target, toolchain.sha256) } else { String::new() };
-        b.push_str(&format!("{mark} {}  {}{more}\n", s.styles.out.paint(Paint::Name, &toolchain.id), toolchain.status));
-    }
-    if !s.global.offline {
-        b.push_str(&available_text(res));
-    } else {
-        b.push_str(&format!("statuses from cached catalog {}; offline, rack cannot learn of later revocations\n", res.catalog_sequence));
-    }
-    b
-}
-
-/// The catalog's toolchains that are out for this computer's platform: there may be none yet.
-fn available_text(res: &rack_toolchain::ListResult) -> String {
-    let available: Vec<String> = res.available.iter().flatten().map(|a| format!("{} ({})", a.id, a.status)).collect();
-    if available.is_empty() {
-        return format!("catalog {} lists no toolchain for this computer\n", res.catalog_sequence);
-    }
-    format!("catalog {} lists: {}\n", res.catalog_sequence, available.join(", "))
 }
 
 fn doctor(s: &Session) -> Result<Answer> {
@@ -472,3 +418,6 @@ mod cli_test;
 
 #[cfg(test)]
 mod notice_test;
+
+#[cfg(test)]
+mod promoted_test;

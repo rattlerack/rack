@@ -91,11 +91,6 @@ pub fn rack_version() -> String {
     recorded("version.txt")
 }
 
-/// The id of the toolchain the checkout's rack ships with.
-pub fn shipped_toolchain() -> String {
-    rack_cli::TOOLCHAIN.id.into()
-}
-
 fn recorded(name: &str) -> String {
     let file = repository().join(name);
     fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display())).trim_end().to_string()

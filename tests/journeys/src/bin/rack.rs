@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use rack_cli::{Attached, Context, ShippedToolchain};
+use rack_cli::{Attached, Context};
 use rack_journeys::{Build, Forged, Registry, Scripted, manager};
 use rack_transport::Cancel;
 
@@ -26,6 +26,9 @@ fn main() {
             other => panic!("nobody forges {other:?}"),
         });
         registry.advance(to.parse().expect("a catalog's number"), forged);
+    }
+    if let Ok(toolchain) = std::env::var("RACK_WORLD_PROMOTED") {
+        registry.promote(&toolchain);
     }
     if let Ok(name) = std::env::var("RACK_WORLD_LOST") {
         registry.lose(&name);
@@ -53,7 +56,6 @@ fn main() {
         cwd: std::env::current_dir().map_err(|e| e.to_string()),
         program: std::env::current_exe().map_err(|e| e.to_string()),
         releases: None,
-        toolchain: ShippedToolchain { id: "0.1.0", sha256: &registry.toolchain },
         attached: Attached::now(),
         background: &|_: &Path| Ok(()),
         browse: &|_: &Path| Err(rack_cli::Unshown::Failed(std::io::Error::other("a journey has no browser"))),

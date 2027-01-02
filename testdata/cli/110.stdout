@@ -2,10 +2,11 @@ Usage: rack setup [--toolchain ID|none] [--no-modify-path]
 
 Install rack and its toolchain for this user, first on PATH.
 
-Installs the rack you run for this user, and the toolchain it ships with: rack goes to
-~/.local/share/rattlerack/bin, which your shell's startup files then put first on PATH,
-and the toolchain becomes the default when there is none. Run again, it repairs what is
-missing. It needs no root.
+Installs the rack you run for this user, and the toolchain that is promoted for this
+computer: rack goes to ~/.local/share/rattlerack/bin, which your shell's startup files
+then put first on PATH, and the toolchain becomes the default for new projects. Where you
+have an older default, it asks at a terminal, and keeps yours elsewhere. Run again, it
+repairs what is missing. It needs no root.
 
 A rack that a package manager installed is linked to, not copied: its manager updates
 and removes it.

@@ -20,8 +20,6 @@ use crate::terminal::Cmd;
 /// The registry, served by the process that holds it: the same bytes for the same time of issue.
 pub struct Registry {
     pub origin: Origin,
-    /// The installed toolchain's digest, which rack setup looks for.
-    pub toolchain: String,
     catalog: Catalog,
 }
 
@@ -56,7 +54,17 @@ impl Registry {
         }
         cat.cans = rack_registrytest::publish(Some(&origin), &fixtures("0.1.0", "0.2.0"), issued).unwrap();
         cat.serve(&origin);
-        Registry { origin, toolchain: cat.toolchains[0].archive.sha256.clone(), catalog: cat }
+        // The installed toolchain is the promoted one.
+        rack_registrytest::serve_promotions(&origin, &cat.promotions(&[(rack_schema::LINUX_X86_64, "0.1.0", "0.1.0")]));
+        Registry { origin, catalog: cat }
+    }
+
+    /// Promotes this toolchain after the one that is installed.
+    pub fn promote(&self, toolchain: &str) {
+        let of = |toolchain: &str| self.catalog.promotions(&[(rack_schema::LINUX_X86_64, toolchain, "0.1.0")]);
+        let mut list = rack_registrytest::promotions_after(&of("0.1.0"));
+        list.promotions.extend(of(toolchain).promotions);
+        rack_registrytest::serve_promotions(&self.origin, &list);
     }
 
     /// Has the registry's host lose the archives of a can that the catalog lists.
